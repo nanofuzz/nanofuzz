@@ -1,27 +1,12 @@
 #!/usr/bin/env python3
-import pandas as pd
-import msgpack
-from typing import Any
-import time
-import subprocess
-import signal
-import shutil
-import random
-import multiprocessing
-import json
-import datetime
-import argparse
 import os
 import sys
 
 # Auto-re-execute using venv python if current interpreter lacks msgpack/pandas
 for _cand in [
-    os.path.abspath(os.path.join(os.path.dirname(__file__),
-                    "..", "target", ".venv", "bin", "python")),
-    os.path.abspath(os.path.join(os.path.dirname(__file__),
-                    "..", "..", ".venv", "bin", "python")),
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
-                    "worktrees", "w1", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "target", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "worktrees", "w1", ".venv", "bin", "python")),
 ]:
     if os.path.exists(_cand) and os.path.realpath(sys.executable) != os.path.realpath(_cand):
         try:
@@ -30,6 +15,20 @@ for _cand in [
             break
         except ImportError:
             os.execv(_cand, [_cand] + sys.argv)
+
+import argparse
+import datetime
+import json
+import multiprocessing
+import random
+import shutil
+import signal
+import subprocess
+import time
+from typing import Any
+
+import msgpack
+import pandas as pd
 
 
 """
@@ -234,7 +233,7 @@ def execute_nanofuzz_run(
     env["NANOFUZZ_ELICITATION_LOG"] = interceptor_log_path
 
     # Nanofuzz tracks suite runtime from generation start.
-    timeout_sec = (runtime_ms / 1000.0) + 120.0
+    timeout_sec = (runtime_ms / 1000.0) + 15.0
     start_time = time.time()
 
     proc = subprocess.Popen(
