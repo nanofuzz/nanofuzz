@@ -153,19 +153,12 @@ def sanitize_dataset(df: pd.DataFrame):
         task = row["Task"]
         tr = row["Treatment"]
 
-        if row["Status"] == "FAILED":
-            # Permitted as an unobserved/failed trial; numeric metrics must be unobserved (NaN/NA)
-            # rather than fabricated zeros.
-            cov = row["BranchCoveragePct"]
-            if not pd.isna(cov):
-                raise ValueError(
-                    f"CRITICAL: Failed trial {rid} has fabricated numeric BranchCoveragePct={cov}. Must be unobserved (#N/A)."
-                )
-            continue
-        elif row["Status"] != "COMPLETED":
+        if row["Status"] != "COMPLETED":
+            failed_count = len(df[df["Status"] != "COMPLETED"])
             raise ValueError(
-                f"CRITICAL: Trial {rid} ({task} under {tr}) has Status='{row['Status']}'. "
-                f"Unknown status."
+                f"CRITICAL: Dataset contains {failed_count} incomplete trial(s). "
+                f"Trial {rid} ({task} under {tr}, Rep {row.get('Replicate')}) has Status='{row['Status']}'. "
+                f"All {len(df)} trials must have Status='COMPLETED' before running analysis."
             )
 
         if task not in TASKS_MAP:
@@ -245,7 +238,7 @@ def sanitize_dataset(df: pd.DataFrame):
 
 def analyze_cig_dataset(df: pd.DataFrame) -> dict:
     """Computes descriptive and inferential statistics across treatments and tasks.
-    
+
     Statistical testing protocol (per Paper Table 6.1):
       - Measure 1 (Branch Coverage): Two-tailed Mann-Whitney U test vs. Control R.
       - Measure 2 (Elicited Bugs): Two-tailed Fisher's exact test on raw counts vs. Control R.
@@ -270,8 +263,10 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
             s_ctl_cov = ctl_df["BranchCoveragePct"].dropna().values.astype(
                 float) if "BranchCoveragePct" in ctl_df.columns else np.array([])
 
-            m_cov = float(np.mean(s_int_cov)) if len(s_int_cov) > 0 else float(np.nan)
-            sd_cov = float(np.std(s_int_cov, ddof=1)) if len(s_int_cov) > 1 else float(np.nan)
+            m_cov = float(np.mean(s_int_cov)) if len(
+                s_int_cov) > 0 else float(np.nan)
+            sd_cov = float(np.std(s_int_cov, ddof=1)) if len(
+                s_int_cov) > 1 else float(np.nan)
             mw_p_cov, mw_u_cov = compute_mann_whitney(
                 s_int_cov, s_ctl_cov) if tr != CONTROL_TREATMENT else (float(np.nan), float(np.nan))
 
@@ -284,17 +279,23 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
             }
 
             # Measure 2: Elicited Bugs evaluated via two-tailed Fisher's exact test on raw counts
-            el_int = int(task_df["BugsElicited"].sum()) if ("BugsElicited" in task_df.columns and not task_df.empty) else 0
-            tot_int = int(task_df["TaskBugCount"].sum()) if ("TaskBugCount" in task_df.columns and not task_df.empty) else 0
-            el_ctl = int(ctl_df["BugsElicited"].sum()) if ("BugsElicited" in ctl_df.columns and not ctl_df.empty) else 0
-            tot_ctl = int(ctl_df["TaskBugCount"].sum()) if ("TaskBugCount" in ctl_df.columns and not ctl_df.empty) else 0
+            el_int = int(task_df["BugsElicited"].sum()) if (
+                "BugsElicited" in task_df.columns and not task_df.empty) else 0
+            tot_int = int(task_df["TaskBugCount"].sum()) if (
+                "TaskBugCount" in task_df.columns and not task_df.empty) else 0
+            el_ctl = int(ctl_df["BugsElicited"].sum()) if (
+                "BugsElicited" in ctl_df.columns and not ctl_df.empty) else 0
+            tot_ctl = int(ctl_df["TaskBugCount"].sum()) if (
+                "TaskBugCount" in ctl_df.columns and not ctl_df.empty) else 0
             p_fish = compute_fisher_exact(
                 el_int, tot_int, el_ctl, tot_ctl) if tr != CONTROL_TREATMENT else float(np.nan)
 
             s_int_rate = task_df["BugElicitationRate"].dropna().values.astype(
                 float) if "BugElicitationRate" in task_df.columns else np.array([])
-            m_rate = float(np.mean(s_int_rate)) if len(s_int_rate) > 0 else float(np.nan)
-            sd_rate = float(np.std(s_int_rate, ddof=1)) if len(s_int_rate) > 1 else float(np.nan)
+            m_rate = float(np.mean(s_int_rate)) if len(
+                s_int_rate) > 0 else float(np.nan)
+            sd_rate = float(np.std(s_int_rate, ddof=1)) if len(
+                s_int_rate) > 1 else float(np.nan)
             stats[tr][task]["BugElicitationRate"] = {
                 "mean": m_rate,
                 "sd": sd_rate,
@@ -304,8 +305,10 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
 
             s_int_bugs = task_df["BugsElicited"].dropna().values.astype(
                 float) if "BugsElicited" in task_df.columns else np.array([])
-            m_bugs = float(np.mean(s_int_bugs)) if len(s_int_bugs) > 0 else float(np.nan)
-            sd_bugs = float(np.std(s_int_bugs, ddof=1)) if len(s_int_bugs) > 1 else float(np.nan)
+            m_bugs = float(np.mean(s_int_bugs)) if len(
+                s_int_bugs) > 0 else float(np.nan)
+            sd_bugs = float(np.std(s_int_bugs, ddof=1)) if len(
+                s_int_bugs) > 1 else float(np.nan)
             stats[tr][task]["BugsElicited"] = {
                 "mean": m_bugs,
                 "sd": sd_bugs,
@@ -324,8 +327,10 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
         s_ctl_cov_all = ctl_all_df["BranchCoveragePct"].dropna().values.astype(
             float) if "BranchCoveragePct" in ctl_all_df.columns else np.array([])
 
-        m_cov_all = float(np.mean(s_int_cov_all)) if len(s_int_cov_all) > 0 else float(np.nan)
-        sd_cov_all = float(np.std(s_int_cov_all, ddof=1)) if len(s_int_cov_all) > 1 else float(np.nan)
+        m_cov_all = float(np.mean(s_int_cov_all)) if len(
+            s_int_cov_all) > 0 else float(np.nan)
+        sd_cov_all = float(np.std(s_int_cov_all, ddof=1)) if len(
+            s_int_cov_all) > 1 else float(np.nan)
         mw_p_all, mw_u_all = compute_mann_whitney(
             s_int_cov_all, s_ctl_cov_all) if tr != CONTROL_TREATMENT else (float(np.nan), float(np.nan))
 
@@ -338,17 +343,23 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
         }
 
         # Measure 2: Elicited Bugs Overall (two-tailed Fisher's exact test on raw counts)
-        el_int_all = int(tr_df["BugsElicited"].sum()) if ("BugsElicited" in tr_df.columns and not tr_df.empty) else 0
-        tot_int_all = int(tr_df["TaskBugCount"].sum()) if ("TaskBugCount" in tr_df.columns and not tr_df.empty) else 0
-        el_ctl_all = int(ctl_all_df["BugsElicited"].sum()) if ("BugsElicited" in ctl_all_df.columns and not ctl_all_df.empty) else 0
-        tot_ctl_all = int(ctl_all_df["TaskBugCount"].sum()) if ("TaskBugCount" in ctl_all_df.columns and not ctl_all_df.empty) else 0
+        el_int_all = int(tr_df["BugsElicited"].sum()) if (
+            "BugsElicited" in tr_df.columns and not tr_df.empty) else 0
+        tot_int_all = int(tr_df["TaskBugCount"].sum()) if (
+            "TaskBugCount" in tr_df.columns and not tr_df.empty) else 0
+        el_ctl_all = int(ctl_all_df["BugsElicited"].sum()) if (
+            "BugsElicited" in ctl_all_df.columns and not ctl_all_df.empty) else 0
+        tot_ctl_all = int(ctl_all_df["TaskBugCount"].sum()) if (
+            "TaskBugCount" in ctl_all_df.columns and not ctl_all_df.empty) else 0
         p_fish_all = compute_fisher_exact(
             el_int_all, tot_int_all, el_ctl_all, tot_ctl_all) if tr != CONTROL_TREATMENT else float(np.nan)
 
         s_int_rate_all = tr_df["BugElicitationRate"].dropna().values.astype(
             float) if "BugElicitationRate" in tr_df.columns else np.array([])
-        m_rate_all = float(np.mean(s_int_rate_all)) if len(s_int_rate_all) > 0 else float(np.nan)
-        sd_rate_all = float(np.std(s_int_rate_all, ddof=1)) if len(s_int_rate_all) > 1 else float(np.nan)
+        m_rate_all = float(np.mean(s_int_rate_all)) if len(
+            s_int_rate_all) > 0 else float(np.nan)
+        sd_rate_all = float(np.std(s_int_rate_all, ddof=1)) if len(
+            s_int_rate_all) > 1 else float(np.nan)
         stats[tr]["All"]["BugElicitationRate"] = {
             "mean": m_rate_all,
             "sd": sd_rate_all,
@@ -358,8 +369,10 @@ def analyze_cig_dataset(df: pd.DataFrame) -> dict:
 
         s_int_bugs_all = tr_df["BugsElicited"].dropna().values.astype(
             float) if "BugsElicited" in tr_df.columns else np.array([])
-        m_bugs_all = float(np.mean(s_int_bugs_all)) if len(s_int_bugs_all) > 0 else float(np.nan)
-        sd_bugs_all = float(np.std(s_int_bugs_all, ddof=1)) if len(s_int_bugs_all) > 1 else float(np.nan)
+        m_bugs_all = float(np.mean(s_int_bugs_all)) if len(
+            s_int_bugs_all) > 0 else float(np.nan)
+        sd_bugs_all = float(np.std(s_int_bugs_all, ddof=1)) if len(
+            s_int_bugs_all) > 1 else float(np.nan)
         stats[tr]["All"]["BugsElicited"] = {
             "mean": m_bugs_all,
             "sd": sd_bugs_all,
@@ -563,8 +576,8 @@ def generate_generator_usage_plot(df: pd.DataFrame, run_dir: str, out_path: str)
     time_bins = np.linspace(0, 180, 181)
     bin_centers = (time_bins[:-1] + time_bins[1:]) / 2.0
 
-    tasks_ordered = ["parse", "TreeValue", "make_def",
-                     "DerivationTree", "_distance_norm"]
+    tasks_ordered = ["parse", "TreeValue", "_distance_norm",
+                     "DerivationTree", "make_def"]
     task_titles = {
         "parse": "parse",
         "TreeValue": "TreeValue",
@@ -622,22 +635,14 @@ def generate_generator_usage_plot(df: pd.DataFrame, run_dir: str, out_path: str)
             sh[g] = np.where(tot_bin > 0, (smoothed[g] / tot_bin) * 100.0, 0.0)
         task_shares[tname] = sh
 
-    # Macro-average across all 5 PUTs (each PUT gets equal 20% weight)
-    overall_shares = {g: np.zeros(len(bin_centers)) for g in gen_order}
-    for g in gen_order:
-        for tname in tasks_ordered:
-            overall_shares[g] += task_shares[tname][g] / \
-                float(len(tasks_ordered))
-    task_shares["Overall"] = overall_shares
-
-    fig, axs = plt.subplots(3, 2, figsize=(8.0, 9.8), sharex=True, sharey=True)
-    fig.subplots_adjust(left=0.08, right=0.98, top=0.89,
-                        bottom=0.06, hspace=0.32, wspace=0.18)
+    fig, axs = plt.subplots(3, 2, figsize=(8.0, 9.0),
+                            sharex=False, sharey=True)
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.96,
+                        bottom=0.06, hspace=0.28, wspace=0.18)
 
     flat_axs = axs.flatten()
-    all_panels = tasks_ordered + ["Overall"]
 
-    for idx, tname in enumerate(all_panels):
+    for idx, tname in enumerate(tasks_ordered):
         ax = flat_axs[idx]
         sh = task_shares[tname]
         y_stack = [sh[g] for g in gen_order]
@@ -656,13 +661,33 @@ def generate_generator_usage_plot(df: pd.DataFrame, run_dir: str, out_path: str)
 
         if idx % 2 == 0:
             ax.set_ylabel("Selection Share (%)", fontsize=8.5)
-        if idx >= 4:
+        # Both bottom-most plots in each column get x-axis labels
+        if idx in (3, 4):
             ax.set_xlabel("Time (s)", fontsize=8.5)
 
-    legend_handles = [mpl.patches.Patch(
-        facecolor=gen_colors[g], edgecolor="white", label=lbl) for g, lbl in zip(gen_order, labels)]
-    fig.legend(handles=legend_handles, loc="upper center", bbox_to_anchor=(
-        0.53, 0.985), ncol=5, fontsize=10.0, frameon=False, handlelength=1.6, handleheight=1.0, columnspacing=1.5)
+    # Slot 6 (bottom right) hosts the vertical legend
+    ax_leg = flat_axs[5]
+    ax_leg.axis("off")
+    legend_handles = [
+        mpl.patches.Patch(
+            facecolor=gen_colors[g], edgecolor="white", label=lbl)
+        for g, lbl in reversed(list(zip(gen_order, labels)))
+    ]
+    leg = ax_leg.legend(
+        handles=legend_handles,
+        loc="center",
+        fontsize=10.0,
+        frameon=True,
+        edgecolor="#cccccc",
+        fancybox=True,
+        handlelength=1.6,
+        handleheight=1.0,
+        labelspacing=1.3,
+        title="Input Generator",
+        title_fontsize=10.5,
+    )
+    if leg.get_title():
+        leg.get_title().set_fontweight("bold")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     fig.savefig(out_path, format="pdf", bbox_inches="tight")
@@ -683,6 +708,169 @@ def generate_generator_usage_plot(df: pd.DataFrame, run_dir: str, out_path: str)
     with open(tex_path, "w", encoding="utf-8") as f:
         f.write("\n".join(fig_lines) + "\n")
     print(f"[FIGURE] Generated Generator Figure Wrapper: {tex_path}")
+
+
+def generate_single_run_generator_usage_plot(df: pd.DataFrame, run_dir: str, out_path: str):
+    """Generates 3x2 per-PUT generator usage chart for a single SCRAM run of each task program."""
+    if not HAS_MATPLOTLIB:
+        return
+
+    scram_runs = df[df["Treatment"] ==
+                    "SCRAM"] if not df.empty else pd.DataFrame()
+    gen_colors = {
+        "Seed": "#4C72B0",
+        "Custom": "#55A868",
+        "Random": "#DD8452",
+        "AI": "#8172B3",
+        "Mutation": "#C44E52",
+    }
+    gen_map = {
+        "SeedInputGenerator": "Seed",
+        "UserInputGenerator": "Custom",
+        "RandomInputGenerator": "Random",
+        "AiInputGenerator": "AI",
+        "MutationInputGenerator": "Mutation",
+    }
+    gen_order = ["Seed", "Custom", "Random", "AI", "Mutation"]
+    labels = ["Seed (S)", "Custom (C)", "Random (R)", "AI (A)", "Mutation (M)"]
+
+    time_bins = np.linspace(0, 180, 181)
+    bin_centers = (time_bins[:-1] + time_bins[1:]) / 2.0
+
+    tasks_ordered = ["parse", "TreeValue", "_distance_norm",
+                     "DerivationTree", "make_def"]
+    task_titles = {
+        "parse": "parse",
+        "TreeValue": "TreeValue",
+        "_distance_norm": "_distance_norm",
+        "DerivationTree": "DerivationTree",
+        "make_def": "make_def",
+    }
+
+    task_counts = {t: {g: np.zeros(len(bin_centers))
+                       for g in gen_order} for t in tasks_ordered}
+
+    for tname in tasks_ordered:
+        sub = scram_runs[(scram_runs["Task"] == tname) &
+                         (scram_runs["Replicate"] == 1)]
+        if sub.empty:
+            continue
+        rid = sub.iloc[0]["RunID"]
+        mpk_files = glob.glob(os.path.join(run_dir, "artifacts", rid, "*.mpk"))
+        if not mpk_files:
+            continue
+        try:
+            with open(mpk_files[0], "rb") as f:
+                d = msgpack.unpackb(f.read())
+        except Exception:
+            continue
+        cig = d.get("stats", {}).get("generators", {}).get(
+            "CompositeInputGenerator", {})
+        cps = cig.get("checkpoints", [])
+        n_cps = len(cps)
+        if n_cps == 0:
+            continue
+
+        for i_cp, cp in enumerate(cps):
+            sec = min(179.9, 180.0 * (i_cp / max(1, n_cps - 1)))
+            bin_idx = int(sec)
+            if 0 <= bin_idx < len(bin_centers):
+                for gname, ginfo in cp.get("gens", {}).items():
+                    if ginfo.get("selected"):
+                        clean_g = gen_map.get(gname)
+                        if clean_g in task_counts[tname]:
+                            task_counts[tname][clean_g][bin_idx] += 1
+
+    window = 7
+    task_shares = {}
+    for tname in tasks_ordered:
+        counts = task_counts[tname]
+        smoothed = {}
+        tot_bin = np.zeros(len(bin_centers))
+        for g in gen_order:
+            s = pd.Series(counts[g]).rolling(
+                window, min_periods=1, center=True).mean().values
+            smoothed[g] = s
+            tot_bin += s
+        sh = {}
+        for g in gen_order:
+            sh[g] = np.where(tot_bin > 0, (smoothed[g] / tot_bin) * 100.0, 0.0)
+        task_shares[tname] = sh
+
+    fig, axs = plt.subplots(3, 2, figsize=(8.0, 9.0),
+                            sharex=False, sharey=True)
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.96,
+                        bottom=0.06, hspace=0.28, wspace=0.18)
+
+    flat_axs = axs.flatten()
+
+    for idx, tname in enumerate(tasks_ordered):
+        ax = flat_axs[idx]
+        sh = task_shares[tname]
+        y_stack = [sh[g] for g in gen_order]
+        colors = [gen_colors[g] for g in gen_order]
+
+        ax.stackplot(bin_centers, y_stack, colors=colors,
+                     alpha=0.9, edgecolor="white", linewidth=0.3)
+        ax.set_xlim(0, 180)
+        ax.set_ylim(0, 100)
+        ax.set_title(task_titles[tname], fontsize=9.5,
+                     fontweight="bold", pad=4)
+        ax.spines[:].set_visible(False)
+        ax.grid(axis="x", linestyle="--", alpha=0.35)
+        ax.tick_params(axis="both", which="both",
+                       bottom=True, left=True, labelsize=7.5)
+
+        if idx % 2 == 0:
+            ax.set_ylabel("Selection Share (%)", fontsize=8.5)
+        # Both bottom-most plots in each column get x-axis labels
+        if idx in (3, 4):
+            ax.set_xlabel("Time (s)", fontsize=8.5)
+
+    # Slot 6 (bottom right) hosts the vertical legend
+    ax_leg = flat_axs[5]
+    ax_leg.axis("off")
+    legend_handles = [
+        mpl.patches.Patch(
+            facecolor=gen_colors[g], edgecolor="white", label=lbl)
+        for g, lbl in reversed(list(zip(gen_order, labels)))
+    ]
+    leg = ax_leg.legend(
+        handles=legend_handles,
+        loc="center",
+        fontsize=10.0,
+        frameon=True,
+        edgecolor="#cccccc",
+        fancybox=True,
+        handlelength=1.6,
+        handleheight=1.0,
+        labelspacing=1.3,
+        title="Input Generator",
+        title_fontsize=10.5,
+    )
+    if leg.get_title():
+        leg.get_title().set_fontweight("bold")
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    fig.savefig(out_path, format="pdf", bbox_inches="tight")
+    plt.close(fig)
+    print(f"[PLOT] Generated Single-Run Generator Usage Plot: {out_path}")
+
+    # Companion LaTeX figure wrapper
+    tex_path = os.path.join(os.path.dirname(
+        os.path.abspath(out_path)), "fig-quarton-generators-single.tex")
+    fig_lines = [
+        r"\begin{figure*}[!htbp]",
+        r"  \centering",
+        r"  \includegraphics[width=\textwidth]{parts/pyplots-quarton-generators-single.pdf}",
+        r"  \caption[Representative single-trial input generator scheduling share for each task program]{Representative single-trial input generator scheduling share for each task program under SCRAM over 180 seconds.\figquartongeneratorscomment{}}",
+        r"  \label{quarton:fig:generators-single-run}",
+        r"\end{figure*}",
+    ]
+    with open(tex_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(fig_lines) + "\n")
+    print(
+        f"[FIGURE] Generated Single-Run Generator Figure Wrapper: {tex_path}")
 
 
 def generate_trials_table(df: pd.DataFrame, out_path: str):
@@ -748,8 +936,10 @@ def generate_cig_results_table(df: pd.DataFrame, out_path: str, stats: dict):
     ]
 
     measures = [
-        ("BranchCoveragePct", r"Measure 1: Branch Coverage (\%); higher is better", 1, 1.0, "mann_whitney_p"),
-        ("BugElicitationRate", r"Measure 2: Elicited Bugs (\%); higher is better", 1, 100.0, "fisher_p"),
+        ("BranchCoveragePct", r"Measure 1: Branch Coverage (\%); higher is better",
+         1, 1.0, "mann_whitney_p"),
+        ("BugElicitationRate", r"Measure 2: Elicited Bugs (\%); higher is better",
+         1, 100.0, "fisher_p"),
     ]
 
     for col, title, dec, scale, sig_key in measures:
@@ -896,19 +1086,23 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
     s_ctl_cov = df[df["Treatment"] == CONTROL_TREATMENT]["BranchCoveragePct"].dropna(
     ).values if not df.empty else []
 
-    el_ctl = int(df[df["Treatment"] == CONTROL_TREATMENT]["BugsElicited"].sum()) if not df.empty else 0
-    tot_ctl = int(df[df["Treatment"] == CONTROL_TREATMENT]["TaskBugCount"].sum()) if not df.empty else 0
+    el_ctl = int(df[df["Treatment"] == CONTROL_TREATMENT]
+                 ["BugsElicited"].sum()) if not df.empty else 0
+    tot_ctl = int(df[df["Treatment"] == CONTROL_TREATMENT]
+                  ["TaskBugCount"].sum()) if not df.empty else 0
+
+    col_spec = "l | >{\\centering\\arraybackslash}p{1.2cm} >{\\centering\\arraybackslash}p{1.9cm} >{\\centering\\arraybackslash}p{1.9cm} | >{\\centering\\arraybackslash}p{1.2cm} >{\\centering\\arraybackslash}p{1.9cm} >{\\centering\\arraybackslash}p{1.9cm}"
 
     lines = [
         r"\setlength{\tabcolsep}{3pt}",
         r"\definecolor{bettergreen}{RGB}{169,223,192}",
         r"\definecolor{worsered}{RGB}{245,183,177}",
-        r"\begin{tabular}{l | r c r | r c r}",
+        f"\\begin{{tabular}}{{{col_spec}}}",
         r"  \toprule",
-        r"  & \multicolumn{3}{c|}{\makebox[0pt][c]{\textbf{Measure 1}}} & \multicolumn{3}{c}{\makebox[0pt][c]{\textbf{Measure 2}}} \\",
-        r"  & \multicolumn{3}{c|}{\makebox[0pt][c]{\textbf{Branch Coverage ($U$-test)}}} & \multicolumn{3}{c}{\makebox[0pt][c]{\textbf{Elicited Bugs (Fisher's exact test)}}} \\",
+        r"  & \multicolumn{3}{c|}{\textbf{Measure 1}} & \multicolumn{3}{c}{\textbf{Measure 2}} \\",
+        r"  & \multicolumn{3}{c|}{\textbf{Branch Coverage ($U$-test)}} & \multicolumn{3}{c}{\textbf{Elicited Bugs (Fisher's exact test)}} \\",
         r"  \midrule",
-        r"  \textbf{Treatment} & \multicolumn{1}{c}{\textbf{$\Delta$}} & \textbf{Statistic} & \multicolumn{1}{c|}{\textbf{$p$}} & \multicolumn{1}{c}{\textbf{$\Delta$}} & \textbf{Statistic} & \multicolumn{1}{c}{\textbf{$p$}} \\",
+        r"  \textbf{Treatment} & \textbf{$\Delta$} & \textbf{Statistic} & \textbf{$p$} & \textbf{$\Delta$} & \textbf{Statistic} & \textbf{$p$} \\",
         r"  \midrule",
     ]
 
@@ -941,16 +1135,20 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
                 c3 = f"{p_str_cov}{star_cov}"
 
         # Measure 2: Two-tailed Fisher's exact test on raw counts
-        el_tr = int(df[df["Treatment"] == tr]["BugsElicited"].sum()) if not df.empty else 0
-        tot_tr = int(df[df["Treatment"] == tr]["TaskBugCount"].sum()) if not df.empty else 0
+        el_tr = int(df[df["Treatment"] == tr]
+                    ["BugsElicited"].sum()) if not df.empty else 0
+        tot_tr = int(df[df["Treatment"] == tr]
+                     ["TaskBugCount"].sum()) if not df.empty else 0
         p_val_el = compute_fisher_exact(el_tr, tot_tr, el_ctl, tot_ctl)
         if np.isnan(p_val_el) or tot_tr == 0 or tot_ctl == 0:
             e1, e2, e3 = "--", "--", "n/a"
         else:
-            delta_pct_el = (el_tr / el_ctl - 1.0) * 100.0 if el_ctl != 0 else 0.0
+            delta_pct_el = (el_tr / el_ctl - 1.0) * \
+                100.0 if el_ctl != 0 else 0.0
             sign_el = "+" if delta_pct_el >= 0 else ""
             delta_str_el = f"{sign_el}{delta_pct_el:.1f}\\%"
-            fish_table = [[el_tr, max(0, tot_tr - el_tr)], [el_ctl, max(0, tot_ctl - el_ctl)]]
+            fish_table = [[el_tr, max(0, tot_tr - el_tr)],
+                          [el_ctl, max(0, tot_ctl - el_ctl)]]
             res_fish = st.fisher_exact(fish_table)
             odds_ratio = float(res_fish.statistic)
             if np.isinf(odds_ratio):
@@ -975,9 +1173,10 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
 
     lines.extend([
         r"  \bottomrule",
-        r"  \multicolumn{7}{c}{\makebox[0pt][c]{\footnotesize Statistically significant differences (green) are marked as: $\ast$ ($p\!<\!0.05$), $\ast\ast$ ($p\!<\!0.01$), $\ast\ast\ast$ ($p\!<\!0.001$).}} \\",
-        r"  \multicolumn{7}{c}{\makebox[0pt][c]{\footnotesize Measure 1 evaluated via two-tailed Mann--Whitney $U$ test;}} \\",
-        r"  \multicolumn{7}{c}{\makebox[0pt][c]{\footnotesize Measure 2 evaluated via two-tailed Fisher's exact test.}} \\",
+        r"  \multicolumn{7}{c}{\footnotesize Statistically significant differences (green) are marked as:} \\",
+        r"  \multicolumn{7}{c}{\footnotesize $\ast$ ($p\!<\!0.05$), $\ast\ast$ ($p\!<\!0.01$), $\ast\ast\ast$ ($p\!<\!0.001$).} \\",
+        r"  \multicolumn{7}{c}{\footnotesize Measure 1 evaluated via two-tailed Mann--Whitney $U$ test;} \\",
+        r"  \multicolumn{7}{c}{\footnotesize Measure 2 evaluated via two-tailed Fisher's exact test.} \\",
         r"\end{tabular}",
     ])
 
@@ -1201,7 +1400,7 @@ def generate_cig_generator_table(run_dir: str, out_path: str, df: Optional[pd.Da
         task_bugs = set(rubric.get("tasks", {}).get(
             trial_task, {}).get("bugs", {}).keys())
 
-        # 1. Direct eliciting counts from mpk test executions
+        # Direct eliciting counts from mpk test executions
         mpk_path = os.path.join(run_dir, "artifacts", rid, f"{rid}.mpk")
         if os.path.exists(mpk_path):
             try:
@@ -1222,7 +1421,7 @@ def generate_cig_generator_table(run_dir: str, out_path: str, df: Optional[pd.Da
             except Exception:
                 pass
 
-        # 2. Lineage and originating counts from elicited_bugs.json
+        # Lineage and originating counts from elicited_bugs.json
         logf = os.path.join(run_dir, "artifacts", rid, "elicited_bugs.json")
         if os.path.exists(logf):
             try:
@@ -1254,7 +1453,7 @@ def generate_cig_generator_table(run_dir: str, out_path: str, df: Optional[pd.Da
         r"\definecolor{worsered}{RGB}{245,183,177}",
         r"\begin{tabular}{l | *{2}{>{\centering\arraybackslash}p{0.75cm}} | *{2}{>{\centering\arraybackslash}p{0.75cm}} | *{2}{>{\centering\arraybackslash}p{0.75cm}} | *{2}{>{\centering\arraybackslash}p{0.75cm}} | *{2}{>{\centering\arraybackslash}p{0.75cm}}}",
         r"  \toprule",
-        r"  & \multicolumn{10}{c}{\makebox[0pt][c]{\textbf{(E)liciting and (O)riginating Input Generator (SCRAM)}}} \\",
+        r"  & \multicolumn{10}{c}{\textbf{Eliciting and Originating Input Generator}} \\",
         r"  \midrule",
         r"  & \multicolumn{2}{c|}{\textbf{Seed}} & \multicolumn{2}{c|}{\textbf{Custom}} & \multicolumn{2}{c|}{\textbf{Random}} & \multicolumn{2}{c|}{\textbf{AI}} & \multicolumn{2}{c}{\textbf{Mutation}} \\",
         r"  \multicolumn{1}{c|}{\textbf{Bug ID}} & \textbf{E} & \textbf{O} & \textbf{E} & \textbf{O} & \textbf{E} & \textbf{O} & \textbf{E} & \textbf{O} & \textbf{E} & \textbf{O} \\",
@@ -1298,7 +1497,6 @@ def generate_cig_generator_table(run_dir: str, out_path: str, df: Optional[pd.Da
     lines.extend([
         r"  \bottomrule",
         r"  \multicolumn{11}{c}{\footnotesize Shading: Red (0), Yellow ($\le$75\% of reps), Green (100\% elicitation/origination).} \\",
-        r"  \multicolumn{11}{c}{\footnotesize Format: E = Eliciting inputs; O = Originating inputs (inputs mutated to elicit the bug).} \\",
         r"\end{tabular}",
     ])
 
@@ -1424,21 +1622,35 @@ def generate_provenance_listing(run_dir: str, out_path: str, df: Optional[pd.Dat
                         val[4], dict) else val[4]
 
                     fn_name = src.get("fnName", "fuzz_parse_generator")
-                    muts = ", ".join(src.get("steps", {}).get("mutators", []))
+                    muts_raw = src.get("steps", {}).get("mutators", [])
+                    muts_short = ", ".join(
+                        m.replace("string-", "").replace("boolean-",
+                                                         "").replace("number-", "")
+                        for m in muts_raw
+                    )
 
                     if i == 0:
                         origin_name = "SeedInput" if "Seed" in selected[
                             "chain"] else f"CustomInputGenerator[{fn_name}]"
                         header = f"Step {i}: Origin: {origin_name}"
                     else:
-                        header = f"Step {i}: Mutate: MutationInputGenerator[{muts}]"
+                        header = f"Step {i}: Mutate: Mutation[{muts_short}]"
 
                     formatted_lines.append(header)
 
-                    ARROW_COL = 46
+                    ARROW_COL = 36
+
+                    def format_val(val_str, max_len=20):
+                        s = str(val_str)
+                        if len(s) > max_len:
+                            if s.endswith('"'):
+                                return s[:max_len - 4] + '..."'
+                            return s[:max_len - 3] + "..."
+                        return s
 
                     def add_line(field_name, field_val, arrow_text=""):
-                        prefix = f"  {field_name:<17} {field_val}"
+                        val_display = format_val(field_val)
+                        prefix = f"  {field_name:<17} {val_display}"
                         if arrow_text:
                             formatted_lines.append(
                                 f"{prefix:<{ARROW_COL}}{arrow_text}")
@@ -1456,24 +1668,24 @@ def generate_provenance_listing(run_dir: str, out_path: str, df: Optional[pd.Dat
                             n_spec = "<-- mutated spec"
                         if c_str != prev_vals[1]:
                             if c_str == "":
-                                n_cstr = "<-- truncated to empty string"
+                                n_cstr = "<-- truncated to empty"
                             elif len(c_str) < len(prev_vals[1]):
-                                n_cstr = "<-- deleted characters"
+                                n_cstr = "<-- deleted chars"
                             elif len(c_str) > len(prev_vals[1]):
                                 n_cstr = "<-- inserted block"
                             else:
-                                n_cstr = "<-- replaced/jumbled chars"
+                                n_cstr = "<-- jumbled chars"
                         if u_std != prev_vals[2]:
                             n_ustd = f"<-- mutated to {u_std}"
                         if chk != prev_vals[3]:
                             n_chk = f"<-- mutated to {chk}"
                         if sym != prev_vals[4]:
                             if sym == "":
-                                n_sym = "<-- truncated to empty string"
+                                n_sym = "<-- truncated to empty"
                             elif len(sym) < len(prev_vals[4]):
-                                n_sym = "<-- deleted characters"
+                                n_sym = "<-- deleted chars"
                             else:
-                                n_sym = "<-- replaced/jumbled chars"
+                                n_sym = "<-- jumbled chars"
 
                     spec_escaped = str(spec).replace("\n", "\\n")
                     add_line("spec:", f"\"{spec_escaped}\"", n_spec)
@@ -1486,14 +1698,18 @@ def generate_provenance_listing(run_dir: str, out_path: str, df: Optional[pd.Dat
 
                 # Final eliciting mutation step
                 step_idx = len(chain)
-                elicit_muts = selected["chain"].split(
-                    "->")[-1].replace("Mutation", "").strip("[]")
+                elicit_muts_raw = selected["chain"].split(
+                    "->")[-1].replace("Mutation", "").strip("[]").split(",")
+                elicit_muts_short = ", ".join(
+                    m.strip().replace("string-", "").replace("boolean-", "").replace("number-", "")
+                    for m in elicit_muts_raw
+                )
                 formatted_lines.append(
-                    f"Step {step_idx}: Elicit: MutationInputGenerator[{elicit_muts}]")
+                    f"Step {step_idx}: Elicit: Mutation[{elicit_muts_short}]")
                 spec_str = str(prev_vals[0]).replace("\n", "\\n")
                 add_line("spec:", f"\"{spec_str}\"")
                 add_line(
-                    "constraint_str:", f"\"{prev_vals[1]}#\"", "<-- inserted '#' token (ELICITS BUG)")
+                    "constraint_str:", f"\"{prev_vals[1]}#\"", "<-- inserted '#' (ELICITS BUG)")
                 add_line("use_stdlib:", f"{prev_vals[2]}")
                 add_line("check:", f"{prev_vals[3]}")
                 add_line("start_symbol:", f"\"{prev_vals[4]}\"")
@@ -1932,6 +2148,10 @@ def main():
     gen_plot_path = os.path.join(parts_dir, "pyplots-quarton-generators.pdf")
     generate_generator_usage_plot(df, run_dir, gen_plot_path)
 
+    gen_single_plot_path = os.path.join(
+        parts_dir, "pyplots-quarton-generators-single.pdf")
+    generate_single_run_generator_usage_plot(df, run_dir, gen_single_plot_path)
+
     output_files = [
         "data-quarton.tex",
         "tab-quarton-participants.tex",
@@ -1948,11 +2168,13 @@ def main():
         "fig-quarton-distancenorm.tex",
         "fig-quarton-derivationtree.tex",
         "fig-quarton-generators.tex",
+        "fig-quarton-generators-single.tex",
         "pyplots-quarton.pdf",
         "pyplots-quarton-makedef.pdf",
         "pyplots-quarton-distancenorm.pdf",
         "pyplots-quarton-derivationtree.pdf",
         "pyplots-quarton-generators.pdf",
+        "pyplots-quarton-generators-single.pdf",
     ]
 
     print(

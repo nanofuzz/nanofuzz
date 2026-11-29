@@ -1,12 +1,27 @@
 #!/usr/bin/env python3
+import pandas as pd
+import msgpack
+from typing import Any
+import time
+import subprocess
+import signal
+import shutil
+import random
+import multiprocessing
+import json
+import datetime
+import argparse
 import os
 import sys
 
 # Auto-re-execute using venv python if current interpreter lacks msgpack/pandas
 for _cand in [
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "target", ".venv", "bin", "python")),
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".venv", "bin", "python")),
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "worktrees", "w1", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__),
+                    "..", "target", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__),
+                    "..", "..", ".venv", "bin", "python")),
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
+                    "worktrees", "w1", ".venv", "bin", "python")),
 ]:
     if os.path.exists(_cand) and os.path.realpath(sys.executable) != os.path.realpath(_cand):
         try:
@@ -15,20 +30,6 @@ for _cand in [
             break
         except ImportError:
             os.execv(_cand, [_cand] + sys.argv)
-
-import argparse
-import datetime
-import json
-import multiprocessing
-import random
-import shutil
-import signal
-import subprocess
-import time
-from typing import Any
-
-import msgpack
-import pandas as pd
 
 
 """
@@ -233,8 +234,6 @@ def execute_nanofuzz_run(
     env["NANOFUZZ_ELICITATION_LOG"] = interceptor_log_path
 
     # Nanofuzz tracks suite runtime from generation start.
-    # Provide a generous 120-second grace period for Python host startup (16 workers),
-    # AST analysis, Gemini API network calls (up to 30s timeout), and final coverage serialization.
     timeout_sec = (runtime_ms / 1000.0) + 120.0
     start_time = time.time()
 
@@ -718,23 +717,34 @@ def lane_worker_loop(
                         )
 
                     # Move winning attempt files to root, leaving relative symlinks in attempt_dir to avoid duplicate storage
-                    root_mpk = os.path.join(trial_artifact_dir, f"{run_id}.mpk")
-                    root_log = os.path.join(trial_artifact_dir, "elicited_bugs.json")
-                    root_stdout = os.path.join(trial_artifact_dir, "stdout.txt")
-                    root_stderr = os.path.join(trial_artifact_dir, "stderr.txt")
+                    root_mpk = os.path.join(
+                        trial_artifact_dir, f"{run_id}.mpk")
+                    root_log = os.path.join(
+                        trial_artifact_dir, "elicited_bugs.json")
+                    root_stdout = os.path.join(
+                        trial_artifact_dir, "stdout.txt")
+                    root_stderr = os.path.join(
+                        trial_artifact_dir, "stderr.txt")
 
                     if os.path.exists(attempt_mpk_path):
                         shutil.move(attempt_mpk_path, root_mpk)
-                        os.symlink(os.path.join("..", f"{run_id}.mpk"), attempt_mpk_path)
+                        os.symlink(os.path.join(
+                            "..", f"{run_id}.mpk"), attempt_mpk_path)
                     if os.path.exists(attempt_interceptor_log_path):
                         shutil.move(attempt_interceptor_log_path, root_log)
-                        os.symlink(os.path.join("..", "elicited_bugs.json"), attempt_interceptor_log_path)
-                    shutil.move(os.path.join(attempt_dir, "stdout.txt"), root_stdout)
-                    os.symlink(os.path.join("..", "stdout.txt"), os.path.join(attempt_dir, "stdout.txt"))
-                    shutil.move(os.path.join(attempt_dir, "stderr.txt"), root_stderr)
-                    os.symlink(os.path.join("..", "stderr.txt"), os.path.join(attempt_dir, "stderr.txt"))
+                        os.symlink(os.path.join(
+                            "..", "elicited_bugs.json"), attempt_interceptor_log_path)
+                    shutil.move(os.path.join(
+                        attempt_dir, "stdout.txt"), root_stdout)
+                    os.symlink(os.path.join("..", "stdout.txt"),
+                               os.path.join(attempt_dir, "stdout.txt"))
+                    shutil.move(os.path.join(
+                        attempt_dir, "stderr.txt"), root_stderr)
+                    os.symlink(os.path.join("..", "stderr.txt"),
+                               os.path.join(attempt_dir, "stderr.txt"))
                     with open(os.path.join(attempt_dir, "promoted.txt"), "w", encoding="utf-8") as f:
-                        f.write(f"Attempt {attempt} succeeded. Artifacts promoted to trial root.\n")
+                        f.write(
+                            f"Attempt {attempt} succeeded. Artifacts promoted to trial root.\n")
                     break
                 except Exception as exc:
                     last_err = exc
@@ -789,7 +799,7 @@ def print_post_check_summary(results_rows: list, rubric: dict):
     print(
         f"Total Trials: {total_trials} | Completed: {len(completed)} | Failed: {total_trials - len(completed)}")
 
-    # 1. Denominator Cross-Checks
+    # Denominator Cross-Checks
     denom_errors = []
     for r in results_rows:
         task = r["Task"]
@@ -808,7 +818,7 @@ def print_post_check_summary(results_rows: list, rubric: dict):
         for rid, tsk, exp, act in denom_errors:
             print(f"    - {rid} ({tsk}): expected {exp}, got {act}")
 
-    # 2. Defect Cross-Checks (Interceptor vs Validator)
+    # Defect Cross-Checks (Interceptor vs Validator)
     print("\n✓ Defect Cross-Checks:")
     for r in sorted(results_rows, key=lambda x: x["Sequence"]):
         rid = r["RunID"]
@@ -826,7 +836,7 @@ def print_post_check_summary(results_rows: list, rubric: dict):
         rate = r["BugElicitationRate"]
         print(f"    [{rid}] {task:<15} under {tr:<6} => Elicited {el}/{tot} bugs ({rate:.1%}) | Cov: {cov}% ({r['BranchesCovered']}/{r['BranchesTotal']}) | Tests: {tests}")
 
-    # 3. Provenance Verification
+    # Provenance Verification
     prov_empty = [r["RunID"] for r in results_rows if r.get(
         "BugsElicited", 0) > 0 and not r.get("ElicitingGenerators")]
     if not prov_empty:
