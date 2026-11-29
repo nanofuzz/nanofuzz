@@ -721,6 +721,11 @@ export class FuzzerV3 {
                   (performance.now() - this._stats.startGenTime)
               )
             : undefined;
+
+        if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+          return undefined;
+        }
+
         const waitTimer = setTimeout(() => {
           update({
             type: "waiting-for-generator",
