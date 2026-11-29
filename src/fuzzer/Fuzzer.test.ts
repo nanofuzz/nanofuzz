@@ -10,6 +10,8 @@ import {
 import { intOptions, initParser } from "./FuzzerTestHelper";
 import { getToolVersion } from "../ToolVersion";
 import { determineWorkerCount } from "./Util";
+import { LlmAdapter } from "./adapters/LlmAdapter";
+import * as Config from "../Config";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1008,6 +1010,80 @@ describe("fuzzer: general & parameterized engine tests", () => {
           expect(run2.stats.counters.testingRuns).toBe(2);
           expect(run2.stats.outcomes.total).toBeGreaterThan(run1Total);
         } finally {
+          try {
+            fs.rmSync(tmpdir, {
+              recursive: true,
+              force: true,
+              maxRetries: 10,
+              retryDelay: 100,
+            });
+          } catch {
+            // Ignore
+          }
+        }
+      });
+
+      it(`engine ${engine}: terminates cleanly on suiteTimeout when only AiInputGenerator is active and LLM query is in-flight`, async () => {
+        const tmpdir = fs.mkdtempSync(
+          path.join(os.tmpdir(), "nanofuzz-fuzzer-ai-timeout-")
+        );
+        const tsFile = path.join(tmpdir, "test.ts");
+        fs.writeFileSync(
+          tsFile,
+          `
+          export function addOne(x: number): number {
+            return x + 1;
+          }
+          `
+        );
+
+        Config.override("nanofuzz.ai.provider", "openai");
+        Config.override("nanofuzz.ai.model", "gpt-4o");
+        Config.override("nanofuzz.ai.apiKey", "mock-api-key");
+        Config.override("nanofuzz.ai.cacheMode", "mock");
+
+        spyOn(LlmAdapter.prototype, "query").and.callFake(
+          async () =>
+            new Promise((resolve) => {
+              setTimeout(
+                () =>
+                  resolve({
+                    text: '{"items": [{"x": 42}]}',
+                    stats: {
+                      tokensSent: 10,
+                      tokensSentCost: { amt: 0.001, unit: "USD" },
+                      tokensReceived: 10,
+                      tokensReceivedCost: { amt: 0.001, unit: "USD" },
+                    },
+                  }),
+                5000
+              );
+            })
+        );
+
+        const options = {
+          ...intOptions,
+          maxTests: 100,
+          suiteTimeout: 200,
+          fnTimeout: 1000,
+          generators: {
+            RandomInputGenerator: { enabled: false },
+            MutationInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: true },
+          },
+        };
+
+        try {
+          const startTime = performance.now();
+          const tester = FuzzerFactory(tsFile, "addOne", options, { engine });
+          const run = await tester.test();
+          const elapsed = performance.now() - startTime;
+
+          expect(run.stopReason).toBe(FuzzStopReason.MAXTIME);
+          expect(elapsed).toBeLessThan(1500);
+        } finally {
+          Config.clearOverrides();
           try {
             fs.rmSync(tmpdir, {
               recursive: true,
