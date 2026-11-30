@@ -85,9 +85,11 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   /**
    * Sets the active worker count and propagates to subgenerators.
    */
-  public override set workerCount(count: number) {
+  public set workerCount(count: number) {
     for (const subgen of this._subgens) {
-      subgen.workerCount = count;
+      if ("workerCount" in subgen) {
+        Reflect.set(subgen, "workerCount", count);
+      }
     }
   } // setter: workerCount
 
