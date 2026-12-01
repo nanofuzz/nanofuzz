@@ -74,6 +74,124 @@ def greeting(name: a) -> a:
     });
   });
 
+  it("Plain union type alias: T = typeA | typeB", () => {
+    const types = ProgramFactory.fromSource(
+      () => `T = int | str`,
+      "python"
+    ).types;
+
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].name).toEqual("T");
+    expect(types["T"].isExported).toBeTrue();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["T"].type?.children.map((child) => child.type?.type)).toEqual([
+      ArgTag.NUMBER,
+      ArgTag.STRING,
+    ]);
+  });
+
+  it("Plain union type alias in function", () => {
+    const fns = ProgramFactory.fromSource(
+      () => `T = int | str
+def process(val: T) -> T:
+  return val`,
+      "python"
+    ).functionsExported;
+
+    expect(Object.keys(fns).length).toEqual(1);
+    expect(fns["process"]).toBeDefined();
+    const args = fns["process"].getArgDefs();
+    expect(args.length).toEqual(1);
+    expect(args[0].getName()).toEqual("val");
+    expect(args[0].getType()).toEqual(ArgTag.UNION);
+    expect(args[0].getTypeRef()).toEqual("T");
+    expect(args[0].getChildren().length).toEqual(2);
+    expect(args[0].getChildren().map((c) => c.getType())).toEqual([
+      ArgTag.NUMBER,
+      ArgTag.STRING,
+    ]);
+    expect(PythonProgram.getTypeAnnotation(args[0])).toEqual("T");
+  });
+
+  it("Chained plain union type alias and complex arms", () => {
+    const types = ProgramFactory.fromSource(
+      () => `NumberOrStringOrBool = int | str | bool
+MaybeList = list[int] | None
+Parenthesized = (int | str)`,
+      "python"
+    ).types;
+
+    expect(types["NumberOrStringOrBool"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["MaybeList"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["MaybeList"].type?.children[0].type).toEqual(
+      jasmine.objectContaining({ type: ArgTag.NUMBER, dims: 1 })
+    );
+    expect(types["MaybeList"].type?.children[1].type?.type).toEqual(
+      ArgTag.LITERAL
+    );
+    expect(types["Parenthesized"].type?.type).toEqual(ArgTag.UNION);
+    expect(
+      types["Parenthesized"].type?.children.map((c) => c.type?.type)
+    ).toEqual([ArgTag.NUMBER, ArgTag.STRING]);
+  });
+
+  it("Plain union type alias with TypeAlias annotation", () => {
+    const types = ProgramFactory.fromSource(
+      () => `from typing import TypeAlias
+AnnotatedAlias: TypeAlias = int | str`,
+      "python"
+    ).types;
+
+    expect(types["AnnotatedAlias"]).toBeDefined();
+    expect(types["AnnotatedAlias"].type?.type).toEqual(ArgTag.UNION);
+    expect(
+      types["AnnotatedAlias"].type?.children.map((c) => c.type?.type)
+    ).toEqual([ArgTag.NUMBER, ArgTag.STRING]);
+  });
+
+  it("Plain union type alias with inline comments", () => {
+    const types = ProgramFactory.fromSource(
+      () => `# Leading comment
+T = (
+  int # arm 1
+  | str # arm 2
+  | bool # arm 3
+) # trailing comment
+U = int | /* not python comment */ str # comment
+V: TypeAlias = int | str # inline comment`,
+      "python"
+    ).types;
+
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["T"].type?.children.length).toBeGreaterThanOrEqual(2);
+    expect(types["V"]).toBeDefined();
+  });
+
+  it("Ignores non-type bitwise OR and typed variable assignments", () => {
+    const types = ProgramFactory.fromSource(
+      () => `FLAGS = 1 | 2
+typed_var: int = 1 | 2
+T = int | str`,
+      "python"
+    ).types;
+
+    expect(types["FLAGS"]).toBeUndefined();
+    expect(types["typed_var"]).toBeUndefined();
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+  });
+
+  it("Throws error on duplicate plain type alias", () => {
+    expect(() =>
+      ProgramFactory.fromSource(
+        () => `T = int | str
+T = float | bool`,
+        "python"
+      )
+    ).toThrowError(/Duplicate type alias 'T'/);
+  });
+
   it("Local type alias in function", () => {
     const fns = ProgramFactory.fromSource(
       () => `type a = str

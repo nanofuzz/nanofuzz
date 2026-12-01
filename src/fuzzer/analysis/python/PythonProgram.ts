@@ -363,7 +363,7 @@ export class PythonProgram extends AbstractProgram {
       return this._imports.identifiers[node.text]?.imported === "TypedDict";
     };
 
-    // 1. Class-based TypedDict: class Foo(TypedDict): ...
+    // Class-based TypedDict: class Foo(TypedDict): ...
     for (const classNode of Parser.getNamedChildrenNoComments(
       ast.rootNode
     ).filter((node) => node.type === "class_definition")) {
@@ -417,7 +417,7 @@ export class PythonProgram extends AbstractProgram {
       };
     }
 
-    // 2. Functional-style TypedDict: Foo = TypedDict('Foo', {'in': int, 'out': str})
+    // Functional-style TypedDict: Foo = TypedDict('Foo', {'in': int, 'out': str})
     for (const expressionNode of Parser.getNamedChildrenNoComments(
       ast.rootNode
     ).filter((node) => node.type === "expression_statement")) {
@@ -487,8 +487,116 @@ export class PythonProgram extends AbstractProgram {
         };
       }
     }
+
+    // Plain union type alias: T = typeA | typeB (and T: TypeAlias = typeA | typeB)
+    const isTypeAliasAnnotation = (node: Parser.Node): boolean => {
+      const typeText = node.text;
+      if (
+        [
+          "TypeAlias",
+          "typing.TypeAlias",
+          "typing_extensions.TypeAlias",
+        ].includes(typeText)
+      ) {
+        return true;
+      }
+      return this._imports.identifiers[typeText]?.imported === "TypeAlias";
+    };
+
+    const isUnionTypeArm = (node: Parser.Node): boolean => {
+      let current = node;
+      while (
+        current.type === "parenthesized_expression" ||
+        current.type === "type"
+      ) {
+        const inner = Parser.getFirstNamedChildNoComments(current);
+        if (!inner) return false;
+        current = inner;
+      }
+      if (current.type === "binary_operator") {
+        return isUnionTypeNode(current);
+      }
+      switch (current.type) {
+        case "identifier":
+        case "none":
+        case "generic_type":
+        case "subscript":
+        case "attribute":
+        case "member_type":
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    const isUnionTypeNode = (node: Parser.Node): boolean => {
+      let current = node;
+      while (
+        current.type === "parenthesized_expression" ||
+        current.type === "type"
+      ) {
+        const inner = Parser.getFirstNamedChildNoComments(current);
+        if (!inner) return false;
+        current = inner;
+      }
+      if (current.type !== "binary_operator") {
+        return false;
+      }
+      const op =
+        current.childForFieldName("operator")?.text ??
+        current.children.find((c) => !c.isNamed && c.text === "|")?.text;
+      if (op !== "|") {
+        return false;
+      }
+      const left = current.childForFieldName("left");
+      const right = current.childForFieldName("right");
+      if (!left || !right) {
+        return false;
+      }
+      return isUnionTypeArm(left) && isUnionTypeArm(right);
+    };
+
+    for (const expressionNode of Parser.getNamedChildrenNoComments(
+      ast.rootNode
+    ).filter((node) => node.type === "expression_statement")) {
+      for (const assignmentNode of expressionNode.children.filter(
+        (node) => node.type === "assignment"
+      )) {
+        const left = assignmentNode.childForFieldName("left");
+        const right = assignmentNode.childForFieldName("right");
+        if (!left || !right || left.type !== "identifier") {
+          continue;
+        }
+
+        const typeAnnotation = assignmentNode.childForFieldName("type");
+        if (typeAnnotation && !isTypeAliasAnnotation(typeAnnotation)) {
+          continue;
+        }
+
+        let valueNode = right;
+        while (valueNode.type === "parenthesized_expression") {
+          const inner = Parser.getFirstNamedChildNoComments(valueNode);
+          if (!inner) break;
+          valueNode = inner;
+        }
+
+        if (!isUnionTypeNode(valueNode)) {
+          continue;
+        }
+
+        const name = left.text;
+        if (name in types) {
+          throw new Error(
+            `Duplicate type alias '${name}' found in module '${filename}'`
+          );
+        }
+
+        types[name] = { ...this._getTypeRefFromAstNode(valueNode), name };
+      }
+    }
+
     return types;
-  }
+  } // fn: _findTypes()
 
   /**
    * Returns the literal value from a `Literal[...]` generic_type node.
@@ -761,11 +869,12 @@ export class PythonProgram extends AbstractProgram {
    */
   protected _getChildrenFromNode(node: Parser.SyntaxNode): TypeRef[] {
     switch (node.type) {
-      // Unwrap the `type` wrapper and recurse.
-      case "type": {
+      // Unwrap the `type` wrapper or parenthesized expression and recurse.
+      case "type":
+      case "parenthesized_expression": {
         const child = Parser.getFirstNamedChildNoComments(node);
         if (!child) {
-          throw new Error(`Empty 'type' node in _getChildrenFromNode`);
+          throw new Error(`Empty '${node.type}' node in _getChildrenFromNode`);
         }
         return this._getChildrenFromNode(child);
       }
@@ -1450,7 +1559,7 @@ export class PythonProgram extends AbstractProgram {
     const argsNode = callNode.childForFieldName("arguments");
     if (!argsNode) return undefined;
 
-    // 1. Look for a named keyword argument (e.g., min_size=5)
+    // Look for a named keyword argument (e.g., min_size=5)
     const kwdNode = Parser.getNamedChildrenNoComments(argsNode).find(
       (child) =>
         child.type === "keyword_argument" &&
@@ -1462,7 +1571,7 @@ export class PythonProgram extends AbstractProgram {
       );
     }
 
-    // 2. Fallback: look for a positional argument at index `pos`
+    // Fallback: look for a positional argument at index `pos`
     if (pos >= 0) {
       const isPositionalArg = (node: Parser.Node): boolean =>
         [
