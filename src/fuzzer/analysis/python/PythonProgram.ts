@@ -488,7 +488,7 @@ export class PythonProgram extends AbstractProgram {
       }
     }
 
-    // Plain union type alias: T = typeA | typeB (and T: TypeAlias = typeA | typeB)
+    // Assignment-based type aliases (PEP 613 TypeAlias, NewType, containers, plain unions, primitive aliases)
     const isTypeAliasAnnotation = (node: Parser.Node): boolean => {
       const typeText = node.text;
       if (
@@ -501,6 +501,74 @@ export class PythonProgram extends AbstractProgram {
         return true;
       }
       return this._imports.identifiers[typeText]?.imported === "TypeAlias";
+    };
+
+    const isNewTypeBase = (node: Parser.Node | null | undefined): boolean => {
+      if (!node) return false;
+      const text = node.text;
+      if (
+        [
+          "NewType",
+          "typing.NewType",
+          "typing_extensions.NewType",
+        ].includes(text)
+      ) {
+        return true;
+      }
+      return this._imports.identifiers[text]?.imported === "NewType";
+    };
+
+    const KNOWN_CONTAINER_BASES = new Set([
+      "list",
+      "List",
+      "Sequence",
+      "MutableSequence",
+      "Iterable",
+      "Collection",
+      "set",
+      "Set",
+      "frozenset",
+      "FrozenSet",
+      "dict",
+      "Dict",
+      "Mapping",
+      "MutableMapping",
+      "tuple",
+      "Tuple",
+      "Union",
+      "Optional",
+      "Literal",
+    ]);
+
+    const isContainerSubscript = (node: Parser.Node): boolean => {
+      if (node.type !== "generic_type" && node.type !== "subscript") {
+        return false;
+      }
+      try {
+        const { base } = this._getGenericParts(node);
+        return KNOWN_CONTAINER_BASES.has(base);
+      } catch {
+        return false;
+      }
+    };
+
+    const BUILTIN_TYPE_IDENTIFIERS = new Set([
+      "int",
+      "float",
+      "complex",
+      "str",
+      "bool",
+      "bytes",
+      "bytearray",
+    ]);
+
+    const isTypeIdentifier = (node: Parser.Node): boolean => {
+      if (node.type !== "identifier") return false;
+      if (BUILTIN_TYPE_IDENTIFIERS.has(node.text)) return true;
+      if (node.text in types) return true;
+      const imp = this._imports.identifiers[node.text];
+      if (imp && imp.imported !== "*") return true;
+      return false;
     };
 
     const isUnionTypeArm = (node: Parser.Node): boolean => {
@@ -569,7 +637,10 @@ export class PythonProgram extends AbstractProgram {
         }
 
         const typeAnnotation = assignmentNode.childForFieldName("type");
-        if (typeAnnotation && !isTypeAliasAnnotation(typeAnnotation)) {
+        const hasTypeAliasAnnot = typeAnnotation
+          ? isTypeAliasAnnotation(typeAnnotation)
+          : false;
+        if (typeAnnotation && !hasTypeAliasAnnot) {
           continue;
         }
 
@@ -580,7 +651,30 @@ export class PythonProgram extends AbstractProgram {
           valueNode = inner;
         }
 
-        if (!isUnionTypeNode(valueNode)) {
+        let isTypeAlias = false;
+        let typeSourceNode = valueNode;
+
+        if (hasTypeAliasAnnot) {
+          isTypeAlias = true;
+        } else if (isUnionTypeNode(valueNode)) {
+          isTypeAlias = true;
+        } else if (isContainerSubscript(valueNode)) {
+          isTypeAlias = true;
+        } else if (
+          valueNode.type === "call" &&
+          isNewTypeBase(valueNode.childForFieldName("function"))
+        ) {
+          const argumentsNode = valueNode.childForFieldName("arguments");
+          const callArgs = Parser.getNamedChildrenNoComments(argumentsNode);
+          if (callArgs.length >= 2) {
+            isTypeAlias = true;
+            typeSourceNode = callArgs[1];
+          }
+        } else if (isTypeIdentifier(valueNode)) {
+          isTypeAlias = true;
+        }
+
+        if (!isTypeAlias) {
           continue;
         }
 
@@ -591,7 +685,7 @@ export class PythonProgram extends AbstractProgram {
           );
         }
 
-        types[name] = { ...this._getTypeRefFromAstNode(valueNode), name };
+        types[name] = { ...this._getTypeRefFromAstNode(typeSourceNode), name };
       }
     }
 
@@ -610,13 +704,21 @@ export class PythonProgram extends AbstractProgram {
    * @returns The literal value as an ArgType
    */
   protected _getLiteralValueFromNode(node: Parser.SyntaxNode): ArgType {
-    // generic_type -> type_parameter -> type -> <value>
-    const argsNode = Parser.getNamedChildrenNoComments(node).find(
-      (c) => c.type === "type_parameter"
-    );
-    let valueNode = Parser.getFirstNamedChildNoComments(argsNode);
-    if (valueNode?.type === "type") {
-      valueNode = Parser.getFirstNamedChildNoComments(valueNode);
+    let valueNode: Parser.SyntaxNode | undefined;
+    if (node.type === "generic_type") {
+      const argsNode = Parser.getNamedChildrenNoComments(node).find(
+        (c) => c.type === "type_parameter"
+      );
+      valueNode = Parser.getFirstNamedChildNoComments(argsNode);
+      if (valueNode?.type === "type") {
+        valueNode = Parser.getFirstNamedChildNoComments(valueNode);
+      }
+    } else {
+      const args = node.childrenForFieldName("subscript");
+      valueNode = args[0];
+      if (valueNode?.type === "type") {
+        valueNode = Parser.getFirstNamedChildNoComments(valueNode);
+      }
     }
     if (!valueNode) {
       throw new Error(`Missing literal value in '${node.text}'`);
