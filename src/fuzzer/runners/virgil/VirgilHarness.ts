@@ -113,10 +113,23 @@ export function buildVirgilHarness(
 
   const allTrackedFiles = [normTarget, ...localModules, ...externalFiles];
 
+  // Build composite digest of content/mtime across all tracked dependency files
+  const fileDigests = allTrackedFiles
+    .sort()
+    .map((f) => {
+      try {
+        const stat = fs.statSync(f);
+        return `${f}:${stat.mtimeMs}:${stat.size}`;
+      } catch {
+        return `${f}:missing`;
+      }
+    })
+    .join(";");
+
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}`
+      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}:${fileDigests}`
     )
     .digest("hex");
 
