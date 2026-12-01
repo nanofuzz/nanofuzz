@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import * as Config from "../../Config";
+import { clearCachedRawResults } from "../../ui/Agent";
 import * as ParserAdapter from "./ParserAdapter";
 import {
   ListTargetsTool,
@@ -87,8 +88,7 @@ describe("VscodeLmAdapter", () => {
       expect(prepared.invocationMessage).toContain(
         "testStandardVoidReturnUndefined"
       );
-      expect(prepared.confirmationMessages).toBeDefined();
-      expect(prepared.confirmationMessages?.message).toContain("NaNofuzz");
+      expect(prepared.confirmationMessages).toBeUndefined();
     }
   });
 
@@ -229,9 +229,9 @@ describe("VscodeLmAdapter", () => {
     );
     expect(res2.model).toBe("gemini-3.7-flash");
 
-    const res3 = await resolveMatchingModel("copilot", "fictional-model-999");
-    expect(res3.vendor).toBe("copilot");
-    expect(res3.model).toBeDefined();
+    await expectAsync(
+      resolveMatchingModel("copilot", "fictional-model-999")
+    ).toBeRejectedWithError(/fictional-model-999.*not found/);
   });
 
   it("findBugs: prepare and invoke", async () => {
@@ -268,6 +268,7 @@ describe("VscodeLmAdapter", () => {
   });
 
   it("showResults: prepare and invoke", async () => {
+    clearCachedRawResults();
     const tool = new ShowResultsTool();
     const prepared = tool.prepareInvocation({
       input: {

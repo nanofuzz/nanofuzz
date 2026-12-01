@@ -2,8 +2,8 @@
   "name": "nanofuzz",
   "displayName": "NaNofuzz",
   "publisher": "penrose",
-  "version": "0.4.1",
-  "description": "NaNofuzz is a fast and easy-to-use automatic test suite generator for TypeScript, Python, Rust, Java, OCaml/OxCaml, and Virgil that runs inside VS Code",
+  "version": "0.4.2",
+  "description": "NaNofuzz is a fast and easy-to-use automatic test suite generator for TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, and Virgil that runs inside VS Code",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nanofuzz/nanofuzz.git"
@@ -37,9 +37,15 @@
     "onLanguage:ocaml",
     "onLanguage:oxcaml",
     "onLanguage:java",
+    "onLanguage:go",
     "onLanguage:virgil",
     "onLanguage:typescriptreact",
-    "onWebviewPanel:FuzzPanel"
+    "onWebviewPanel:FuzzPanel",
+    "onLanguageModelTool:nanofuzz_listTargets",
+    "onLanguageModelTool:nanofuzz_fuzzFunction",
+    "onLanguageModelTool:nanofuzz_findBugs",
+    "onLanguageModelTool:nanofuzz_showResults",
+    "onLanguageModelTool:nanofuzz_shrinkInputs"
   ],
   "contributes": {
     "languages": [
@@ -85,7 +91,7 @@
       {
         "name": "nanofuzz_listTargets",
         "displayName": "List NaNofuzz Targets",
-        "modelDescription": "Discovers and lists functions (exported and unexported, synchronous and asynchronous), type signatures, parameter structures, and ready-to-use property validator, input transformer, and custom input generator code templates (validatorTemplate, transformerTemplate, and generatorTemplate) in a TypeScript, Python, Rust, Java, OCaml/OxCaml, or Virgil source file that can be targeted for structure-aware fuzzing and property testing. Functions under test with preconditions can be paired with an input transformer using assume(condition) (or assume!(...) in Rust) or raise/throw UnsatisfiedAssumption(msg) to filter out invalid or out-of-domain inputs from the fuzzing loop. Functions with domain-specific input distributions or sequences can be paired with a custom generator (<fn>Generator) taking a pseudo-random number generator (e.g. prng: () => number in TypeScript, prng: Callable[[], float] in Python, impl FnMut() -> f64 in Rust, DoubleSupplier prng in Java, prng: unit -> float in OCaml, or prng: () -> float in Virgil) and returning an argument tuple (or None/undefined when exhausted). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target function, and list or test that wrapper function instead.",
+        "modelDescription": "Discovers and lists functions (exported and unexported, synchronous and asynchronous), type signatures, parameter structures, and ready-to-use property validator, input transformer, and custom input generator code templates (validatorTemplate, transformerTemplate, and generatorTemplate) in a TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, or Virgil source file that can be targeted for structure-aware fuzzing and property testing. Functions under test with preconditions can be paired with an input transformer using assume(condition) (or assume!(...) in Rust, or runtime.Assume(...) in Go) or raise/throw UnsatisfiedAssumption(msg) to filter out invalid or out-of-domain inputs from the fuzzing loop. Functions with domain-specific input distributions or sequences can be paired with a custom generator (<fn>Generator) taking a pseudo-random number generator (e.g. prng: () => number in TypeScript, prng: Callable[[], float] in Python, impl FnMut() -> f64 in Rust, DoubleSupplier prng in Java, prng: unit -> float in OCaml, prng func() float64 in Go, or prng: () -> float in Virgil) and returning an argument tuple (or None/undefined/false when exhausted). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target function, and list or test that wrapper function instead.",
         "canBeReferencedInPrompt": true,
         "toolReferenceName": "listTargets",
         "icon": "$(symbol-method)",
@@ -94,7 +100,7 @@
           "properties": {
             "filePath": {
               "type": "string",
-              "description": "Absolute or workspace-relative path to the source file (e.g. src/math.ts, test.py, src/lib.rs, src/Math.java, src/app.ml, or src/app.v3)."
+              "description": "Absolute or workspace-relative path to the source file (e.g. src/math.ts, test.py, src/lib.rs, src/Math.java, src/app.ml, math.go, or src/app.v3)."
             }
           },
           "required": [
@@ -105,7 +111,7 @@
       {
         "name": "nanofuzz_fuzzFunction",
         "displayName": "Fuzz Target with NaNofuzz",
-        "modelDescription": "Runs coverage-guided, structure-aware property fuzzing on a target function (synchronous or asynchronous, exported or unexported) in TypeScript, Python, Rust, Java, OCaml/OxCaml, or Virgil. Uses dynamic branch-coverage feedback loops, type-aware/grammar generation, coverage-directed mutation, AI input generation, and automated input shrinking (minimization) to find minimal counterexamples, crashes, and edge cases. Returns synthesized executable regression tests (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, JUnit 5 for Java, dune runtest for OCaml, or Virgil test suites) and branch coverage metrics. To filter invalid inputs or express preconditions, write an input transformer function (<fn>Transformer) using assume(condition), assume!(condition), Assume.that(condition) in Java, or UnsatisfiedAssumption. To supply custom domain-specific inputs or sequences, write a generator function (<fn>Generator). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target, and fuzz that wrapper function instead.",
+        "modelDescription": "Runs coverage-guided, structure-aware property fuzzing on a target function (synchronous or asynchronous, exported or unexported) in TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, or Virgil. Uses dynamic branch-coverage feedback loops, type-aware/grammar generation, coverage-directed mutation, AI input generation, and automated input shrinking (minimization) to find minimal counterexamples, crashes, and edge cases. Returns synthesized executable regression tests (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, JUnit 5 for Java, dune runtest for OCaml, go test for Go, or Virgil test suites) and branch coverage metrics. To filter invalid inputs or express preconditions, write an input transformer function (<fn>Transformer) using assume(condition), assume!(condition), Assume.that(condition) in Java, runtime.Assume(condition) in Go, or UnsatisfiedAssumption. To supply custom domain-specific inputs or sequences, write a generator function (<fn>Generator). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target, and fuzz that wrapper function instead.",
         "canBeReferencedInPrompt": true,
         "toolReferenceName": "fuzzFunction",
         "icon": "$(beaker)",
@@ -122,7 +128,7 @@
             },
             "model": {
               "type": "string",
-              "description": "The language model name or family currently used by the calling agent (e.g. 'gemini-2.0-flash', 'gemini-3.7-flash', 'claude-3.5-sonnet', 'gpt-4o'). Always pass your own model name or family here so NaNofuzz uses the same AI model for input generation."
+              "description": "The language model name or family of the calling agent. Always pass your own active model name or family here so NaNofuzz routes to the matching model."
             },
             "vendor": {
               "type": "string",
@@ -131,7 +137,7 @@
             "maxTests": {
               "type": "integer",
               "minimum": 0,
-              "description": "Maximum number of test cases to generate and execute (default: 1000, 0 for no limit / run until timeoutMs)."
+              "description": "Maximum number of test cases to generate and execute. Set to 0 for unlimited / continuous fuzzing until timeoutMs (REQUIRED for deep fuzzing). Avoid setting a low cap like 1000."
             },
             "timeoutMs": {
               "type": "integer",
@@ -141,7 +147,7 @@
             "maxFailures": {
               "type": "integer",
               "minimum": 0,
-              "description": "Maximum number of failures to find before stopping (default: 0 for no limit)."
+              "description": "Maximum number of failures to find before stopping. Default: 0 (no limit). For autonomous bug hunting, leave at 0 so early bugs do not prevent discovering deeper secondary defects."
             },
             "seed": {
               "type": "string",
@@ -184,11 +190,11 @@
             },
             "exportSuite": {
               "type": "boolean",
-              "description": "If true, synthesizes a complete, minimal branch-covering regression test suite (using shrunken inputs and counterexamples) formatted for the native test framework (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, or JUnit 5 for Java) and includes it in the response."
+              "description": "If true, synthesizes a complete, minimal branch-covering regression test suite (using shrunken inputs and counterexamples) formatted for the native test framework (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, JUnit 5 for Java, dune runtest for OCaml, or go test for Go) and includes it in the response."
             },
             "exportFilePath": {
               "type": "string",
-              "description": "Optional destination file path (e.g. 'tests/test_math.py', 'src/math.test.ts', 'tests/test_math.rs', or 'src/test/java/MathNanoTest.java') where the synthesized test suite will be written directly to disk."
+              "description": "Optional destination file path (e.g. 'tests/test_math.py', 'src/math.test.ts', 'tests/test_math.rs', 'src/test/java/MathNanoTest.java', or 'math_nanofuzz_test.go') where the synthesized test suite will be written directly to disk."
             },
             "coverageScope": {
               "type": "string",
@@ -230,16 +236,20 @@
               "type": "string",
               "enum": [
                 "init",
+                "invariants_from_docs",
+                "invariants_from_tests",
                 "invariants_extracted",
+                "fuzz_smoke",
+                "fuzz_deep",
                 "fuzz_entrypoint",
                 "contextualize_bugs",
                 "complete"
               ],
-              "description": "Workflow phase: 'init' to start discovery and black-box invariant extraction; 'invariants_extracted' to submit invariants and receive harness/validator instructions; 'fuzz_entrypoint' to get execution and triage guidance for a specific entrypoint; 'contextualize_bugs' to verify discovered bugs against issues, PRs, and docs; 'complete' to finalize findings and choose artifact disposition."
+              "description": "Workflow phase: 'init' to start discovery and black-box invariant extraction; 'invariants_from_docs' for documented extraction; 'invariants_from_tests' for empirical test extraction; 'invariants_extracted' for harness synthesis; 'fuzz_smoke' for fast smoke testing; 'fuzz_deep' for deep exploration; 'contextualize_bugs' to verify findings; 'complete' to finalize."
             },
             "model": {
               "type": "string",
-              "description": "The calling agent's language model family/name (e.g. 'gemini-2.0-flash', 'claude-3.5-sonnet', 'gpt-4o'). Required."
+              "description": "The calling agent's language model family/name. Required."
             },
             "vendor": {
               "type": "string",
@@ -530,6 +540,15 @@
               "experimental"
             ]
           },
+          "nanofuzz.go.goPath": {
+            "title": "Path to go executable",
+            "type": "string",
+            "default": "go",
+            "description": "Path to the go executable for compiling and testing Go projects.",
+            "tags": [
+              "experimental"
+            ]
+          },
           "nanofuzz.virgil.v3cPath": {
             "title": "Path to v3c executable",
             "type": "string",
@@ -668,6 +687,17 @@
             "tags": [
               "telemetry"
             ]
+          },
+          "nanofuzz.ai.policy": {
+            "title": "AI input generation policy",
+            "order": 68,
+            "type": "string",
+            "enum": [
+              "eager",
+              "seed"
+            ],
+            "default": "eager",
+            "description": "Policy for AI input generation: 'eager' generate inputs continuously; 'seed' generate an initial batch of inputs only."
           },
           "nanofuzz.ai.cacheMode": {
             "title": "LLM response cache mode",
@@ -818,6 +848,43 @@
             "type": "string",
             "default": "",
             "description": "Regex of files for NaNofuzz to ignore",
+            "tags": [
+              "experimental"
+            ]
+          },
+          "nanofuzz.experimental.findBugs.tool": {
+            "title": "FindBugs testing engine",
+            "type": "string",
+            "enum": [
+              "nanofuzz",
+              "hypothesis",
+              "hypofuzz"
+            ],
+            "default": "nanofuzz",
+            "description": "Experimental: Test engine/harness paradigm for findBugs workflows.",
+            "tags": [
+              "experimental"
+            ]
+          },
+          "nanofuzz.experimental.findBugs.invariantSource": {
+            "title": "FindBugs invariant source",
+            "type": "string",
+            "enum": [
+              "tests",
+              "docs",
+              "all"
+            ],
+            "default": "tests",
+            "description": "Experimental: Source of specification invariants (tests=unit test suites, docs=documentation, all=both docs and tests).",
+            "tags": [
+              "experimental"
+            ]
+          },
+          "nanofuzz.experimental.findBugs.skipContextualization": {
+            "title": "Skip Bug Contextualization",
+            "type": "boolean",
+            "default": false,
+            "description": "Experimental: When true, skips Phase 4/5 bug contextualization against external issue trackers and completes as soon as deep fuzzing stopping criteria are met.",
             "tags": [
               "experimental"
             ]
@@ -1029,9 +1096,9 @@
     ]
   },
   "scripts": {
-    "build": "yarn --cwd packages/runtime/typescript build && npx tsc -noEmit && node build.mjs",
+    "build": "yarn --cwd packages/runtime/typescript build && node ./node_modules/ts7/bin/tsc -noEmit && node build.mjs",
     "test": "node test.cjs",
-    "test:runtime": "pytest packages/runtime/python/tests && yarn --cwd packages/runtime/typescript test && cargo test --manifest-path packages/runtime/rust/Cargo.toml && mvn test -f packages/runtime/java/pom.xml",
+    "test:runtime": "pytest packages/runtime/python/tests && yarn --cwd packages/runtime/typescript test && cargo test --manifest-path packages/runtime/rust/Cargo.toml && mvn test -f packages/runtime/java/pom.xml && (cd packages/runtime/go && go test ./...)",
     "lint": "eslint src",
     "lint:errors": "eslint --quiet src",
     "vscode:prepublish": "yarn build",
@@ -1059,15 +1126,16 @@
     "@vscode/codicons": "^0.0.46-37",
     "@vscode/webview-ui-toolkit": "^1.2.2",
     "pidusage": "^4.0.1",
+    "tree-sitter-go": "^0.25.0",
     "tree-sitter-java": "^0.23.5",
     "tree-sitter-ocaml": "^0.24.2",
     "tree-sitter-python": "^0.25.0",
-    "tree-sitter-rust": "^0.23.2",
+    "tree-sitter-rust": "^0.24.0",
     "tree-sitter-typescript": "^0.23.2",
     "tree-sitter-virgil": "link:./packages/tree-sitter-virgil",
     "typescript": "5.9.2",
     "undici": "^7.30.0",
-    "web-tree-sitter": "^0.26.11"
+    "web-tree-sitter": "^0.27.2"
   },
   "devDependencies": {
     "@babel/core": "^7.27.1",
@@ -1108,6 +1176,7 @@
     "nanofuzz-study": "github:nanofuzz/nanofuzz-study#main",
     "rimraf": "^5.0.5",
     "seedrandom": "^3.0.5",
+    "ts7": "npm:typescript@7",
     "tslib": "^2.1.0",
     "typescript-eslint": "^8.59.1",
     "zod": "^4.3.6"

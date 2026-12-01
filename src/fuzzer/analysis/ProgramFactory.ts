@@ -7,6 +7,7 @@ import { PythonProgram } from "./python/PythonProgram";
 import { RustProgram } from "./rust/RustProgram";
 import { OxcamlProgram } from "./oxcaml/OxcamlProgram";
 import { JavaProgram } from "./java/JavaProgram";
+import { GoProgram } from "./go/GoProgram";
 import { VirgilProgram } from "./virgil/VirgilProgram";
 
 /**
@@ -109,6 +110,8 @@ function factory(
       return new OxcamlProgram(getSource, filename, options, parent);
     case "java":
       return new JavaProgram(getSource, filename, options, parent);
+    case "go":
+      return new GoProgram(getSource, filename, options, parent);
     case "virgil":
       return new VirgilProgram(getSource, filename, options, parent);
     case "typescript":
@@ -139,6 +142,9 @@ export function getLanguage(details: {
   }
   if (JavaProgram.understands(details)) {
     return "java";
+  }
+  if (GoProgram.understands(details)) {
+    return "go";
   }
   if (VirgilProgram.understands(details)) {
     return "virgil";

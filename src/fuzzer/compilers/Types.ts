@@ -69,6 +69,20 @@ export class JavaCompilerError extends CompilerError<JavaCompilerErrorDetails> {
 }
 
 /**
+ * Exception class for Go compiler errors.
+ */
+export class GoCompilerError extends CompilerError<GoCompilerErrorDetails> {
+  constructor(message: string, details: GoCompilerErrorDetails) {
+    if (!details.cli && details.commandCli) details.cli = details.commandCli;
+    if (!details.configFilename && details.goModPath) {
+      details.configFilename = details.goModPath;
+    }
+    super(message, details);
+    this.name = "GoCompilerError";
+  }
+}
+
+/**
  * Exception class for Virgil compiler errors.
  */
 export class VirgilCompilerError extends CompilerError<VirgilCompilerErrorDetails> {
@@ -185,12 +199,35 @@ export type JavaCompilerErrorDetails = CompilerErrorDetails & {
 };
 
 /**
+ * Diagnostic source location reported by the Go compiler
+ */
+export type GoCompilerDiagnosticSpan = {
+  file: string;
+  line: number;
+  col: number;
+};
+
+/**
  * Diagnostic source location reported by the Virgil compiler (v3c)
  */
 export type VirgilCompilerDiagnosticSpan = {
   file: string;
   line: number;
   col: number;
+};
+
+/**
+ * Go compiler error details
+ */
+export type GoCompilerErrorDetails = CompilerErrorDetails & {
+  goModPath?: string;
+  commandCli?: string;
+  diagnostics?: Array<{
+    message: string;
+    level?: string;
+    span?: GoCompilerDiagnosticSpan;
+    rendered?: string;
+  }>;
 };
 
 /**

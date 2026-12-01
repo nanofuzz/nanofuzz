@@ -97,6 +97,36 @@ public class MathUtil {
     expect(argList[0].text).toBe("String");
   });
 
+  it("parses Go code into a valid syntax tree and executes a query", () => {
+    const goSrc = `
+package mathutil
+
+// Add sums two integers.
+func Add(a int, b int) int {
+    return a + b
+}
+`;
+    const tree = Parser.parse("go", goSrc);
+    expect(tree).not.toBeNull();
+    expect(tree?.rootNode.type).toBe("source_file");
+    const fnDecl = tree?.rootNode.descendantsOfType("function_declaration")[0];
+    expect(fnDecl).toBeDefined();
+
+    const q = Parser.query(
+      "go",
+      `
+(function_declaration
+  name: (identifier) @fn.name
+  parameters: (parameter_list) @fn.params
+  result: (type_identifier)? @fn.return) @fn.item
+`
+    );
+    const matches = q.matches(tree!.rootNode);
+    expect(matches.length).toBe(1);
+    const nameCap = matches[0].captures.find((c) => c.name === "fn.name");
+    expect(nameCap?.node.text).toBe("Add");
+  });
+
   it("parses Virgil code into a valid syntax tree and executes queries", () => {
     const virgilSrc = `
 def add(a: int, b: int) -> int {
@@ -130,5 +160,71 @@ def isPositive(x: int) -> bool {
       (c) => c.name === "method.return"
     );
     expect(returnCap?.node.text).toBe("int");
+  });
+
+  it("parses Rust code (tree-sitter-rust 0.24.0) into a valid syntax tree and executes a query", () => {
+    const rustSrc = `
+pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+`;
+    const tree = Parser.parse("rust", rustSrc);
+    expect(tree).not.toBeNull();
+    expect(tree?.rootNode.type).toBe("source_file");
+    const fnItem = tree?.rootNode.descendantsOfType("function_item")[0];
+    expect(fnItem).toBeDefined();
+
+    const q = Parser.query(
+      "rust",
+      `
+(function_item
+  name: (identifier) @fn.name
+  parameters: (parameters) @fn.params
+  return_type: (_) @fn.return) @fn.item
+`
+    );
+    const matches = q.matches(tree!.rootNode);
+    expect(matches.length).toBe(1);
+    const nameCap = matches[0].captures.find((c) => c.name === "fn.name");
+    expect(nameCap?.node.text).toBe("add");
+  });
+
+  it("parses Python code into a valid syntax tree and executes a query", () => {
+    const pySrc = `
+def multiply(x: int, y: int) -> int:
+    return x * y
+`;
+    const tree = Parser.parse("python", pySrc);
+    expect(tree).not.toBeNull();
+    expect(tree?.rootNode.type).toBe("module");
+    const fnDef = tree?.rootNode.descendantsOfType("function_definition")[0];
+    expect(fnDef).toBeDefined();
+
+    const q = Parser.query(
+      "python",
+      `
+(function_definition
+  name: (identifier) @fn.name
+  parameters: (parameters) @fn.params
+  return_type: (type) @fn.return) @fn.item
+`
+    );
+    const matches = q.matches(tree!.rootNode);
+    expect(matches.length).toBe(1);
+    const nameCap = matches[0].captures.find((c) => c.name === "fn.name");
+    expect(nameCap?.node.text).toBe("multiply");
+  });
+
+  it("parses TypeScript code into a valid syntax tree", () => {
+    const tsSrc = `
+export function greet(name: string): string {
+    return \`Hello, \${name}\`;
+}
+`;
+    const tree = Parser.parse("typescript", tsSrc);
+    expect(tree).not.toBeNull();
+    expect(tree?.rootNode.type).toBe("program");
+    const fnDecl = tree?.rootNode.descendantsOfType("function_declaration")[0];
+    expect(fnDecl).toBeDefined();
   });
 });

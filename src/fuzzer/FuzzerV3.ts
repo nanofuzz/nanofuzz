@@ -38,6 +38,7 @@ import {
   isError,
   isSameJudgments,
   determineWorkerCount,
+  resolveFullProvenance,
 } from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import {
@@ -83,6 +84,8 @@ export class FuzzerV3 {
   protected _slotSeq = 0;
   protected _stage1InjectedCount = 0;
   protected _injectedInFlight = 0;
+  protected _trackProvenance = false;
+  protected _leaderboardProvenance: Map<number, string> = new Map();
 
   // Cooperative Shrink State
   protected _interruptedQueue: TransformedInputAndSource[] = [];
@@ -122,8 +125,8 @@ export class FuzzerV3 {
     }
 
     const fnList = this._program.functions;
-    if (!(this._fnName in fnList)) {
-      if (this._fnName in this._program.functionsNotSupported) {
+    if (!Object.hasOwn(fnList, this._fnName)) {
+      if (Object.hasOwn(this._program.functionsNotSupported, this._fnName)) {
         const reason = this._program.functionsNotSupported[this._fnName].reason;
         throw new Error(
           `Function ${this._fnName} in ${this._module} is not supported for reason: ${reason}`
@@ -411,6 +414,19 @@ export class FuzzerV3 {
     try {
       this._state = "running";
 
+      this._compositeInputGenerator.cancelFn = () => {
+        if (cancelFn?.()) return true;
+        if (this._options.suiteTimeout > 0 && this._stats.startGenTime > 0) {
+          if (
+            performance.now() - this._stats.startGenTime >=
+            this._options.suiteTimeout
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+
       const stopReason = await this._runMultiWorkerPipeline(
         injectTests.length,
         mode,
@@ -500,7 +516,8 @@ export class FuzzerV3 {
           update,
           cancelFn,
           stillInjecting,
-          stopCondition
+          stopCondition,
+          Boolean(mode.gen)
         );
 
         if (!slot) {
@@ -679,7 +696,8 @@ export class FuzzerV3 {
     update: FuzzStatusUpdater,
     cancelFn?: () => boolean,
     stillInjecting: boolean = false,
-    stopCondition: FuzzStopReason | number = 0
+    stopCondition: FuzzStopReason | number = 0,
+    gen: boolean = true
   ): Promise<PipelineSlot | undefined> {
     const startGenTime = performance.now();
     if (!stillInjecting && this._stats.startGenTime === 0) {
@@ -703,6 +721,11 @@ export class FuzzerV3 {
                   (performance.now() - this._stats.startGenTime)
               )
             : undefined;
+
+        if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+          return undefined;
+        }
+
         const waitTimer = setTimeout(() => {
           update({
             type: "waiting-for-generator",
@@ -758,17 +781,23 @@ export class FuzzerV3 {
 
     const currentStopCondition = this._shouldGenStop(
       this._injectMap.size,
-      true,
+      gen,
       Boolean(cancelFn && cancelFn())
     );
     const currentPct =
       typeof currentStopCondition === "number" ? currentStopCondition : 100;
     this._notify(candidate, currentPct, update, cancelFn, stillInjecting);
 
+    const provenance =
+      this._trackProvenance && candidate
+        ? resolveFullProvenance(candidate.source, this._leaderboardProvenance)
+        : undefined;
+
     return {
       id: this._slotSeq++,
       tick: candidate.tick,
       candidate,
+      provenance,
       genTime,
       injected: Boolean(candidate.injected),
       transformTime: 0,
@@ -795,7 +824,8 @@ export class FuzzerV3 {
       worker,
       slot.genTime,
       slot.transformTime,
-      cancelFn
+      cancelFn,
+      slot.provenance ? { NANOFUZZ_PROVENANCE: slot.provenance } : undefined
     );
 
     if (!exec) {
@@ -832,6 +862,16 @@ export class FuzzerV3 {
       slot.coverageHits
     );
     slot.measureTime = measureTime;
+
+    // Track provenance only if input is interesting and admitted to Leaderboard
+    if (
+      this._trackProvenance &&
+      result.interestingReasons &&
+      result.interestingReasons.length > 0 &&
+      slot.provenance
+    ) {
+      this._leaderboardProvenance.set(slot.tick, slot.provenance);
+    }
 
     // Record stats and outcomes
     this._stats.record(
@@ -873,11 +913,16 @@ export class FuzzerV3 {
     mode: FuzzMode,
     update: FuzzStatusUpdater
   ): Promise<void> {
+    this._trackProvenance = Boolean(
+      process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
+    );
+
     if (mode.gen) {
       this._compositeInputGenerator.permitGenerators();
     } else {
       this._compositeInputGenerator.suppressGenerators();
     }
+    this._compositeInputGenerator.workerCount = this.workerCount;
 
     const fqSrcFile = fs.realpathSync(this._function.getModule());
     const startCompTime = performance.now();
@@ -966,8 +1011,7 @@ export class FuzzerV3 {
       Boolean(mode.gen),
       injectTests,
       this._executor.transformRunner,
-      this._options.fnTimeout,
-      this._options.maxDupeInputs,
+      this._options,
       this._executor.userGenRunner
     );
 
@@ -1158,8 +1202,11 @@ export class FuzzerV3 {
       type: "testing-complete",
       cancelled: Boolean(cancelFn && cancelFn()),
       pct: 100,
+      stats: this._stats.currentRun,
     });
 
+    this._leaderboardProvenance.clear();
+    this._trackProvenance = false;
     this._state = "paused";
     return results;
   } // fn: _finalizeRun
@@ -1174,6 +1221,7 @@ interface PipelineSlot {
 
   // Generated Input
   candidate?: TransformedInputAndSource;
+  provenance?: string;
   genTime: number;
   injected: boolean;
   transformTime: number;

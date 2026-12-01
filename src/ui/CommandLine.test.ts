@@ -223,7 +223,6 @@ describe("cli:", () => {
     const res = await runCli([
       targetFile,
       "sampleFn",
-      "--clear-compile-cache",
       "--max-tests",
       "1",
       "--seed",
@@ -232,15 +231,13 @@ describe("cli:", () => {
 
     expect(res.status).toBe(0);
     const targetIdx = res.stdout.indexOf("Target:");
-    const cacheClearedIdx = res.stdout.indexOf(" - Compile cache cleared");
     const compileIdx = res.stdout.indexOf(" - Compile...:");
     const instrumentIdx = res.stdout.indexOf(" - Instrument:");
     const inputsIdx = res.stdout.indexOf("Inputs:");
     const onlineIdx = res.stdout.indexOf("Online:");
 
     expect(targetIdx).toBeGreaterThanOrEqual(0);
-    expect(cacheClearedIdx).toBeGreaterThan(targetIdx);
-    expect(compileIdx).toBeGreaterThan(cacheClearedIdx);
+    expect(compileIdx).toBeGreaterThan(targetIdx);
     expect(instrumentIdx).toBeGreaterThan(compileIdx);
     expect(inputsIdx).toBeGreaterThan(instrumentIdx);
     expect(onlineIdx).toBeGreaterThan(inputsIdx);
@@ -868,6 +865,41 @@ describe("cli:", () => {
     expect(res.stdout).not.toContain("AI");
   });
 
+  it("accepts --ai-policy seed and configures nanofuzz.ai.policy", async () => {
+    const outputFile = path.join(tmpDir, "ai_policy_seed.json5");
+    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
+    const targetFn = "testCoverageOneFile";
+
+    const res = await runCli([
+      targetFile,
+      targetFn,
+      "--output-file",
+      outputFile,
+      "--ai-policy",
+      "seed",
+      "--max-tests",
+      "1",
+    ]);
+
+    expect(res.status).toBe(0);
+    expect(Config.get("nanofuzz.ai.policy", "eager")).toBe("seed");
+  });
+
+  it("rejects invalid --ai-policy", async () => {
+    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
+    const targetFn = "testCoverageOneFile";
+
+    const res = await runCli([
+      targetFile,
+      targetFn,
+      "--ai-policy",
+      "invalid_policy",
+    ]);
+
+    expect(res.status).toBe(4);
+    expect(res.stderr).toContain("Invalid ai policy 'invalid_policy'");
+  });
+
   it("reflects disabled input generators in inputs line", async () => {
     const outputFile = path.join(tmpDir, "disabled_generators_online.json5");
     const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
@@ -991,7 +1023,7 @@ describe("cli:", () => {
       }
     );
 
-    // Both injected tests and user generator are active -> Inject as first token, User (<fn>)
+    // Both injected tests and user generator are active -> Seed as first token, User (<fn>)
     const res1 = await runCli([
       targetFile,
       targetWithUserGen,
@@ -1004,10 +1036,10 @@ describe("cli:", () => {
     ]);
     expect(res1.status).toBe(0);
     expect(res1.stdout).toContain(
-      "Inputs: Inject, Random, Mutation, User (targetUserGenGenerator)"
+      "Inputs: Seed, Random, Mutation, User (targetUserGenGenerator)"
     );
 
-    // Injected tests active but user generator disabled via CLI -> Inject first, no User (<fn>)
+    // Injected tests active but user generator disabled via CLI -> Seed first, no User (<fn>)
     const res2 = await runCli([
       targetFile,
       targetWithUserGen,
@@ -1020,10 +1052,10 @@ describe("cli:", () => {
       "cli_seed_inject_disabled_user_gen",
     ]);
     expect(res2.status).toBe(0);
-    expect(res2.stdout).toContain("Inputs: Inject, Random, Mutation");
+    expect(res2.stdout).toContain("Inputs: Seed, Random, Mutation");
     expect(res2.stdout).not.toContain("User (");
 
-    // Injected tests active on a function without user generator -> Inject first
+    // Injected tests active on a function without user generator -> Seed first
     const res3 = await runCli([
       targetFile,
       targetNoUserGen,
@@ -1035,7 +1067,7 @@ describe("cli:", () => {
       "cli_seed_inject_no_user_gen",
     ]);
     expect(res3.status).toBe(0);
-    expect(res3.stdout).toContain("Inputs: Inject, Random, Mutation");
+    expect(res3.stdout).toContain("Inputs: Seed, Random, Mutation");
     expect(res3.stdout).not.toContain("User (");
   });
 
@@ -1181,6 +1213,9 @@ describe("cli:", () => {
 
   it("formatDuration: formats seconds, minutes, and hours correctly", () => {
     expect(formatDuration(0)).toBe("0s");
+    expect(formatDuration(-10)).toBe("0s");
+    expect(formatDuration(NaN)).toBe("0s");
+    expect(formatDuration(Infinity)).toBe("0s");
     expect(formatDuration(2)).toBe("2s");
     expect(formatDuration(59)).toBe("59s");
     expect(formatDuration(60)).toBe("1m00s");
@@ -1190,33 +1225,33 @@ describe("cli:", () => {
     expect(formatDuration(19325)).toBe("5h22m05s");
   });
 
-  it("formatThroughput: formats execs/s, inputs/min, and inputs/hr correctly", () => {
+  it("formatThroughput: formats execs/s, execs/min, and execs/hr correctly", () => {
     // Zero or invalid elapsed
     expect(formatThroughput(0, 0)).toBe("0 execs/s");
     expect(formatThroughput(5, 0)).toBe("0 execs/s");
     expect(formatThroughput(0, 10)).toBe("0 execs/s");
-    expect(formatThroughput(0, 120)).toBe("0 inputs/min");
-    expect(formatThroughput(0, 7200)).toBe("0 inputs/hr");
+    expect(formatThroughput(0, 120)).toBe("0 execs/min");
+    expect(formatThroughput(0, 7200)).toBe("0 execs/hr");
 
     // >= 1 exec/s
     expect(formatThroughput(100, 2)).toBe("50 execs/s");
     expect(formatThroughput(5, 5)).toBe("1 execs/s");
     expect(formatThroughput(10, 8)).toBe("1 execs/s");
 
-    // < 1 exec/s but >= 1 input/min
-    expect(formatThroughput(50, 239)).toBe("13 inputs/min");
-    expect(formatThroughput(1, 2)).toBe("30 inputs/min");
-    expect(formatThroughput(1, 60)).toBe("1 inputs/min");
+    // < 1 exec/s but >= 1 exec/min
+    expect(formatThroughput(50, 239)).toBe("13 execs/min");
+    expect(formatThroughput(1, 2)).toBe("30 execs/min");
+    expect(formatThroughput(1, 60)).toBe("1 execs/min");
 
-    // < 1 input/min (measured in inputs/hr)
-    expect(formatThroughput(1, 120)).toBe("30 inputs/hr");
-    expect(formatThroughput(5, 900)).toBe("20 inputs/hr");
-    expect(formatThroughput(1, 3600)).toBe("1 inputs/hr");
+    // < 1 exec/min (measured in execs/hr)
+    expect(formatThroughput(1, 120)).toBe("30 execs/hr");
+    expect(formatThroughput(5, 900)).toBe("20 execs/hr");
+    expect(formatThroughput(1, 3600)).toBe("1 execs/hr");
 
     // formatRate alias works identically
-    expect(formatRate(50, 239)).toBe("13 inputs/min");
+    expect(formatRate(50, 239)).toBe("13 execs/min");
 
-    // unit: inputs uses same minutes and fallback logic
+    // unit: inputs uses inputs/min and inputs/hr
     expect(formatThroughput(0, 0, "inputs")).toBe("0 inputs/s");
     expect(formatThroughput(5, 0, "inputs")).toBe("0 inputs/s");
     expect(formatThroughput(0, 10, "inputs")).toBe("0 inputs/s");
@@ -1234,6 +1269,34 @@ describe("cli:", () => {
     expect(formatThroughput(1, 120, "inputs")).toBe("30 inputs/hr");
     expect(formatThroughput(5, 900, "inputs")).toBe("20 inputs/hr");
     expect(formatThroughput(1, 3600, "inputs")).toBe("1 inputs/hr");
+  });
+
+  it("returns exit code 4 when target path is a directory", async () => {
+    const res = await runCli(["src", "myFunc"]);
+    expect(res.status).toBe(4);
+    expect(res.stderr).toContain("Error: 'src' is a directory, not a file.");
+  });
+
+  it("returns exit code 4 when invalid --rust-sanitizer is passed", async () => {
+    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
+    const res = await runCli([
+      targetFile,
+      "testBoolean",
+      "--rust-sanitizer",
+      "invalid",
+    ]);
+    expect(res.status).toBe(4);
+    expect(res.stderr).toContain(
+      "Invalid rust sanitizer 'invalid'. Allowed: none, borrow, address"
+    );
+  });
+
+  it("returns exit code 4 when invalid mcp --transport is passed", async () => {
+    const res = await runCli(["mcp", "--transport", "invalid"]);
+    expect(res.status).toBe(4);
+    expect(res.stderr).toContain(
+      "Invalid transport 'invalid'. Allowed: stdio, sse"
+    );
   });
 
   it("formatTestResults: formats non-zero groups and omits empty/zero groups", () => {
@@ -1421,10 +1484,49 @@ describe("cli:", () => {
 
       expect(res.status).toBe(0);
       expect(res.stderr).toMatch(/Testing \[.*\] \d+%/);
+      expect(res.stderr).toContain("\x1b[32m█\x1b[0m");
+      expect(res.stderr).not.toContain("\x1b[31m█\x1b[0m");
       expect(res.stderr).toMatch(/@ \d+s/);
       expect(res.stderr).toMatch(/(inputs\/s|inputs\/min)/);
       expect(res.stderr).toMatch(/(execs\/s|inputs\/min)/);
+      expect(res.stderr).toMatch(/\d+% sys cpu/);
       expect(res.stderr).toMatch(/Results \[.*Passed:/);
+    } finally {
+      Object.defineProperty(process.stderr, "isTTY", {
+        value: origIsTTY,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("progress bar includes red blocks when errors occur in TTY mode", async () => {
+    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
+    const targetFn = "testStandardVoidReturnException";
+
+    const origIsTTY = process.stderr.isTTY;
+    try {
+      Object.defineProperty(process.stderr, "isTTY", {
+        value: true,
+        configurable: true,
+        writable: true,
+      });
+      const res = await runCli(
+        [
+          targetFile,
+          targetFn,
+          "--max-failures",
+          "2",
+          "--max-tests",
+          "10",
+          "--seed",
+          "cli_seed_bar_errors",
+        ],
+        { progressBar: true }
+      );
+
+      expect(res.stderr).toMatch(/Testing \[.*\] \d+%/);
+      expect(res.stderr).toContain("\x1b[31m█\x1b[0m");
     } finally {
       Object.defineProperty(process.stderr, "isTTY", {
         value: origIsTTY,
@@ -1902,7 +2004,7 @@ def ${targetFn}(n: int) -> int:
     }
   });
 
-  it("--output-results: verifies retention modes (all, failures, none)", async () => {
+  it("--output-results: verifies retention modes (all, interesting, failures, none)", async () => {
     const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
     const targetFn = "testStandardVoidLiteralArgs"; // passing target
 
@@ -1925,6 +2027,37 @@ def ${targetFn}(n: int) -> int:
       fs.readFileSync(outFileAll, "utf8")
     );
     expect(dataAll.results.length).toBe(5);
+
+    // 1b. Mode: interesting -> records only interesting results and failures
+    const outFileInteresting = path.join(
+      tmpDir,
+      "out_results_interesting.json5"
+    );
+    const resInteresting = await runCli([
+      targetFile,
+      targetFn,
+      "--output-file",
+      outFileInteresting,
+      "--output-results",
+      "interesting",
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_ret_interesting",
+    ]);
+    expect(resInteresting.status).toBe(0);
+    const dataInteresting = JSON5.parse<FuzzTestResults>(
+      fs.readFileSync(outFileInteresting, "utf8")
+    );
+    expect(dataInteresting.results.length).toBeGreaterThan(0);
+    expect(dataInteresting.results.length).toBeLessThan(5);
+    expect(
+      dataInteresting.results.every(
+        (r) =>
+          Boolean(r.interestingReasons && r.interestingReasons.length > 0) ||
+          r.category !== "ok"
+      )
+    ).toBeTrue();
 
     // 2. Mode: failures (default) -> passing target records 0 results
     const outFileFailures = path.join(tmpDir, "out_results_failures.json5");
@@ -2322,6 +2455,129 @@ export function calc(x: number): number {
     expect(data.stats.outcomes.total).toBe(7);
     // maxFailures was NOT in the file, so it used CLI default (1), NOT the extension default (0)
     expect(data.env.options.maxFailures).toBe(1);
+  });
+
+  it("--config-file: loads explicit configuration file when specified", async () => {
+    const tsFile = path.join(tmpDir, "custom_config_example.ts");
+    const customConfigFile = path.join(tmpDir, "custom_seeds.json5");
+    const outFile = path.join(tmpDir, "custom_config_out.json5");
+    fs.writeFileSync(
+      tsFile,
+      `
+export function myFunc(x: number): number {
+  return x + 10;
+}
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      customConfigFile,
+      JSON.stringify({
+        version: "0.4.0",
+        functions: {
+          myFunc: {
+            options: {
+              maxTests: 3,
+            },
+            validators: [],
+            isVoid: false,
+            tests: {
+              '{"value":[5]}': {
+                input: [
+                  { name: "x", offset: 0, value: 5, origin: { type: "user" } },
+                ],
+                output: [],
+                pinned: true,
+              },
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const res = await runCli([
+      tsFile,
+      "myFunc",
+      "--config-file",
+      customConfigFile,
+      "--output-file",
+      outFile,
+      "--seed",
+      "cli_seed_custom_config",
+    ]);
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("Inputs: Seed");
+    const data = JSON5.parse<FuzzTestResults>(fs.readFileSync(outFile, "utf8"));
+    expect(data.env.options.maxTests).toBe(3);
+  });
+
+  it("--no-seed-input-generator: disables pinned seed test injection even when present in config", async () => {
+    const tsFile = path.join(tmpDir, "seed_toggle_example.ts");
+    const jsonFile = path.join(tmpDir, "seed_toggle_example.ts.nano.json5");
+    const outFile = path.join(tmpDir, "seed_toggle_out.json5");
+    fs.writeFileSync(
+      tsFile,
+      `
+export function myFunc(x: number): number {
+  return x * 3;
+}
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      jsonFile,
+      JSON.stringify({
+        version: "0.4.0",
+        functions: {
+          myFunc: {
+            options: {},
+            validators: [],
+            isVoid: false,
+            tests: {
+              '{"value":[2]}': {
+                input: [
+                  { name: "x", offset: 0, value: 2, origin: { type: "user" } },
+                ],
+                output: [],
+                pinned: true,
+              },
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    // Run without --no-seed-input-generator: Seed is present
+    const resEnabled = await runCli([
+      tsFile,
+      "myFunc",
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_seeds_enabled",
+    ]);
+    expect(resEnabled.status).toBe(0);
+    expect(resEnabled.stdout).toContain("Inputs: Seed");
+
+    // Run with --no-seed-input-generator: Seed is omitted
+    const resDisabled = await runCli([
+      tsFile,
+      "myFunc",
+      "--no-seed-input-generator",
+      "--output-file",
+      outFile,
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_seeds_disabled",
+    ]);
+    expect(resDisabled.status).toBe(0);
+    expect(resDisabled.stdout).not.toContain("Inputs: Seed");
+    const data = JSON5.parse<FuzzTestResults>(fs.readFileSync(outFile, "utf8"));
+    expect(data.stats.counters.inputsInjected).toBe(0);
   });
 
   it("options in .nano.json5 take precedence over in-source @settings", async () => {
@@ -2837,39 +3093,6 @@ export function myPutValidator(r: FuzzTestResult): "pass" | "fail" | "unknown" {
     ]);
     expect(resAi.status).toBe(0);
   });
-
-  /*
-   * Commented out so the cache clear does not step on other running tests
-   *
-  it("--clear-compile-cache", async () => {
-    const outputFile = path.join(tmpDir, "clear_cache_output.json5");
-    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
-    const targetFn = "testCoverageOneFile";
-
-    // First run to populate cache
-    const res1 = await runCli([targetFile, targetFn, "--max-tests", "5"]);
-    expect(res1.status).toBe(0);
-
-    // Second run with --clear-compile-cache flag
-    const res2 = await runCli([
-      targetFile,
-      targetFn,
-      "--output-file",
-      outputFile,
-      "--clear-compile-cache",
-      "--max-tests",
-      "5",
-    ]);
-
-    expect(res2.status).toBe(0);
-    expect(fs.existsSync(outputFile)).toBeTrue();
-
-    const outputData = JSON5.parse<FuzzTestResults>(
-      fs.readFileSync(outputFile, "utf8")
-    );
-    expect(outputData.results.length).toBeGreaterThan(0);
-  });
-  */
 });
 
 function getFnNameAndModule(fnObj: unknown): {

@@ -33,7 +33,13 @@ import {
 import { MeasureFactory } from "./measures/MeasureFactory";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
-import { categorizeResult, getIoKey, isError, isSameJudgments } from "./Util";
+import {
+  categorizeResult,
+  getIoKey,
+  isError,
+  isSameJudgments,
+  resolveFullProvenance,
+} from "./Util";
 import { isArgValueType, isOptionValid } from "./analysis/Util";
 import { CompanionManager } from "./analysis/CompanionManager";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
@@ -66,6 +72,8 @@ export class Tester {
   protected _lastCompiler?: ReturnType<
     (typeof CompilerFactory)["fromSourcefile"]
   >; // last compiler object used
+  protected _trackProvenance = false;
+  protected _leaderboardProvenance: Map<number, string> = new Map();
 
   protected _results: FuzzTestResults; // test results
 
@@ -109,8 +117,8 @@ export class Tester {
       );
     }
     const fnList = this._program.functions;
-    if (!(this._fnName in fnList)) {
-      if (this._fnName in this._program.functionsNotSupported) {
+    if (!Object.hasOwn(fnList, this._fnName)) {
+      if (Object.hasOwn(this._program.functionsNotSupported, this._fnName)) {
         const reason = this._program.functionsNotSupported[this._fnName].reason;
         throw new Error(
           `Function ${this._fnName} in ${this._module} is not supported for reason: ${reason}`
@@ -644,9 +652,25 @@ export class Tester {
       !!mode.gen,
       injectTests,
       transformRunner,
-      this._options.fnTimeout,
-      this._options.maxDupeInputs,
+      this._options,
       userGenRunner
+    );
+
+    this._compositeInputGenerator.cancelFn = () => {
+      if (cancelFn()) return true;
+      if (this._options.suiteTimeout > 0 && runStats.timers.startGenTime > 0) {
+        if (
+          performance.now() - runStats.timers.startGenTime >=
+          this._options.suiteTimeout
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    this._trackProvenance = Boolean(
+      process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
     );
 
     // Build runners for the property validators
@@ -814,6 +838,7 @@ export class Tester {
             type: "testing-complete",
             cancelled: cancelFn(),
             pct: 100,
+            stats: runStats,
           });
 
           this._state = "paused";
@@ -882,6 +907,11 @@ export class Tester {
                       (performance.now() - runStats.timers.startGenTime)
                   )
                 : undefined;
+
+            if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+              continue;
+            }
+
             const waitTimer = setTimeout(() => {
               update({
                 type: "waiting-for-generator",
@@ -1051,6 +1081,14 @@ export class Tester {
           isCancelled: Boolean(cancelFn && cancelFn()),
         });
 
+        const provenance =
+          this._trackProvenance && result.inputGenerated
+            ? resolveFullProvenance(
+                result.inputGenerated.source,
+                this._leaderboardProvenance
+              )
+            : undefined;
+
         // Call the PUT via its runner
         if (!result.skipped && result.harnessErrors.length === 0) {
           const startRunTime = performance.now(); // start timer
@@ -1060,7 +1098,9 @@ export class Tester {
               () =>
                 runner.run(
                   result.input.map((e) => e.value),
-                  Math.max(this._options.fnTimeout, 0)
+                  Math.max(this._options.fnTimeout, 0),
+                  undefined,
+                  provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
                 ),
               getRemainingSuiteTime(),
               getEffectiveCancelFn()
@@ -1365,6 +1405,18 @@ export class Tester {
               result.inputGenerated
             );
 
+          if (
+            this._trackProvenance &&
+            result.interestingReasons &&
+            result.interestingReasons.length > 0 &&
+            provenance
+          ) {
+            this._leaderboardProvenance.set(
+              result.inputGenerated.tick,
+              provenance
+            );
+          }
+
           // Measurement stats
           const measureTime = performance.now() - startMeasureTime;
           this._results.stats.timers.measure += measureTime;
@@ -1392,6 +1444,8 @@ export class Tester {
         yield undefined;
       } // for: Main test loop
     } finally {
+      this._leaderboardProvenance.clear();
+      this._trackProvenance = false;
       this._fuzzerFocus = deepFreeze({ mode: "gen" });
       if (this._savedGeneratorOptions) {
         this._compositeInputGenerator.options = this._savedGeneratorOptions;
@@ -1461,19 +1515,24 @@ const _checkStopCondition = (
   }
 
   // End testing if we exceed the maximum number of tests
-  const executedNonInjected = gen
-    ? stats.counters.inputsGenerated -
+  if (gen && options.maxTests > 0) {
+    const executedNonInjected =
+      stats.counters.inputsGenerated -
       stats.counters.dupesGenerated -
-      stats.counters.inputsSkipped
-    : 0;
-  const totalInputsCount = stats.counters.inputsInjected + executedNonInjected;
-  const targetCount = injectCount + (gen ? options.maxTests : 0);
+      stats.counters.inputsSkipped;
+    const totalInputsCount =
+      stats.counters.inputsInjected + executedNonInjected;
+    const targetCount = injectCount + options.maxTests;
 
-  if (totalInputsCount >= targetCount) {
-    return FuzzStopReason.MAXTESTS;
-  }
-  if (targetCount > 0) {
-    const testsPct = totalInputsCount / targetCount;
+    if (totalInputsCount >= targetCount) {
+      return FuzzStopReason.MAXTESTS;
+    }
+    if (targetCount > 0) {
+      const testsPct = totalInputsCount / targetCount;
+      if (testsPct > maxPct) maxPct = testsPct;
+    }
+  } else if (!gen && injectCount > 0) {
+    const testsPct = stats.counters.inputsInjected / injectCount;
     if (testsPct > maxPct) maxPct = testsPct;
   }
 

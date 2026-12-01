@@ -26,6 +26,8 @@ struct RunnerInput {
     args: Vec<serde_json::Value>,
     #[serde(default)]
     validators: Vec<String>,
+    #[serde(default)]
+    env: Option<HashMap<String, String>>,
 }
 
 #[derive(Serialize, Debug)]
@@ -141,6 +143,15 @@ fn main() -> io::Result<()> {
             }
         };
 
+        // Propagate dynamic environment variables (e.g. NANOFUZZ_PROVENANCE)
+        if let Some(ref env_vars) = input.env {
+            for (k, v) in env_vars {
+                unsafe {
+                    std::env::set_var(k, v);
+                }
+            }
+        }
+
         nanofuzz_runtime::coverage::reset();
 
         /* __NANOFUZZ_ARG_CONVERSIONS__ */
@@ -193,7 +204,21 @@ fn main() -> io::Result<()> {
             }
         };
 
-        write_msg(&rmp_serde::to_vec_named(&response).unwrap())?;
+        let msg_bytes = match rmp_serde::to_vec_named(&response) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                let err_resp = RunnerResultPayload::Error {
+                    name: "SerializationError".to_string(),
+                    message: format!("Serialization failure: {}", e),
+                    source: "host",
+                    seq: input.seq,
+                    validators: None,
+                    coverage_data: None,
+                };
+                rmp_serde::to_vec_named(&err_resp).unwrap_or_default()
+            }
+        };
+        write_msg(&msg_bytes)?;
     }
 
     Ok(())

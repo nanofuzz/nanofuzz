@@ -122,6 +122,16 @@ export class FunctionDef {
   } // fn: getArgDefs()
 
   /**
+   * Returns target symbol names for the Program Under Test (PUT)
+   * if this function is decorated/annotated as a test harness.
+   *
+   * @returns Array of target symbol names
+   */
+  public getPutTargets(): string[] {
+    return [...(this._ref.putTargets ?? [])];
+  } // fn: getPutTargets()
+
+  /**
    * Returns the function's language
    *
    * @returns function language
@@ -227,9 +237,14 @@ export class FunctionDef {
    * @returns true if the function is a validator; false, otherwise.
    */
   public isValidator(): boolean {
+    const typeRef = this._argDefs[0]?.getTypeRef();
+    const isFtr =
+      typeRef === "FuzzTestResult" ||
+      typeRef?.endsWith(".FuzzTestResult") ||
+      typeRef === "fuzz_test_result";
     return (
       this._argDefs.length === 1 &&
-      this._argDefs[0].getTypeRef() === "FuzzTestResult" &&
+      isFtr &&
       CompanionManager.isValidator(this._ref.name, this.getLang())
     );
   } // fn: isValidator()

@@ -2,10 +2,16 @@ import { FuzzerEngineVersion, FuzzerFactory } from "./FuzzerFactory";
 import { FuzzerV3, WorkerContext } from "./FuzzerV3";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { CompositeInputGenerator } from "./generators/CompositeInputGenerator";
-import { FuzzBusyStatusMessage, FuzzStopReason } from "./Types";
+import {
+  FuzzBusyStatusMessage,
+  FuzzStopReason,
+  FuzzTestingMessage,
+} from "./Types";
 import { intOptions, initParser } from "./FuzzerTestHelper";
 import { getToolVersion } from "../ToolVersion";
 import { determineWorkerCount } from "./Util";
+import { LlmAdapter } from "./adapters/LlmAdapter";
+import * as Config from "../Config";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -457,6 +463,46 @@ describe("fuzzer: general & parameterized engine tests", () => {
         expect(results.results[0].pinned).toBe(true);
         expect<unknown>(results.results[0].input[0].value).toBe(42);
         expect<unknown>(results.results[0].input[1].value).toBe(99);
+      });
+
+      it("reports progress based on injected count when gen is false", async () => {
+        const injected = Array.from({ length: 10 }, (_, i) => ({
+          input: [
+            {
+              name: "a",
+              offset: 0,
+              value: i,
+              origin: { type: "user" as const },
+            },
+            {
+              name: "b",
+              offset: 1,
+              value: i * 2,
+              origin: { type: "user" as const },
+            },
+          ],
+          output: [],
+          pinned: true,
+        }));
+
+        const updates: FuzzBusyStatusMessage[] = [];
+        const results = await FuzzerFactory(
+          "nanofuzz-study/examples/1.ts",
+          "minValue",
+          { ...intOptions, maxTests: 1000 },
+          { engine }
+        ).test(
+          injected,
+          {},
+          { update: (u) => updates.push(u), granularity: "result" }
+        );
+
+        expect(results.stopReason).toBe(FuzzStopReason.NOMOREINPUTS);
+        expect(results.stats.counters.inputsInjected).toBe(10);
+        const testingPcts = updates
+          .filter((u): u is FuzzTestingMessage => u.type === "testing")
+          .map((u) => u.pct);
+        expect(testingPcts.some((pct) => pct >= 10)).toBe(true);
       });
 
       it("injected pinned tests are not interrupted by cancellation", async () => {
@@ -964,6 +1010,80 @@ describe("fuzzer: general & parameterized engine tests", () => {
           expect(run2.stats.counters.testingRuns).toBe(2);
           expect(run2.stats.outcomes.total).toBeGreaterThan(run1Total);
         } finally {
+          try {
+            fs.rmSync(tmpdir, {
+              recursive: true,
+              force: true,
+              maxRetries: 10,
+              retryDelay: 100,
+            });
+          } catch {
+            // Ignore
+          }
+        }
+      });
+
+      it(`engine ${engine}: terminates on suiteTimeout when only AiInputGenerator is active and LLM query is in-flight`, async () => {
+        const tmpdir = fs.mkdtempSync(
+          path.join(os.tmpdir(), "nanofuzz-fuzzer-ai-timeout-")
+        );
+        const tsFile = path.join(tmpdir, "test.ts");
+        fs.writeFileSync(
+          tsFile,
+          `
+          export function addOne(x: number): number {
+            return x + 1;
+          }
+          `
+        );
+
+        Config.override("nanofuzz.ai.provider", "openai");
+        Config.override("nanofuzz.ai.model", "gpt-4o");
+        Config.override("nanofuzz.ai.apiKey", "mock-api-key");
+        Config.override("nanofuzz.ai.cacheMode", "mock");
+
+        spyOn(LlmAdapter.prototype, "query").and.callFake(
+          async () =>
+            new Promise((resolve) => {
+              setTimeout(
+                () =>
+                  resolve({
+                    text: '{"items": [{"x": 42}]}',
+                    stats: {
+                      tokensSent: 10,
+                      tokensSentCost: { amt: 0.001, unit: "USD" },
+                      tokensReceived: 10,
+                      tokensReceivedCost: { amt: 0.001, unit: "USD" },
+                    },
+                  }),
+                5000
+              );
+            })
+        );
+
+        const options = {
+          ...intOptions,
+          maxTests: 100,
+          suiteTimeout: 200,
+          fnTimeout: 1000,
+          generators: {
+            RandomInputGenerator: { enabled: false },
+            MutationInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: true },
+          },
+        };
+
+        try {
+          const startTime = performance.now();
+          const tester = FuzzerFactory(tsFile, "addOne", options, { engine });
+          const run = await tester.test();
+          const elapsed = performance.now() - startTime;
+
+          expect(run.stopReason).toBe(FuzzStopReason.MAXTIME);
+          expect(elapsed).toBeLessThan(15000);
+        } finally {
+          Config.clearOverrides();
           try {
             fs.rmSync(tmpdir, {
               recursive: true,

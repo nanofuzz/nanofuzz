@@ -183,12 +183,16 @@ export class FuzzStats {
 
     // 5. Result retention policy
     const retention = this._executionOptions.outputResults;
+    const isInteresting = Boolean(
+      result.interestingReasons && result.interestingReasons.length > 0
+    );
+    const isFailure = result.category !== "ok" && result.category !== "skip";
     const shouldRetain =
       retention === "all" ||
       Boolean(candidate.injected) ||
-      (retention === "failures" &&
-        result.category !== "ok" &&
-        result.category !== "skip");
+      (retention === "interesting"
+        ? isInteresting || isFailure
+        : retention === "failures" && isFailure);
 
     if (shouldRetain) {
       this._results.results.push(result);
@@ -256,20 +260,24 @@ export class FuzzStats {
     }
 
     // Max Tests limit
-    const executedNonInjected = gen
-      ? this._currentRun.counters.inputsGenerated -
+    if (gen && options.maxTests > 0) {
+      const executedNonInjected =
+        this._currentRun.counters.inputsGenerated -
         this._currentRun.counters.dupesGenerated -
-        this._currentRun.counters.inputsSkipped
-      : 0;
-    const totalInputsCount =
-      this._currentRun.counters.inputsInjected + executedNonInjected;
-    const targetCount = injectCount + (gen ? options.maxTests : 0);
+        this._currentRun.counters.inputsSkipped;
+      const totalInputsCount =
+        this._currentRun.counters.inputsInjected + executedNonInjected;
+      const targetCount = injectCount + options.maxTests;
 
-    if (totalInputsCount >= targetCount) {
-      return FuzzStopReason.MAXTESTS;
-    }
-    if (targetCount > 0) {
-      const testsPct = totalInputsCount / targetCount;
+      if (totalInputsCount >= targetCount) {
+        return FuzzStopReason.MAXTESTS;
+      }
+      if (targetCount > 0) {
+        const testsPct = totalInputsCount / targetCount;
+        if (testsPct > maxPct) maxPct = testsPct;
+      }
+    } else if (!gen && injectCount > 0) {
+      const testsPct = this._currentRun.counters.inputsInjected / injectCount;
       if (testsPct > maxPct) maxPct = testsPct;
     }
 

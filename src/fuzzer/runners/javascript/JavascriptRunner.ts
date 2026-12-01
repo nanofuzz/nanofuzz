@@ -21,6 +21,7 @@ import {
   BranchMapping,
 } from "istanbul-lib-coverage";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
+import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { PutTimeoutName } from "../AbstractHost";
 import * as CompilerFactory from "../../compilers/CompilerFactory";
@@ -112,7 +113,8 @@ export class JavascriptRunner extends AbstractRunner {
   public async run(
     inputs: unknown[],
     timeout: number | undefined = 0,
-    validators: string[] = []
+    validators: string[] = [],
+    env?: Record<string, string>
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     try {
@@ -129,6 +131,7 @@ export class JavascriptRunner extends AbstractRunner {
         fnName: this._jsFn,
         filename: this._filename,
         validators: validators.length > 0 ? validators : undefined,
+        env,
         collect: {
           coverageData: this._coverageEnabled ? true : undefined,
           debugData: debugEnabled ? true : undefined,
@@ -426,7 +429,24 @@ export class JavascriptRunner extends AbstractRunner {
       return host;
     } else {
       host.kill();
-      throw new Error(`NodeHost not ready (okcode: ${okcode})`);
+      if (
+        isRecord(okcode) &&
+        (okcode.tag === "error" || typeof okcode.message === "string")
+      ) {
+        const message =
+          typeof okcode.message === "string"
+            ? okcode.message
+            : "Node runner host failed to load";
+        const err = new Error(message);
+        if (typeof okcode.name === "string") {
+          err.name = okcode.name;
+        }
+        if (typeof okcode.stack === "string") {
+          err.stack = okcode.stack;
+        }
+        throw err;
+      }
+      throw new Error(`NodeHost not ready (okcode: ${String(okcode)})`);
     }
   } // fn: _getHost
 

@@ -6,6 +6,7 @@ import { PythonProgram } from "./PythonProgram";
 import seedrandom from "seedrandom";
 import * as fs from "fs";
 import * as path from "path";
+import * as os from "os";
 import * as Parser from "../../adapters/ParserAdapter";
 
 class InspectablePythonProgram extends PythonProgram {
@@ -62,6 +63,7 @@ def greeting(name: a) -> a:
         optional: false,
         dims: 0,
         module: "",
+        name: "a",
         type: {
           dims: 0,
           type: ArgTag.STRING,
@@ -69,6 +71,652 @@ def greeting(name: a) -> a:
           resolved: true,
         },
       },
+    });
+  });
+
+  it("Plain union type alias: T = typeA | typeB", () => {
+    const types = ProgramFactory.fromSource(
+      () => `T = int | str`,
+      "python"
+    ).types;
+
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].name).toEqual("T");
+    expect(types["T"].isExported).toBeTrue();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["T"].type?.children.map((child) => child.type?.type)).toEqual([
+      ArgTag.NUMBER,
+      ArgTag.STRING,
+    ]);
+  });
+
+  it("Plain union type alias in function", () => {
+    const fns = ProgramFactory.fromSource(
+      () => `T = int | str
+def process(val: T) -> T:
+  return val`,
+      "python"
+    ).functionsExported;
+
+    expect(Object.keys(fns).length).toEqual(1);
+    expect(fns["process"]).toBeDefined();
+    const args = fns["process"].getArgDefs();
+    expect(args.length).toEqual(1);
+    expect(args[0].getName()).toEqual("val");
+    expect(args[0].getType()).toEqual(ArgTag.UNION);
+    expect(args[0].getTypeRef()).toEqual("T");
+    expect(args[0].getChildren().length).toEqual(2);
+    expect(args[0].getChildren().map((c) => c.getType())).toEqual([
+      ArgTag.NUMBER,
+      ArgTag.STRING,
+    ]);
+    expect(PythonProgram.getTypeAnnotation(args[0])).toEqual("T");
+  });
+
+  it("Chained plain union type alias and complex arms", () => {
+    const types = ProgramFactory.fromSource(
+      () => `NumberOrStringOrBool = int | str | bool
+MaybeList = list[int] | None
+Parenthesized = (int | str)`,
+      "python"
+    ).types;
+
+    expect(types["NumberOrStringOrBool"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["MaybeList"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["MaybeList"].type?.children[0].type).toEqual(
+      jasmine.objectContaining({ type: ArgTag.NUMBER, dims: 1 })
+    );
+    expect(types["MaybeList"].type?.children[1].type?.type).toEqual(
+      ArgTag.LITERAL
+    );
+    expect(types["Parenthesized"].type?.type).toEqual(ArgTag.UNION);
+    expect(
+      types["Parenthesized"].type?.children.map((c) => c.type?.type)
+    ).toEqual([ArgTag.NUMBER, ArgTag.STRING]);
+  });
+
+  it("Plain union type alias with TypeAlias annotation", () => {
+    const types = ProgramFactory.fromSource(
+      () => `from typing import TypeAlias
+AnnotatedAlias: TypeAlias = int | str`,
+      "python"
+    ).types;
+
+    expect(types["AnnotatedAlias"]).toBeDefined();
+    expect(types["AnnotatedAlias"].type?.type).toEqual(ArgTag.UNION);
+    expect(
+      types["AnnotatedAlias"].type?.children.map((c) => c.type?.type)
+    ).toEqual([ArgTag.NUMBER, ArgTag.STRING]);
+  });
+
+  it("Plain union type alias with inline comments", () => {
+    const types = ProgramFactory.fromSource(
+      () => `# Leading comment
+T = (
+  int # arm 1
+  | str # arm 2
+  | bool # arm 3
+) # trailing comment
+U = int | /* not python comment */ str # comment
+V: TypeAlias = int | str # inline comment`,
+      "python"
+    ).types;
+
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+    expect(types["T"].type?.children.length).toBeGreaterThanOrEqual(2);
+    expect(types["V"]).toBeDefined();
+  });
+
+  it("Ignores non-type bitwise OR and typed variable assignments", () => {
+    const types = ProgramFactory.fromSource(
+      () => `FLAGS = 1 | 2
+typed_var: int = 1 | 2
+T = int | str`,
+      "python"
+    ).types;
+
+    expect(types["FLAGS"]).toBeUndefined();
+    expect(types["typed_var"]).toBeUndefined();
+    expect(types["T"]).toBeDefined();
+    expect(types["T"].type?.type).toEqual(ArgTag.UNION);
+  });
+
+  it("Throws error on duplicate plain type alias", () => {
+    expect(() =>
+      ProgramFactory.fromSource(
+        () => `T = int | str
+T = float | bool`,
+        "python"
+      )
+    ).toThrowError(/Duplicate type alias 'T'/);
+  });
+
+  describe("Explicit TypeAlias Annotation (X: TypeAlias = ...)", () => {
+    it("extracts primitive, literal, and None aliases with TypeAlias", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import TypeAlias, Literal
+MyInt: TypeAlias = int
+MyFloat: TypeAlias = float
+MyStr: TypeAlias = str
+MyBool: TypeAlias = bool
+MyNone: TypeAlias = None
+MyLit: TypeAlias = Literal["active"]`,
+        "python"
+      ).types;
+
+      expect(types["MyInt"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["MyInt"].type?.options?.numInteger).toBeTrue();
+      expect(types["MyFloat"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["MyFloat"].type?.options?.numInteger).toBeFalse();
+      expect(types["MyStr"].type?.type).toEqual(ArgTag.STRING);
+      expect(types["MyBool"].type?.type).toEqual(ArgTag.BOOLEAN);
+      expect(types["MyNone"].type?.type).toEqual(ArgTag.LITERAL);
+      expect(types["MyNone"].type?.value).toBeUndefined();
+      expect(types["MyLit"].type?.type).toEqual(ArgTag.LITERAL);
+      expect(types["MyLit"].type?.value).toEqual("active");
+    });
+
+    it("extracts containers, tuples, and unions with TypeAlias", () => {
+      const types = ProgramFactory.fromSource(
+        () => `import typing
+StrList: typing.TypeAlias = list[str]
+Pair: typing.TypeAlias = tuple[int, str]
+EmptyTuple: typing.TypeAlias = tuple[()]
+Lookup: typing.TypeAlias = dict[str, float]
+Tags: typing.TypeAlias = set[str]
+Result: typing.TypeAlias = int | str
+MaybeInt: typing.TypeAlias = typing.Optional[int]`,
+        "python"
+      ).types;
+
+      expect(types["StrList"].type?.type).toEqual(ArgTag.STRING);
+      expect(types["StrList"].type?.dims).toEqual(1);
+      expect(types["Pair"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["Pair"].type?.children.map((c) => c.type?.type)).toEqual([
+        ArgTag.NUMBER,
+        ArgTag.STRING,
+      ]);
+      expect(types["EmptyTuple"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["EmptyTuple"].type?.children.length).toEqual(0);
+      expect(types["Lookup"].type?.type).toEqual(ArgTag.DICTIONARY);
+      expect(types["Tags"].type?.type).toEqual(ArgTag.SET);
+      expect(types["Result"].type?.type).toEqual(ArgTag.UNION);
+      expect(types["MaybeInt"].type?.type).toEqual(ArgTag.UNION);
+    });
+
+    it("handles qualified imports, aliases, chained references, and comments", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import TypeAlias as TA
+UserId: TA = int
+UserList: TA = ( # comment
+    list[ # inner comment
+        UserId # ref
+    ]
+)
+NestedUnion: TA = (int | (str | float))`,
+        "python"
+      ).types;
+
+      expect(types["UserId"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["UserList"].typeRefName).toEqual("UserId");
+      expect(types["UserList"].dims).toEqual(1);
+      expect(types["NestedUnion"].type?.type).toEqual(ArgTag.UNION);
+    });
+
+    it("resolves TypeAlias in function parameters and returns", () => {
+      const fns = ProgramFactory.fromSource(
+        () => `from typing import TypeAlias
+UserId: TypeAlias = int
+UserList: TypeAlias = list[UserId]
+def get_first(users: UserList) -> UserId:
+    return users[0]`,
+        "python"
+      ).functionsExported;
+
+      const fn = fns["get_first"];
+      expect(fn).toBeDefined();
+      const args = fn.getArgDefs();
+      expect(args.length).toEqual(1);
+      expect(args[0].getName()).toEqual("users");
+      expect(args[0].getType()).toEqual(ArgTag.NUMBER);
+      expect(args[0].getDim()).toEqual(1);
+      expect(args[0].getTypeRef()).toEqual("UserList");
+      expect(PythonProgram.getTypeAnnotation(args[0])).toEqual("UserList");
+      expect(fn.getReturnType()?.typeRefName).toEqual("UserId");
+      expect(fn.getReturnType()?.type?.type).toEqual(ArgTag.NUMBER);
+    });
+
+    it("ignores non-TypeAlias variable annotations and throws on duplicate TypeAlias", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import TypeAlias
+counter: int = 10
+msg: str = "hello"
+ValidAlias: TypeAlias = float`,
+        "python"
+      ).types;
+
+      expect(types["counter"]).toBeUndefined();
+      expect(types["msg"]).toBeUndefined();
+      expect(types["ValidAlias"]).toBeDefined();
+
+      expect(() =>
+        ProgramFactory.fromSource(
+          () => `from typing import TypeAlias
+X: TypeAlias = int
+X: TypeAlias = str`,
+          "python"
+        )
+      ).toThrowError(/Duplicate type alias 'X'/);
+    });
+  });
+
+  describe("Generic & Container Assignment Aliases (X = Container[...])", () => {
+    it("extracts PEP 585 built-in and typing generic container aliases", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import List, Dict, Tuple, Set, FrozenSet, Sequence, Mapping, Union, Optional, Literal
+IntList = list[int]
+StrDict = dict[str, float]
+Coord = tuple[int, int]
+StrSet = set[str]
+FrozenStrSet = frozenset[str]
+
+TypingList = List[str]
+TypingDict = Dict[str, int]
+TypingTuple = Tuple[float, float]
+TypingSet = Set[int]
+TypingSeq = Sequence[int]
+TypingMap = Mapping[str, bool]
+UnionAlias = Union[int, str]
+OptAlias = Optional[float]
+LitAlias = Literal["start"]`,
+        "python"
+      ).types;
+
+      expect(types["IntList"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["IntList"].type?.dims).toEqual(1);
+      expect(types["StrDict"].type?.type).toEqual(ArgTag.DICTIONARY);
+      expect(types["Coord"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["StrSet"].type?.type).toEqual(ArgTag.SET);
+      expect(types["FrozenStrSet"].type?.type).toEqual(ArgTag.SET);
+
+      expect(types["TypingList"].type?.type).toEqual(ArgTag.STRING);
+      expect(types["TypingList"].type?.dims).toEqual(1);
+      expect(types["TypingDict"].type?.type).toEqual(ArgTag.DICTIONARY);
+      expect(types["TypingTuple"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["TypingSet"].type?.type).toEqual(ArgTag.SET);
+      expect(types["TypingSeq"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["TypingSeq"].type?.dims).toEqual(1);
+      expect(types["TypingMap"].type?.type).toEqual(ArgTag.DICTIONARY);
+      expect(types["UnionAlias"].type?.type).toEqual(ArgTag.UNION);
+      expect(types["OptAlias"].type?.type).toEqual(ArgTag.UNION);
+      expect(types["LitAlias"].type?.type).toEqual(ArgTag.LITERAL);
+      expect(types["LitAlias"].type?.value).toEqual("start");
+    });
+
+    it("handles complex nested containers, empty tuples, parentheses, and comments", () => {
+      const types = ProgramFactory.fromSource(
+        () => `Matrix = list[list[float]]
+MixedList = list[int | str]
+Empty = tuple[()]
+Parenthesized = (list[int])
+CommentedList = list[ # comment
+    tuple[int, str] # inner
+]`,
+        "python"
+      ).types;
+
+      expect(types["Matrix"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["Matrix"].type?.dims).toEqual(2);
+      expect(types["MixedList"].type?.type).toEqual(ArgTag.UNION);
+      expect(types["MixedList"].type?.dims).toEqual(1);
+      expect(types["Empty"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["Empty"].type?.children.length).toEqual(0);
+      expect(types["Parenthesized"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["Parenthesized"].type?.dims).toEqual(1);
+      expect(types["CommentedList"].type?.type).toEqual(ArgTag.TUPLE);
+      expect(types["CommentedList"].type?.dims).toEqual(1);
+    });
+
+    it("ignores runtime subscripts, slices, and index operations", () => {
+      const types = ProgramFactory.fromSource(
+        () => `first = items[0]
+val = data["key"]
+subset = arr[1:5]
+ValidContainer = list[str]`,
+        "python"
+      ).types;
+
+      expect(types["first"]).toBeUndefined();
+      expect(types["val"]).toBeUndefined();
+      expect(types["subset"]).toBeUndefined();
+      expect(types["ValidContainer"]).toBeDefined();
+    });
+
+    it("resolves container aliases in function signatures", () => {
+      const fns = ProgramFactory.fromSource(
+        () => `ScoreBoard = dict[str, list[int]]
+def record_scores(board: ScoreBoard) -> ScoreBoard:
+    return board`,
+        "python"
+      ).functionsExported;
+
+      const fn = fns["record_scores"];
+      const arg = fn.getArgDefs()[0];
+      expect(arg.getType()).toEqual(ArgTag.DICTIONARY);
+      expect(arg.getTypeRef()).toEqual("ScoreBoard");
+      expect(PythonProgram.getTypeAnnotation(arg)).toEqual("ScoreBoard");
+    });
+  });
+
+  describe("typing.NewType Aliases (X = NewType('X', BaseType))", () => {
+    it("extracts NewType with primitive, container, and qualified spellings", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import NewType
+import typing
+UserId = NewType('UserId', int)
+OrderId = typing.NewType('OrderId', str)
+Rate = NewType('Rate', float)
+Vector = NewType('Vector', list[float])
+Coord = NewType('Coord', tuple[int, int])`,
+        "python"
+      ).types;
+
+      expect(types["UserId"].name).toEqual("UserId");
+      expect(types["UserId"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["UserId"].type?.options?.numInteger).toBeTrue();
+
+      expect(types["OrderId"].name).toEqual("OrderId");
+      expect(types["OrderId"].type?.type).toEqual(ArgTag.STRING);
+
+      expect(types["Rate"].name).toEqual("Rate");
+      expect(types["Rate"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["Rate"].type?.options?.numInteger).toBeFalse();
+
+      expect(types["Vector"].name).toEqual("Vector");
+      expect(types["Vector"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["Vector"].type?.dims).toEqual(1);
+
+      expect(types["Coord"].name).toEqual("Coord");
+      expect(types["Coord"].type?.type).toEqual(ArgTag.TUPLE);
+    });
+
+    it("handles chained NewType and renamed imports", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import NewType as NT
+BaseId = NT('BaseId', int)
+AdminId = NT('AdminId', BaseId)`,
+        "python"
+      ).types;
+
+      expect(types["BaseId"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["AdminId"].typeRefName).toEqual("BaseId");
+    });
+
+    it("resolves NewType in function parameters and returns", () => {
+      const fns = ProgramFactory.fromSource(
+        () => `from typing import NewType
+UserId = NewType('UserId', int)
+def verify_user(uid: UserId) -> UserId:
+    return uid`,
+        "python"
+      ).functionsExported;
+
+      const fn = fns["verify_user"];
+      const arg = fn.getArgDefs()[0];
+      expect(arg.getType()).toEqual(ArgTag.NUMBER);
+      expect(arg.getOptions().numInteger).toBeTrue();
+      expect(arg.getTypeRef()).toEqual("UserId");
+      expect(PythonProgram.getTypeAnnotation(arg)).toEqual("UserId");
+      expect(fn.getReturnType()?.typeRefName).toEqual("UserId");
+      expect(fn.getReturnType()?.type?.type).toEqual(ArgTag.NUMBER);
+    });
+
+    it("ignores malformed NewType calls and duplicate NewType definitions", () => {
+      const types = ProgramFactory.fromSource(
+        () => `from typing import NewType
+Incomplete = NewType('Incomplete')
+ValidNew = NewType('ValidNew', int)`,
+        "python"
+      ).types;
+
+      expect(types["Incomplete"]).toBeUndefined();
+      expect(types["ValidNew"]).toBeDefined();
+
+      expect(() =>
+        ProgramFactory.fromSource(
+          () => `from typing import NewType
+UserId = NewType('UserId', int)
+UserId = NewType('UserId', str)`,
+          "python"
+        )
+      ).toThrowError(/Duplicate type alias 'UserId'/);
+    });
+  });
+
+  describe("Plain Primitive & Identifier Aliases (UserId = int, Alias = OtherType)", () => {
+    it("extracts aliases to all built-in primitives", () => {
+      const types = ProgramFactory.fromSource(
+        () => `MyInt = int
+MyFloat = float
+MyComplex = complex
+MyStr = str
+MyBool = bool
+MyBytes = bytes
+MyByteArray = bytearray`,
+        "python"
+      ).types;
+
+      expect(types["MyInt"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["MyInt"].type?.options?.numInteger).toBeTrue();
+      expect(types["MyFloat"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["MyFloat"].type?.options?.numInteger).toBeFalse();
+      expect(types["MyComplex"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["MyStr"].type?.type).toEqual(ArgTag.STRING);
+      expect(types["MyBool"].type?.type).toEqual(ArgTag.BOOLEAN);
+      expect(types["MyBytes"].type?.type).toEqual(ArgTag.BYTES);
+      expect(types["MyByteArray"].type?.type).toEqual(ArgTag.BYTES);
+    });
+
+    it("handles chained aliases and aliasing existing aliases", () => {
+      const types = ProgramFactory.fromSource(
+        () => `PrimaryId = int
+SecondaryId = PrimaryId
+TertiaryId = SecondaryId
+Vector = list[PrimaryId]`,
+        "python"
+      ).types;
+
+      expect(types["PrimaryId"].type?.type).toEqual(ArgTag.NUMBER);
+      expect(types["SecondaryId"].typeRefName).toEqual("PrimaryId");
+      expect(types["TertiaryId"].typeRefName).toEqual("SecondaryId");
+      expect(types["Vector"].typeRefName).toEqual("PrimaryId");
+      expect(types["Vector"].dims).toEqual(1);
+    });
+
+    it("resolves plain identifier aliases in function signatures", () => {
+      const fns = ProgramFactory.fromSource(
+        () => `Factor = float
+Amount = int
+def scale(amt: Amount, factor: Factor) -> Factor:
+    return amt * factor`,
+        "python"
+      ).functionsExported;
+
+      const fn = fns["scale"];
+      const args = fn.getArgDefs();
+      expect(args[0].getType()).toEqual(ArgTag.NUMBER);
+      expect(args[0].getOptions().numInteger).toBeTrue();
+      expect(args[0].getTypeRef()).toEqual("Amount");
+      expect(args[1].getType()).toEqual(ArgTag.NUMBER);
+      expect(args[1].getOptions().numInteger).toBeFalse();
+      expect(args[1].getTypeRef()).toEqual("Factor");
+      expect(fn.getReturnType()?.typeRefName).toEqual("Factor");
+    });
+
+    it("ignores non-type variables, literals, and function references", () => {
+      const types = ProgramFactory.fromSource(
+        () => `MAX_LIMIT = 100
+TIMEOUT = 30.5
+NAME = "config"
+IS_READY = True
+NONE_VAL = None
+EMPTY_ARR = []
+EMPTY_MAP = {}
+def helper(): pass
+my_helper = helper
+ValidAlias = str`,
+        "python"
+      ).types;
+
+      expect(types["MAX_LIMIT"]).toBeUndefined();
+      expect(types["TIMEOUT"]).toBeUndefined();
+      expect(types["NAME"]).toBeUndefined();
+      expect(types["IS_READY"]).toBeUndefined();
+      expect(types["NONE_VAL"]).toBeUndefined();
+      expect(types["EMPTY_ARR"]).toBeUndefined();
+      expect(types["EMPTY_MAP"]).toBeUndefined();
+      expect(types["my_helper"]).toBeUndefined();
+      expect(types["ValidAlias"]).toBeDefined();
+    });
+
+    it("throws on duplicate plain primitive alias", () => {
+      expect(() =>
+        ProgramFactory.fromSource(
+          () => `MyId = int
+MyId = str`,
+          "python"
+        )
+      ).toThrowError(/Duplicate type alias 'MyId'/);
+    });
+  });
+
+  describe("Cross-Module Imports for Type Aliases", () => {
+    it("resolves pre-3.12 type aliases across module imports", () => {
+      const tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "nanofuzz-py-cross-alias-")
+      );
+      try {
+        const typesLib = path.join(tmpDir, "types_lib.py");
+        const appPy = path.join(tmpDir, "app.py");
+
+        fs.writeFileSync(
+          typesLib,
+          `from typing import TypeAlias, NewType
+
+AccountId: TypeAlias = int
+AccountList = list[AccountId]
+ScoreMap = dict[str, float]
+SessionId = NewType('SessionId', str)
+Money = float
+Status = int | str
+`
+        );
+
+        fs.writeFileSync(
+          appPy,
+          `from types_lib import AccountId, AccountList, ScoreMap, SessionId, Money, Status
+
+def process_account(acc: AccountId, accounts: AccountList) -> Status:
+    pass
+
+def handle_session(s: SessionId, scores: ScoreMap, balance: Money) -> SessionId:
+    pass
+`
+        );
+
+        const appProg = ProgramFactory.fromFile(appPy);
+        const fns = appProg.functionsExported;
+
+        const processAccount = fns["process_account"];
+        expect(processAccount).toBeDefined();
+        const accArgs = processAccount.getArgDefs();
+        expect(accArgs[0].getName()).toEqual("acc");
+        expect(accArgs[0].getType()).toEqual(ArgTag.NUMBER);
+        expect(accArgs[0].getOptions().numInteger).toBeTrue();
+        expect(accArgs[0].getTypeRef()).toEqual("AccountId");
+
+        expect(accArgs[1].getName()).toEqual("accounts");
+        expect(accArgs[1].getType()).toEqual(ArgTag.NUMBER);
+        expect(accArgs[1].getDim()).toEqual(1);
+        expect(accArgs[1].getTypeRef()).toEqual("AccountList");
+
+        expect(processAccount.getReturnType()?.type?.type).toEqual(
+          ArgTag.UNION
+        );
+
+        const handleSession = fns["handle_session"];
+        expect(handleSession).toBeDefined();
+        const sessArgs = handleSession.getArgDefs();
+        expect(sessArgs[0].getType()).toEqual(ArgTag.STRING);
+        expect(sessArgs[0].getTypeRef()).toEqual("SessionId");
+        expect(sessArgs[1].getType()).toEqual(ArgTag.DICTIONARY);
+        expect(sessArgs[2].getType()).toEqual(ArgTag.NUMBER);
+        expect(sessArgs[2].getOptions().numInteger).toBeFalse();
+        expect(sessArgs[2].getTypeRef()).toEqual("Money");
+        expect(handleSession.getReturnType()?.typeRefName).toEqual("SessionId");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("handles transitive cross-module imports and wildcard imports for type aliases", () => {
+      const tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "nanofuzz-py-transitive-alias-")
+      );
+      try {
+        const basePy = path.join(tmpDir, "base_mod.py");
+        const midPy = path.join(tmpDir, "mid_mod.py");
+        const topPy = path.join(tmpDir, "top_mod.py");
+        const wildcardPy = path.join(tmpDir, "wildcard_mod.py");
+
+        fs.writeFileSync(
+          basePy,
+          `from typing import TypeAlias
+BaseScore: TypeAlias = float
+`
+        );
+
+        fs.writeFileSync(
+          midPy,
+          `from base_mod import BaseScore
+ScoreList = list[BaseScore]
+`
+        );
+
+        fs.writeFileSync(
+          topPy,
+          `from mid_mod import ScoreList
+def compute_avg(scores: ScoreList) -> float:
+    pass
+`
+        );
+
+        fs.writeFileSync(
+          wildcardPy,
+          `from base_mod import *
+def check_score(s: BaseScore) -> bool:
+    pass
+`
+        );
+
+        const topProg = ProgramFactory.fromFile(topPy);
+        const topFn = topProg.functionsExported["compute_avg"];
+        expect(topFn).toBeDefined();
+        const arg = topFn.getArgDefs()[0];
+        expect(arg.getType()).toEqual(ArgTag.NUMBER);
+        expect(arg.getOptions().numInteger).toBeFalse();
+        expect(arg.getDim()).toEqual(1);
+
+        const wildcardProg = ProgramFactory.fromFile(wildcardPy);
+        const wildcardFn = wildcardProg.functionsExported["check_score"];
+        expect(wildcardFn).toBeDefined();
+        const wildcardArg = wildcardFn.getArgDefs()[0];
+        expect(wildcardArg.getType()).toEqual(ArgTag.NUMBER);
+        expect(wildcardArg.getOptions().numInteger).toBeFalse();
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 
@@ -229,7 +877,7 @@ type MixedColumn = list[int | str]`,
 type Lookup = typing.Dict[str, float]
 type Labels = set[str]
 type TaggedScores = dict[str, int | str]
-type MaybeScores = Optional[dict[str, int]]`,
+type WrappedScores = Union[dict[str, int]]`,
       "python"
     ).types;
 
@@ -254,16 +902,37 @@ type MaybeScores = Optional[dict[str, int]]`,
         (child) => child.type?.type
       )
     ).toEqual([ArgTag.NUMBER, ArgTag.STRING]);
-    expect(types["MaybeScores"].type?.type).toEqual(ArgTag.DICTIONARY);
+    expect(types["WrappedScores"].type?.type).toEqual(ArgTag.DICTIONARY);
   });
 
   it("collapses singleton annotation unions", () => {
     const types = ProgramFactory.fromSource(
-      () => "type MaybeCount = Optional[int]",
+      () => "type Count = Union[int]",
       "python"
     ).types;
 
-    expect(types["MaybeCount"].type?.type).toEqual(ArgTag.NUMBER);
+    expect(types["Count"].type?.type).toEqual(ArgTag.NUMBER);
+  });
+
+  it("gives `Optional[T]` the same None arm as `T | None`", () => {
+    const functions = ProgramFactory.fromSource(
+      () => `def optional(value: Optional[int]) -> None:
+    pass
+
+def piped(value: int | None) -> None:
+    pass`,
+      "python"
+    ).functionsExported;
+
+    expect(functions["optional"].getRef().args?.[0].type).toEqual(
+      functions["piped"].getRef().args?.[0].type
+    );
+    expect(
+      functions["optional"]
+        .getArgDefs()[0]
+        .getChildren()
+        .map((child) => child.getType())
+    ).toEqual([ArgTag.NUMBER, ArgTag.LITERAL]);
   });
 
   it("extracts TypedDict annotations as fixed objects", () => {
@@ -742,6 +1411,48 @@ def test_something(x: int):
     expect(console.debug).not.toHaveBeenCalled();
   });
 
+  describe("type annotations written as `mod.Type`", () => {
+    // `shapes.py` defines `Size`; each user module annotates a parameter with
+    // `shapes.Size` after importing `shapes` in a different way.
+    const files: Record<string, string> = {
+      "__init__.py": "",
+      "shapes.py": "type Size = int | str\n",
+      "relative_user.py":
+        "from . import shapes\n\n\ndef area(size: shapes.Size) -> int:\n    return 0\n",
+      "absolute_user.py":
+        "import shapes\n\n\ndef area(size: shapes.Size) -> int:\n    return 0\n",
+    };
+    let dir = "";
+    beforeAll(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-"));
+      for (const [name, source] of Object.entries(files)) {
+        fs.writeFileSync(path.join(dir, name), source);
+      }
+    });
+    afterAll(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    for (const [statement, user] of [
+      ["from . import shapes", "relative_user.py"],
+      ["import shapes", "absolute_user.py"],
+    ]) {
+      it(`resolves \`shapes.Size\` after \`${statement}\``, () => {
+        const file = path.join(dir, user);
+        const size = new PythonProgram(
+          () => fs.readFileSync(file, "utf8"),
+          file
+        ).functionsExported["area"]?.getArgDefs()[0];
+
+        expect(size?.getType()).toEqual(ArgTag.UNION);
+        expect(size?.getChildren().map((child) => child.getType())).toEqual([
+          ArgTag.NUMBER,
+          ArgTag.STRING,
+        ]);
+      });
+    }
+  });
+
   it("keeps PEP 604 union members as function argument children", () => {
     const fn = ProgramFactory.fromSource(
       () => `def parse(value: int | str) -> int | str:
@@ -873,6 +1584,7 @@ def func(tdclass: TypedDictClass, tdFunc: TypedDictFunc):
       dims: 0,
       optional: false,
       isExported: true,
+      name: "TypedDictClass",
       type: {
         type: ArgTag.OBJECT,
         dims: 0,
@@ -936,9 +1648,10 @@ def func(tdclass: TypedDictClass, tdFunc: TypedDictFunc):
       },
     });
 
-    expect(program.types["TypedDictFunc"]).toEqual(
-      program.types["TypedDictClass"]
-    );
+    expect(program.types["TypedDictFunc"]).toEqual({
+      ...program.types["TypedDictClass"],
+      name: "TypedDictFunc",
+    });
   });
 
   it("hypothesis @given primitives with options", () => {
@@ -2343,5 +3056,137 @@ def greeting_transformer(*args: MyTuple):
       ["args_0", "str"],
       ["args_1", "int"],
     ]);
+  });
+
+  it("non-root child programs lazily resolve supported functions and categorize unsupported ones without throwing", () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(fs.realpathSync(os.tmpdir()), "nanofuzz-py-lazy-func-test-")
+    );
+    try {
+      const rootPy = path.join(tmpDir, "root_app.py");
+      const childPy = path.join(tmpDir, "child_lib.py");
+
+      fs.writeFileSync(
+        childPy,
+        `from typing import IO
+
+def valid_helper(n: int) -> int:
+    return n * 2
+
+def stream_helper(file: IO[str]) -> str:
+    return file.read()
+`
+      );
+
+      fs.writeFileSync(
+        rootPy,
+        `import child_lib
+
+def main_target(x: int) -> int:
+    return child_lib.valid_helper(x)
+`
+      );
+
+      const rootProg = ProgramFactory.fromFile(rootPy);
+      const childProg = ProgramFactory.fromFile(
+        childPy,
+        undefined,
+        undefined,
+        rootProg.root
+      );
+
+      expect(childProg.isRoot()).toBeFalse();
+      expect(childProg.functions["valid_helper"]).toBeDefined();
+      expect(
+        childProg.functions["valid_helper"].getArgDefs()[0].getName()
+      ).toBe("n");
+      expect(childProg.functions["stream_helper"]).toBeUndefined();
+      expect(childProg.functionsNotSupported["stream_helper"]).toBeDefined();
+      expect(childProg.functionsNotSupported["stream_helper"].argument).toBe(
+        "file"
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts @put decorator with single and multiple targets", () => {
+    const pgm = ProgramFactory.fromSource(
+      () => `
+from nanofuzz_runtime import put
+
+@put(TreeValue, DerivationTree)
+def fuzz_multi_targets(x: int):
+    pass
+
+@put("parse_string")
+def fuzz_string_target(s: str):
+    pass
+
+def regular_fn(x: int):
+    """
+    Docstring with @put(serialize, deserialize)
+    """
+    pass
+`,
+      "python"
+    );
+
+    const fns = pgm.functionsExported;
+    expect(fns["fuzz_multi_targets"]).toBeDefined();
+    expect(fns["fuzz_multi_targets"].getPutTargets()).toEqual([
+      "TreeValue",
+      "DerivationTree",
+    ]);
+
+    expect(fns["fuzz_string_target"]).toBeDefined();
+    expect(fns["fuzz_string_target"].getPutTargets()).toEqual(["parse_string"]);
+
+    expect(fns["regular_fn"]).toBeDefined();
+    expect(fns["regular_fn"].getPutTargets()).toEqual([
+      "serialize",
+      "deserialize",
+    ]);
+  });
+
+  it("resolvePutTargets resolves imported targets from external files", () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(fs.realpathSync(os.tmpdir()), "nanofuzz-py-put-resolve-test-")
+    );
+    try {
+      const putFile = path.join(tmpDir, "my_put.py");
+      const harnessFile = path.join(tmpDir, "harness.py");
+
+      fs.writeFileSync(
+        putFile,
+        `def parse_input(data: str) -> int:
+    return len(data)
+`
+      );
+
+      fs.writeFileSync(
+        harnessFile,
+        `from my_put import parse_input
+from nanofuzz_runtime import put
+
+@put(parse_input)
+def fuzz_harness(data: str):
+    assert parse_input(data) >= 0
+`
+      );
+
+      const prog = ProgramFactory.fromFile(harnessFile);
+      const fn = prog.functionsExported["fuzz_harness"];
+      expect(fn).toBeDefined();
+      expect(fn.getPutTargets()).toEqual(["parse_input"]);
+
+      const resolved = prog.resolvePutTargets(fn.getPutTargets());
+      expect(resolved.length).toBe(1);
+      expect(resolved[0].filePath).toBe(putFile);
+      expect(resolved[0].targetName).toBe("parse_input");
+      expect(resolved[0].src).toContain("def parse_input");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
