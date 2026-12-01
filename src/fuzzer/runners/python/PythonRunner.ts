@@ -1,8 +1,9 @@
 import {
   AbstractRunner,
   Arc,
-  CoverageInfo,
+  PythonCoverageMapData,
   RunnerInput,
+  RunnerOverrides,
   RunnerResult,
   TypeHint,
 } from "../AbstractRunner";
@@ -10,7 +11,7 @@ import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
 import { parseCoverageScope } from "../../measures/Util";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
-import { FuzzEnv } from "../../Fuzzer";
+import { FuzzEnv } from "../../Types";
 import * as JSONN from "../../../Jsonn";
 import DotEnv from "dotenv";
 import vscode from "vscode";
@@ -18,8 +19,10 @@ import * as Config from "../../../Config";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { findInAncestor, isError } from "../../Util";
+import { isRecord } from "../../../Util";
 import { PutTimeoutName } from "../AbstractHost";
 import { PythonHost, PythonEnv } from "./PythonHost";
+import { pythonModuleFor } from "./PythonModule";
 import * as ChildProcess from "node:child_process";
 
 /**
@@ -27,16 +30,18 @@ import * as ChildProcess from "node:child_process";
  */
 export class PythonRunner extends AbstractRunner {
   protected _filename: string;
-  protected _timeout: number;
   protected _runDepth = 0;
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: PythonHost | undefined = undefined;
   protected _seq = 0;
-  protected _coverageInfo?: FullCoverage = undefined;
+  protected _coverageInfo?: PythonCoverageMapData = undefined;
+  protected _staticCoverage?: PythonCoverageMapData = undefined;
+  protected _lastRunCoverage?: PythonCoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
+  protected _overrides: RunnerOverrides;
   protected _pythonEnv: PythonEnv | undefined;
   protected static _envs: Map<string, { env: PythonEnv; expiresAt: number }> =
     new Map();
@@ -55,19 +60,19 @@ export class PythonRunner extends AbstractRunner {
    * @param `filename` path and filename of Python program module
    * @param `fn` exported Python function within `module` to call
    * @param `env` optional fuzzer environment
-   * @param `timeout` optional timeout for each run
+   * @param `overrides` optional runner configuration overrides
    */
   constructor(
     filename: string,
     fn: string,
     env?: FuzzEnv,
-    timeout: number = 0
+    overrides: RunnerOverrides = {}
   ) {
     super(fn);
     this._filename = filename;
     this._fn = fn;
     this._env = env;
-    this._timeout = timeout;
+    this._overrides = overrides;
   } // fn: constructor
 
   /**
@@ -78,6 +83,7 @@ export class PythonRunner extends AbstractRunner {
   public async onRunStart(): Promise<void> {
     await super.onRunStart();
     this._killHost();
+    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -91,11 +97,14 @@ export class PythonRunner extends AbstractRunner {
    *
    * @param `inputs` inputs to function
    * @param `timeout` stop and fail after `timeout` ms
+   * @param `validators` optional list of validator function names to execute in-host
    * @returns Runner result
    */
   public async run(
     inputs: unknown[],
-    timeout: number | undefined = 0
+    timeout: number | undefined = 0,
+    validators: string[] = [],
+    env?: Record<string, string>
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     if (this._runDepth++ > 0) {
@@ -109,7 +118,8 @@ export class PythonRunner extends AbstractRunner {
 
     try {
       const host = await this._getHost();
-      const typeHints = this._env?.function.getArgDefs().map(getTypeHint) ?? [];
+      const typeHints =
+        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
 
       const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
       const input: RunnerInput = {
@@ -117,6 +127,8 @@ export class PythonRunner extends AbstractRunner {
         seq: thisSeq,
         typeHints,
         timeout: timeout ?? 0,
+        validators: validators.length > 0 ? validators : undefined,
+        env,
         collect: {
           coverageData: this._coverageEnabled ? true : undefined,
           debugData: debugEnabled ? true : undefined,
@@ -128,7 +140,9 @@ export class PythonRunner extends AbstractRunner {
         Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
       );
 
-      const hostTimeout = timeout && timeout > 0 ? timeout + 500 : Infinity;
+      const numFunctions = 1 + (validators?.length ?? 0);
+      const hostTimeout =
+        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const result: RunnerResult = {
         result: JSONN.unpack<RunnerResult["result"]>(rawResBuf),
@@ -144,6 +158,7 @@ export class PythonRunner extends AbstractRunner {
       // Refresh the dynamic coverage with what this call executed.
       if (!this._coverageEnabled) {
         this._coverageInfo = undefined;
+        this._lastRunCoverage = undefined;
       } else {
         if (
           result.result.staticCoverage &&
@@ -165,6 +180,7 @@ export class PythonRunner extends AbstractRunner {
             delete this._coverageInfo[filename].lines;
             delete this._coverageInfo[filename].arcs;
           }
+          const lastRunCoverage: PythonCoverageMapData = {};
           for (const key of Object.keys(coverageData)) {
             const idx = Number(key);
             const filename =
@@ -188,7 +204,20 @@ export class PythonRunner extends AbstractRunner {
             if (isArcArray(arcsVal)) {
               this._coverageInfo[filename].arcs = arcsVal;
             }
+
+            lastRunCoverage[filename] = {
+              ...this._coverageInfo[filename],
+              lines: this._coverageInfo[filename].lines
+                ? [...this._coverageInfo[filename].lines]
+                : undefined,
+              arcs: this._coverageInfo[filename].arcs
+                ? [...this._coverageInfo[filename].arcs]
+                : undefined,
+            };
           }
+          this._lastRunCoverage = lastRunCoverage;
+        } else {
+          this._lastRunCoverage = undefined;
         }
         this._coverageCallback?.(this._coverageInfo);
       }
@@ -199,9 +228,12 @@ export class PythonRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
-      if (this._coverageInfo) {
+      if (this._staticCoverage) {
+        this._coverageInfo = structuredClone(this._staticCoverage);
+      } else {
         this._coverageInfo = undefined;
       }
+      this._lastRunCoverage = undefined;
       if (e.name === PutTimeoutName) {
         return { result: { tag: "timeout", seq: thisSeq }, env: {} };
       } else {
@@ -233,11 +265,25 @@ export class PythonRunner extends AbstractRunner {
   } // fn: onRunEnd
 
   /**
+   * Returns the module/target filename associated with this runner
+   */
+  public override get filename(): string {
+    return this._filename;
+  } // get: filename
+
+  /**
    * Returns the current coverage information, if any
    */
-  public override get coverageInfo(): FullCoverage | undefined {
+  public override get coverageInfo(): PythonCoverageMapData | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
+
+  /**
+   * Returns the single most recent execution's coverage information.
+   */
+  public override get lastRunCoverage(): PythonCoverageMapData | undefined {
+    return this._lastRunCoverage ?? this._coverageInfo;
+  } // get: lastRunCoverage
 
   /**
    * Registers a callback to be invoked with coverage data
@@ -264,7 +310,11 @@ export class PythonRunner extends AbstractRunner {
       env: { ...process.env },
       libs: findPythonLibDir(path.dirname(module.filename)),
       paths: [],
-      interpreter: Config.get("python.defaultInterpreterPath", "python3"),
+      module: pythonModuleFor(filename),
+      // The interpreter that VS Code's Python extension uses for the file, or
+      // else python3 on PATH (e.g., in the CLI, from an activated virtual
+      // environment)
+      interpreter: selectedInterpreterFor(filename) ?? "python3",
     };
 
     // Load .env file if configured
@@ -278,45 +328,13 @@ export class PythonRunner extends AbstractRunner {
       }
     }
 
-    // Append own own modules to PYTHONPATH if needed
-    if (pythonEnv.libs && !pythonEnv.env.PYTHONPATH?.includes(pythonEnv.libs)) {
-      pythonEnv.env.PYTHONPATH =
-        (pythonEnv.env.PYTHONPATH ?? "") +
-        (process.platform === "win32" ? ";" : ":") +
-        pythonEnv.libs;
-    }
-
-    // Build PYTHONPATH entries for resolving user project packages and nanofuzz_runtime
+    // Build PYTHONPATH entries for resolving nanofuzz_runtime. The program's
+    // own directories do not go on PYTHONPATH: Python searches it before the
+    // standard library, even while it starts up, so a module named like a
+    // standard library module (e.g., a `logging.py` or an `encodings.py`)
+    // would shadow it. Instead, the runner host puts the program's source root
+    // on sys.path once it has started (see `PythonModule`).
     const pyPaths: string[] = [];
-
-    // Target file's ancestor directories
-    let currPyDir = path.resolve(path.dirname(filename));
-    while (currPyDir) {
-      pyPaths.push(currPyDir);
-      const parent = path.dirname(currPyDir);
-      if (parent === currPyDir) break;
-      currPyDir = parent;
-    }
-
-    // Open workspace folders
-    try {
-      const workspaceFolders = vscode.workspace?.workspaceFolders ?? [];
-      for (const folder of workspaceFolders) {
-        let wsDir = path.resolve(folder.uri.fsPath);
-        while (wsDir) {
-          pyPaths.push(wsDir);
-          const parent = path.dirname(wsDir);
-          if (parent === wsDir) break;
-          wsDir = parent;
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    if (pythonEnv.libs) {
-      pyPaths.push(pythonEnv.libs);
-    }
 
     const currModuleDir = path.dirname(path.resolve(module.filename));
     const projectRoot = findInAncestor(currModuleDir, "package.json");
@@ -330,7 +348,7 @@ export class PythonRunner extends AbstractRunner {
       pyPaths.push(
         ...pythonEnv.env.PYTHONPATH.split(
           process.platform === "win32" ? ";" : ":"
-        )
+        ).map((p) => (p ? path.resolve(p) : p))
       );
     }
 
@@ -341,83 +359,17 @@ export class PythonRunner extends AbstractRunner {
       process.platform === "win32" ? ";" : ":"
     );
 
-    // Use a virtual environment if specified & found
-    const searchGlobs = Config.get<string[]>(
-      "python-envs.workspaceSearchPaths",
-      []
-    );
-    const workspace = vscode.workspace.getWorkspaceFolder(
-      vscode.Uri.file(filename)
-    )?.uri.fsPath;
-    if (
-      searchGlobs.length &&
-      workspace &&
-      Config.get<boolean>("python.terminal.activateEnvironment", false) &&
-      Config.get<string>(
-        "python-envs.terminal.autoActivationType",
-        "command"
-      ) === "command" /* TODO shellStartup */
-    ) {
-      const matches = fs.globSync(searchGlobs, { cwd: workspace });
-      if (matches.length) {
-        const venvPath = path.resolve(path.join(workspace, matches[0]));
-        const venvBins =
-          process.platform === "win32"
-            ? path.resolve(path.join(venvPath, "Scripts"))
-            : path.resolve(path.join(venvPath, "bin"));
-        const venvActivateCmd =
-          process.platform === "win32"
-            ? path.resolve(path.join(venvBins, "activate"))
-            : `source ${path.resolve(path.join(venvBins, "activate"))}`;
-
-        pythonEnv.venv = {
-          path: venvPath,
-          activateCmd: venvActivateCmd,
-          interpreter: path.resolve(
-            path.join(
-              venvBins,
-              process.platform === "win32" ? "python" : "python3"
-            )
-          ),
-        };
-        pythonEnv.interpreter = pythonEnv.venv.interpreter;
-      }
-    }
-
-    if (!pythonEnv.venv && process.env.VIRTUAL_ENV) {
-      const venvPath = path.resolve(process.env.VIRTUAL_ENV);
-      const venvBins =
-        process.platform === "win32"
-          ? path.resolve(path.join(venvPath, "Scripts"))
-          : path.resolve(path.join(venvPath, "bin"));
-      const venvInterpreter = path.resolve(
-        path.join(venvBins, process.platform === "win32" ? "python" : "python3")
-      );
-      if (
-        fs.existsSync(venvInterpreter) ||
-        fs.existsSync(venvInterpreter + ".exe")
-      ) {
-        pythonEnv.venv = {
-          path: venvPath,
-          activateCmd: "",
-          interpreter: venvInterpreter,
-        };
-        pythonEnv.interpreter = pythonEnv.venv.interpreter;
-      }
-    }
-
     pythonEnv.interpreter = PythonRunner.resolveInterpreter(
       pythonEnv.interpreter,
-      pythonEnv.env
+      pythonEnv.env,
+      path.dirname(filename)
     );
-    if (pythonEnv.venv) {
-      pythonEnv.venv.interpreter = PythonRunner.resolveInterpreter(
-        pythonEnv.venv.interpreter,
-        pythonEnv.env
-      );
-    }
 
-    pythonEnv.paths = PythonRunner._pathsFor(pythonEnv);
+    // The program's sys.path, as the runner host sets it up
+    pythonEnv.paths = Object.freeze([
+      pythonEnv.module.sourceRoot,
+      ...PythonRunner._pathsFor(pythonEnv),
+    ]);
 
     const frozenEnv = Object.freeze(pythonEnv);
     PythonRunner._envs.set(filename, {
@@ -442,17 +394,19 @@ export class PythonRunner extends AbstractRunner {
     }
 
     try {
+      // Prints sys.path separated by null characters (`\0`), using nothing but
+      // `sys`, which is built into the interpreter: any other module (e.g.,
+      // `json`) could be shadowed by one on the search path, such as a
+      // `json.py` on the user's PYTHONPATH
       const output = ChildProcess.execFileSync(
         interpreter,
-        ["-c", "import sys, json; print(json.dumps(sys.path))"],
+        [
+          "-c",
+          "import sys; sys.stdout.buffer.write('\\0'.join(sys.path).encode('utf-8', 'surrogateescape'))",
+        ],
         { encoding: "utf8", env: pythonEnv.env }
       );
-      const entries: unknown = JSON.parse(output);
-      const paths = Array.isArray(entries)
-        ? Object.freeze(
-            entries.filter((e) => typeof e === "string" && e !== "")
-          )
-        : [];
+      const paths = Object.freeze(output.split("\0").filter((e) => e !== ""));
       PythonRunner._paths.set(interpreter, {
         paths,
         expiresAt: Date.now() + 10000,
@@ -470,18 +424,67 @@ export class PythonRunner extends AbstractRunner {
   } //fn: _pathsFor
 
   /**
-   * Resolves the python executable. Tries python3 first, then falls back
-   * to python if python3 is not found or executable.
+   * Resolves the Python interpreter. If an explicit candidate path is provided
+   * (e.g. from VS Code's Python extension), it is used directly.
    *
-   * @param candidate Preferred python executable or path
+   * If a generic command name is provided (e.g. "python3" or "python" in CLI mode),
+   * resolution checks in order:
+   *  1. NANOFUZZ_PYTHON_PATH environment variable override
+   *  2. Active shell VIRTUAL_ENV environment variable
+   *  3. Virtual environments (.venv, venv, env) in contextDir or cwd ancestor directories
+   *  4. System python3 / python on PATH
+   *
+   * @param candidate Preferred python executable or command (defaults to "python3")
    * @param env Environment variables to use when probing executable
+   * @param contextDir Target file directory to begin ancestor virtualenv search
    * @returns Resolved python executable command or path
    */
   public static resolveInterpreter(
     candidate: string = "python3",
-    env?: Record<string, string | undefined>
+    env?: Record<string, string | undefined>,
+    contextDir?: string
   ): string {
     const candidates: string[] = [];
+
+    // When candidate is generic ("python3" or "python"), an explicit interpreter was not
+    // provided by VS Code (e.g., running via the CLI or headless). Discover the project's
+    // virtual environment before falling back to the system interpreter.
+    const isGeneric =
+      !candidate ||
+      candidate === "python3" ||
+      candidate === "python" ||
+      candidate === "python3.exe" ||
+      candidate === "python.exe";
+
+    if (isGeneric) {
+      if (process.env.NANOFUZZ_PYTHON_PATH) {
+        candidates.push(process.env.NANOFUZZ_PYTHON_PATH);
+      }
+      if (process.env.VIRTUAL_ENV) {
+        const binNames =
+          process.platform === "win32" ? ["python.exe"] : ["python3", "python"];
+        for (const binName of binNames) {
+          const venvBin = path.join(
+            process.env.VIRTUAL_ENV,
+            process.platform === "win32" ? "Scripts" : "bin",
+            binName
+          );
+          if (fs.existsSync(venvBin)) {
+            candidates.push(venvBin);
+            break;
+          }
+        }
+      }
+      const searchDirs: string[] = [];
+      if (contextDir) searchDirs.push(contextDir);
+      searchDirs.push(process.cwd());
+      for (const dir of searchDirs) {
+        const venvPy = findVenvPython(dir);
+        if (venvPy && !candidates.includes(venvPy)) {
+          candidates.push(venvPy);
+        }
+      }
+    }
 
     if (candidate) {
       if (candidate.endsWith("python") || candidate.endsWith("python.exe")) {
@@ -602,13 +605,17 @@ export class PythonRunner extends AbstractRunner {
       )
     );
 
-    const filenameBase = path.basename(this._filename);
     const coverageScopeRaw = Config.get<unknown>(
       "nanofuzz.fuzzer.coverageScope",
       "project static"
     );
 
     const scopeConfig = parseCoverageScope(coverageScopeRaw);
+    const isRespawn = this._staticCoverage !== undefined;
+    const collectStaticCoverage =
+      this._coverageEnabled &&
+      this._overrides.acceptsStaticCoverage === true &&
+      scopeConfig.collectStaticCoverage;
 
     let directPkgs: string[] = [];
     if (
@@ -626,14 +633,12 @@ export class PythonRunner extends AbstractRunner {
     const args = [
       runnerHost,
       this._filename,
-      filenameBase.substring(
-        0,
-        filenameBase.length - path.extname(filenameBase).length
-      ),
+      this._pythonEnv.module.name,
       this._fn,
       scopeConfig.target,
       JSON.stringify(directPkgs),
-      String(scopeConfig.collectStaticCoverage),
+      isRespawn ? "respawn" : String(collectStaticCoverage),
+      this._pythonEnv.module.sourceRoot,
     ];
 
     const host = new PythonHost(
@@ -644,12 +649,12 @@ export class PythonRunner extends AbstractRunner {
 
     const hostStartupTimeout = Config.get<number>(
       "nanofuzz.fuzzer.hostStartupTimeout",
-      10000
+      20000
     );
 
     // a longer timeout tolerance for the host to pre-warm the coverage
     const rawOkBuf = await host.getResponseBuffer(hostStartupTimeout);
-    const okcode = JSONN.unpack<string>(rawOkBuf);
+    const okcode = JSONN.unpack<unknown>(rawOkBuf);
     if (okcode === "READY") {
       this._host = host;
 
@@ -657,20 +662,48 @@ export class PythonRunner extends AbstractRunner {
       // dynamic `lines`/`arcs` are filled in by each `run`.
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-      const extracted = extractStartupCoverage(rawCov);
-      if (extracted) {
-        this._coverageInfo = extracted.covInfo;
-        this._pgmFiles = extracted.files;
-      } else if (isFullCoverage(rawCov)) {
-        this._coverageInfo = rawCov;
-        this._pgmFiles = Object.keys(rawCov);
+      if (!isRespawn) {
+        const extracted = extractStartupCoverage(rawCov);
+        if (extracted) {
+          this._coverageInfo = extracted.covInfo;
+          this._pgmFiles = extracted.files;
+        } else if (isPythonCoverageMapData(rawCov)) {
+          this._coverageInfo = rawCov;
+          this._pgmFiles = Object.keys(rawCov);
+        } else {
+          this._coverageInfo = {};
+          this._pgmFiles = [];
+        }
+        this._staticCoverage = structuredClone(this._coverageInfo);
       } else {
-        this._coverageInfo = {};
-        this._pgmFiles = [];
+        const extracted = extractStartupCoverage(rawCov);
+        if (extracted?.files && extracted.files.length > 0) {
+          this._pgmFiles = extracted.files;
+        }
+        if (this._staticCoverage) {
+          this._coverageInfo = structuredClone(this._staticCoverage);
+        }
       }
       return host;
     } else {
       host.kill();
+      if (
+        isRecord(okcode) &&
+        (okcode.tag === "error" || typeof okcode.message === "string")
+      ) {
+        const message =
+          typeof okcode.message === "string"
+            ? okcode.message
+            : "Python runner host failed to load";
+        const err = new Error(message);
+        if (typeof okcode.name === "string") {
+          err.name = okcode.name;
+        }
+        if (typeof okcode.stack === "string") {
+          err.stack = okcode.stack;
+        }
+        throw err;
+      }
       throw new Error(`PythonHost not ready (okcode: ${String(okcode)})`);
     }
   } // get: host
@@ -680,7 +713,7 @@ export class PythonRunner extends AbstractRunner {
    */
   public killHost(): void {
     this._killHost();
-  }
+  } // fn: killHost
 
   /**
    * Kill the current Python host
@@ -692,6 +725,31 @@ export class PythonRunner extends AbstractRunner {
     }
   } // fn: _killHost
 } // class: PythonRunner
+
+/**
+ * Searches for a virtual environment Python executable in ancestor directories.
+ *
+ * @param startDir the starting directory
+ * @returns absolute path to python executable, or null if not found
+ */
+function findVenvPython(startDir: string): string | null {
+  for (const venvName of [".venv", "venv", "env"]) {
+    const venvDir = findInAncestor(startDir, venvName);
+    if (venvDir) {
+      for (const binName of ["python3", "python", "python.exe"]) {
+        const binPath = path.join(
+          venvDir,
+          process.platform === "win32" ? "Scripts" : "bin",
+          binName
+        );
+        if (fs.existsSync(binPath)) {
+          return binPath;
+        }
+      }
+    }
+  }
+  return null;
+} // fn: findVenvPython
 
 /**
  * Finds the Python library directory
@@ -721,6 +779,42 @@ function findPythonLibDir(dir: string): string | null {
 } // fn: findPythonLibDir
 
 /**
+ * The part of the API of VS Code's Python extension (ms-python.python) that
+ * NaNofuzz uses
+ */
+type PythonExtensionApi = {
+  environments: {
+    getActiveEnvironmentPath(resource?: vscode.Uri): { path: string };
+  };
+};
+
+/**
+ * Returns the interpreter that VS Code's Python extension uses for a file
+ * (Python: Select Interpreter), if the extension is active
+ *
+ * @param `filename` Python source file
+ * @returns the interpreter's path; or a command (e.g., `python`), if the
+ * extension has not found an interpreter
+ */
+function selectedInterpreterFor(filename: string): string | undefined {
+  const python =
+    vscode.extensions.getExtension<PythonExtensionApi>("ms-python.python");
+  if (!python?.isActive) {
+    return undefined;
+  }
+  return python.exports.environments.getActiveEnvironmentPath(
+    vscode.Uri.file(filename)
+  ).path;
+} // fn: selectedInterpreterFor
+
+const TEST_FRAMEWORK_PACKAGES = new Set([
+  "hypothesis",
+  "nanofuzz_runtime",
+  "nanofuzz",
+  "_nanofuzz_python",
+]);
+
+/**
  * Extracts top-level 3rd-party package names directly imported by the program
  * using `program.imports`.
  */
@@ -731,6 +825,7 @@ function extractDirectPackages(
 
   for (const [key, imp] of Object.entries(imports)) {
     const pPath = imp.programPath;
+    let isTestFramework = false;
     if (pPath) {
       const normalized = pPath.replace(/\\/g, "/");
       const parts = normalized.split("/");
@@ -740,19 +835,30 @@ function extractDirectPackages(
           ? parts.indexOf("site-packages")
           : parts.indexOf("dist-packages");
         if (idx + 1 < parts.length) {
-          packages.add(parts[idx + 1]);
+          const pkg = parts[idx + 1];
+          if (TEST_FRAMEWORK_PACKAGES.has(pkg.toLowerCase())) {
+            isTestFramework = true;
+          } else {
+            packages.add(pkg);
+          }
         }
       }
     }
 
-    const pkgName = key.replace(/^\*:/, "").split(".")[0];
-    if (pkgName && !pkgName.startsWith(".")) {
-      packages.add(pkgName);
+    if (!isTestFramework) {
+      const pkgName = key.replace(/^\*:/, "").split(".")[0];
+      if (
+        pkgName &&
+        !pkgName.startsWith(".") &&
+        !TEST_FRAMEWORK_PACKAGES.has(pkgName.toLowerCase())
+      ) {
+        packages.add(pkgName);
+      }
     }
   }
 
   return Array.from(packages);
-}
+} // fn: extractDirectPackages
 
 /**
  * Checks if the argument is a UUID string
@@ -812,10 +918,13 @@ function getBaseTypeHint(arg: ArgDef): TypeHint {
         kind: "union",
         arms: arg.getChildren().map(getTypeHint),
       };
+
     case ArgTag.BYTES:
       return "bytes";
+
+    case ArgTag.BIGINT:
     case ArgTag.NUMBER:
-      return "number";
+      return arg.getOptions().numInteger ? "int" : "float";
     case ArgTag.DICTIONARY: {
       const children = arg.getChildren();
       const keyHint = children[0] ? getTypeHint(children[0]) : "default";
@@ -847,11 +956,6 @@ function getTypeHint(arg: ArgDef): TypeHint {
 } // fn: getTypeHint
 
 /**
- * Coverage for the entire program under test.
- */
-export type FullCoverage = Record<string, CoverageInfo>;
-
-/**
  * A branch point: a line with more than one possible exit.
  */
 export type BranchInfo = {
@@ -869,10 +973,6 @@ export type BranchExit = {
   dest: number; // arc target, for matching against `Arc`s
   line: number; // where to display this exit
 };
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null;
-}
 
 function isNumberArray(val: unknown): val is number[] {
   return Array.isArray(val) && val.every((item) => typeof item === "number");
@@ -893,7 +993,7 @@ function isArcArray(val: unknown): val is Arc[] {
 
 function extractStartupCoverage(val: unknown):
   | {
-      covInfo: FullCoverage;
+      covInfo: PythonCoverageMapData;
       files: string[];
     }
   | undefined {
@@ -906,14 +1006,16 @@ function extractStartupCoverage(val: unknown):
     Array.isArray(val.files)
   ) {
     const files = val.files.filter((f): f is string => typeof f === "string");
-    if (isFullCoverage(val.covInfo)) {
+    if (isPythonCoverageMapData(val.covInfo)) {
       return { covInfo: val.covInfo, files };
     }
   }
   return undefined;
-}
+} // fn: extractStartupCoverage
 
-export function isFullCoverage(val: unknown): val is FullCoverage {
+export function isPythonCoverageMapData(
+  val: unknown
+): val is PythonCoverageMapData {
   if (!isRecord(val)) return false;
   const values = Object.values(val);
   if (values.length === 0) return true;
@@ -925,7 +1027,16 @@ export function isFullCoverage(val: unknown): val is FullCoverage {
       "branches" in item &&
       Array.isArray(item.executable)
   );
-}
+} // fn: isPythonCoverageMapData
 
-export { Arc, CoverageInfo } from "../AbstractRunner";
+export const isFullCoverage = isPythonCoverageMapData;
+
+export {
+  Arc,
+  PythonFileCoverageData,
+  CoverageInfo,
+  PythonCoverageMapData,
+  FullCoverage,
+  RunnerCoverage,
+} from "../AbstractRunner";
 export type { PythonEnv } from "./PythonHost";

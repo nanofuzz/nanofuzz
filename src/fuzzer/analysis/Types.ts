@@ -3,7 +3,14 @@ import type { FuzzOptions } from "../Types";
 /**
  * Languages that NaNofuzz can analyze
  */
-export type ProgramLanguage = "typescript" | "python" | "*";
+export type ProgramLanguage =
+  | "typescript"
+  | "python"
+  | "rust"
+  | "oxcaml"
+  | "java"
+  | "go"
+  | "*";
 
 /**
  * Represents a single import declaration within a TypeScript program
@@ -51,6 +58,7 @@ export type FunctionRef = {
   returnType?: TypeRef; // Return type of the function
   cmt?: string; // Docstring comment of the function
   fuzzOptions?: Partial<FuzzOptions>; // Options for this function
+  putTargets?: string[]; // Program Under Test (PUT) target symbols if this function is a test harness
 };
 
 /**
@@ -79,6 +87,7 @@ export type TypeRef = {
  * Indicates the primitive type of an argument
  */
 export enum ArgTag {
+  BIGINT = "bigint",
   NUMBER = "number",
   STRING = "string",
   BOOLEAN = "boolean",
@@ -92,6 +101,7 @@ export enum ArgTag {
   BYTES = "bytes",
 }
 export type ArgType =
+  | bigint
   | number
   | string
   | boolean
@@ -108,6 +118,7 @@ export type ArgType =
  * alongside an `ArgTag` — derive `T` from the tag instead.
  */
 export type TagToType = {
+  [ArgTag.BIGINT]: bigint;
   [ArgTag.NUMBER]: number;
   [ArgTag.STRING]: string;
   [ArgTag.BOOLEAN]: boolean;
@@ -121,6 +132,7 @@ export type TagToType = {
   [ArgTag.BYTES]: Uint8Array;
 };
 export type ArgValueType =
+  | bigint
   | number
   | string
   | boolean
@@ -186,6 +198,7 @@ export type ArgOptionOverrides = {
  * Argument option overrides
  */
 export type ArgOptionOverride = Partial<ArgOptions> & {
+  bigintIntervals?: Interval<bigint>[];
   numIntervals?: Interval<number>[];
   children?: ArgOptionOverrides;
 };

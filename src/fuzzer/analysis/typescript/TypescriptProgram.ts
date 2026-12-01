@@ -271,6 +271,23 @@ export class TypescriptProgram extends AbstractProgram {
                 };
                 return; // enter function
 
+              case "BigIntLiteral":
+                defaultExport = {
+                  isExported: true,
+                  optional: false,
+                  dims: 0,
+                  module: filename,
+                  name: "default",
+                  type: {
+                    children: [],
+                    dims: 0,
+                    resolved: true,
+                    type: ArgTag.LITERAL,
+                    value: BigInt(decl.value),
+                  },
+                };
+                return; // enter function
+
               default: {
                 console.debug(
                   `Unsupported explicit default export type '${path.node.declaration.type}' in module '${filename}'`
@@ -702,7 +719,8 @@ export class TypescriptProgram extends AbstractProgram {
         case ArgTag.BYTES:
         case ArgTag.STRING:
         case ArgTag.BOOLEAN:
-        case ArgTag.NUMBER: {
+        case ArgTag.NUMBER:
+        case ArgTag.BIGINT: {
           thisType.type = {
             dims: dims,
             type: type,
@@ -774,6 +792,8 @@ export class TypescriptProgram extends AbstractProgram {
         return [ArgTag.BOOLEAN, 0];
       case "TSNumberKeyword":
         return [ArgTag.NUMBER, 0];
+      case "TSBigIntKeyword":
+        return [ArgTag.BIGINT, 0];
       case "TSTypeAnnotation":
         return this._getTypeFromAstNode(node.typeAnnotation, options);
       case "TSUnionType":
@@ -836,6 +856,10 @@ export class TypescriptProgram extends AbstractProgram {
         }
         return [ArgTag.UNRESOLVED, 0, typeName];
       }
+      case "TSFunctionType":
+      case "TSConstructorType": {
+        return [ArgTag.UNRESOLVED, 0, "Function"];
+      }
       default:
         throw new Error(
           "Unsupported type annotation: " +
@@ -858,7 +882,27 @@ export class TypescriptProgram extends AbstractProgram {
       case "NumericLiteral": {
         return literalNode.value;
       }
-      // TODO Add support for BigIntLiteral, TemplateLiteral, UnaryExpression, UpdateExpression
+      case "BigIntLiteral": {
+        return BigInt(literalNode.value);
+      }
+      case "UnaryExpression": {
+        if (
+          (literalNode.operator === "-" || literalNode.operator === "+") &&
+          (literalNode.argument.type === "NumericLiteral" ||
+            literalNode.argument.type === "BigIntLiteral")
+        ) {
+          if (literalNode.argument.type === "NumericLiteral") {
+            return literalNode.operator === "-"
+              ? -literalNode.argument.value
+              : literalNode.argument.value;
+          } else {
+            const val = BigInt(literalNode.argument.value);
+            return literalNode.operator === "-" ? -val : val;
+          }
+        }
+        break;
+      }
+      // TODO Add support for TemplateLiteral, UpdateExpression
     }
     throw new Error(
       "Unsupported literal value type in type annotation: " +
@@ -1105,12 +1149,21 @@ export class TypescriptProgram extends AbstractProgram {
           }
         } catch (e: unknown) {
           const msg = getErrorMessageOrJson(e);
-          console.debug(
-            `Error processing function '${name}' in module '${this._filename}': ${msg}`
-          );
+          const fnRef: FunctionRef = {
+            module: this._filename,
+            name,
+            src: path.toString(),
+            lang: TypescriptProgram.lang,
+            startOffset: path.node.start ?? 0,
+            endOffset: path.node.end ?? 0,
+            isExported: true,
+            isVoid: false,
+            args: [],
+          };
           unsupported[name] = {
             reason: msg,
             node: JSONN.stringify(path.node),
+            function: fnRef,
           };
         }
       }, // enter
@@ -1235,6 +1288,8 @@ export class TypescriptProgram extends AbstractProgram {
       if (!path.node.range) {
         throw new Error("Source code ranges missing in AST");
       }
+      const cmt = this._getFunctionComment(path);
+      const putTargets = AbstractProgram.extractPutTargets(cmt);
       return {
         name,
         module: this._filename,
@@ -1249,7 +1304,8 @@ export class TypescriptProgram extends AbstractProgram {
         returnType,
         isVoid,
         ...(isAsync ? { isAsync: true } : {}),
-        cmt: this._getFunctionComment(path),
+        cmt,
+        ...(putTargets && putTargets.length > 0 ? { putTargets } : {}),
       };
     } else if (
       // Standard Function Definition: function xyz(): void => { ... }
@@ -1285,6 +1341,13 @@ export class TypescriptProgram extends AbstractProgram {
         isVoid,
         ...(isAsync ? { isAsync: true } : {}),
         cmt: this._getFunctionComment(path),
+        ...(AbstractProgram.extractPutTargets(this._getFunctionComment(path))
+          ? {
+              putTargets: AbstractProgram.extractPutTargets(
+                this._getFunctionComment(path)
+              ),
+            }
+          : {}),
       };
     }
   } // fn: _getFunctionFromNode()
@@ -1974,6 +2037,43 @@ export class TypescriptProgram extends AbstractProgram {
         return arg.getType();
     }
   } // fn: getBaseType()
+
+  /**
+   * Lazily finds callee identifiers called within a TypeScript function body.
+   * Invoked on-demand only when callees are requested, avoiding any overhead
+   * during the editor typing loop.
+   *
+   * @param fnName Name of function to inspect
+   * @returns Set of callee names
+   */
+  protected _findCallees(fnName: string): Set<string> {
+    const callees = new Set<string>();
+    const unsupp = this._functions.unsupported[fnName];
+    const unsuppFn =
+      unsupp && "function" in unsupp ? unsupp.function : undefined;
+    const fnRef = this._functions.supported[fnName] ?? unsuppFn;
+    if (!fnRef || !fnRef.src) return callees;
+
+    const ast = parse(fnRef.src, {
+      sourceType: "unambiguous",
+      plugins: ["typescript"],
+    });
+    traverse(ast, {
+      CallExpression: (path) => {
+        const callee = path.node.callee;
+        if (callee.type === "Identifier") {
+          callees.add(callee.name);
+        } else if (
+          callee.type === "MemberExpression" &&
+          callee.property.type === "Identifier"
+        ) {
+          callees.add(callee.property.name);
+        }
+      },
+    });
+
+    return callees;
+  } // fn: _findCallees()
 } // class: TypescriptProgram
 
 /**

@@ -1,21 +1,26 @@
 import { PythonRunner } from "./PythonRunner";
+import { RunnerResult } from "../AbstractRunner";
 import {
-  FunctionDef,
   FuzzEnv,
   FuzzGeneratorStatsBase,
   FuzzStopReason,
   FuzzTestResult,
   FuzzTestResults,
-} from "../../Fuzzer";
-import { PythonCoverageMeasure } from "../../measures/PythonCoverageMeasure";
-import { normalizePathForKey } from "../../Util";
+} from "../../Types";
+import { FunctionDef } from "../../analysis/FunctionDef";
+import { CoverageMeasure } from "../../measures/CoverageMeasure";
+import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
+import { ArgTag } from "../../analysis/Types";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { spawnSync } from "node:child_process";
+import vscode from "vscode";
+import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
 describe("fuzzer/runners/PythonRunner", () => {
   beforeAll(async () => {
@@ -50,6 +55,32 @@ describe("fuzzer/runners/PythonRunner", () => {
     expect(PythonRunner.resolveInterpreter("python3")).toBe("python3");
   });
 
+  it("runs programs with the interpreter selected in VS Code", () => {
+    // A made-up interpreter, which `canExecute` accepts
+    const selected = path.resolve("venv", "bin", "python");
+    spyOn(PythonRunner, "canExecute").and.callFake((bin) => bin === selected);
+    spyOn(vscode.extensions, "getExtension")
+      .withArgs("ms-python.python")
+      .and.returnValue(
+        jasmine.createSpyObj<vscode.Extension<unknown>>("python", [], {
+          isActive: true,
+          exports: {
+            environments: {
+              getActiveEnvironmentPath: () => ({ path: selected }),
+            },
+          },
+        })
+      );
+    PythonRunner.clearCache();
+    try {
+      expect(PythonRunner.envFor(path.resolve("target.py")).interpreter).toBe(
+        selected
+      );
+    } finally {
+      PythonRunner.clearCache();
+    }
+  });
+
   it("handles binary bytes inputs and outputs", async () => {
     const tmpDir = getTmpDir("nanofuzz-runner-");
     const pyPath = path.join(tmpDir, "binary_test.py");
@@ -73,7 +104,7 @@ def process_bytes(data: bytes) -> bytes:
       const fnDef = program.functionsExported["process_bytes"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_bytes", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_bytes", env);
       await runner.onRunStart();
 
       const inputBytes = new Uint8Array([104, 101, 108, 108, 111]); // "hello"
@@ -85,6 +116,386 @@ def process_bytes(data: bytes) -> bytes:
       if (res.result.tag === "value") {
         expect(res.result.value).toEqual([104, 101, 108, 108, 111, 33]); // "hello!"
       }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore residual file lock cleanup errors on Windows
+      }
+    }
+  });
+
+  describe("imports", () => {
+    type ProjectOptions = {
+      pythonPath?: string[]; // relative directories for PYTHONPATH
+    };
+
+    /**
+     * Writes `files` (path relative to a new temporary directory -> source),
+     * sets up `options`, and calls `fn` with the temporary directory
+     */
+    async function withProject<T>(
+      files: Record<string, string>,
+      options: ProjectOptions,
+      fn: (dir: string) => T | Promise<T>
+    ): Promise<T> {
+      const dir = getTmpDir("nanofuzz-imports-");
+      const savedPythonPath = process.env.PYTHONPATH;
+      try {
+        for (const [file, code] of Object.entries(files)) {
+          const filePath = path.join(dir, file);
+          fs.mkdirSync(path.dirname(filePath), { recursive: true });
+          fs.writeFileSync(filePath, code);
+        }
+        if (options.pythonPath) {
+          process.env.PYTHONPATH = options.pythonPath
+            .map((p) => path.join(dir, p))
+            .join(path.delimiter);
+        }
+        PythonRunner.clearCache();
+        return await fn(dir);
+      } finally {
+        if (savedPythonPath === undefined) {
+          delete process.env.PYTHONPATH;
+        } else {
+          process.env.PYTHONPATH = savedPythonPath;
+        }
+        PythonRunner.clearCache();
+        try {
+          fs.rmSync(dir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 100,
+          });
+        } catch {
+          // Ignore residual file lock cleanup errors on Windows
+        }
+      }
+    }
+
+    /**
+     * Runs a function once in a new project made of `files` (see
+     * `withProject`), and returns its result: e.g., with
+     * `{ file: "mypkg/target.py", fn: "fn", args: [1] }`, runs `fn(1)` from
+     * `mypkg/target.py`
+     */
+    async function runInProject(
+      files: Record<string, string>,
+      run: ProjectOptions & {
+        file: string; // the file to import the function from
+        fn: string; // the function's name
+        args: unknown[]; // the function's arguments
+        validators?: string[]; // property validators to run on its result
+      }
+    ): Promise<RunnerResult["result"]> {
+      return withProject(files, run, async (dir) => {
+        const pyPath = path.join(dir, run.file);
+        const program = ProgramFactory.fromSource(
+          () => files[run.file],
+          "python",
+          pyPath
+        );
+        const env = createFuzzEnv(program.functionsExported[run.fn]);
+        const runner = new PythonRunner(pyPath, run.fn, env);
+        await runner.onRunStart();
+        try {
+          return (await runner.run(run.args, 10000, run.validators)).result;
+        } finally {
+          await runner.onRunEnd();
+        }
+      });
+    }
+
+    function expectValue(result: RunnerResult["result"], value: unknown) {
+      expect(result.tag).withContext(JSON.stringify(result)).toBe("value");
+      if (result.tag === "value") {
+        expect(result.value).toEqual(value);
+      }
+    }
+
+    /**
+     * Source of a module that raises if imported as `name`: e.g., saved as
+     * `mypkg/logging.py`, it fails the test if Python imports it in place of
+     * the standard library's `logging`
+     */
+    const shadow = (name: string) =>
+      `if __name__ == "${name}":
+    raise ImportError(f"{__file__} shadowed the standard library's '{__name__}'")
+`;
+
+    it("runs programs whose package has a logging.py", async () => {
+      // The runner host itself imports the standard library's `logging`, so it
+      // would fail to start if it imported `mypkg/logging.py` instead
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/logging.py": shadow("logging"),
+          "mypkg/target.py": "def fn(x: int) -> int:\n    return x\n",
+        },
+        { file: "mypkg/target.py", fn: "fn", args: [1] }
+      );
+      expectValue(result, 1);
+    });
+
+    it("finds the interpreter's search path when the user's PYTHONPATH has a json.py", async () => {
+      // NaNofuzz gets the search path by running Python. If that command
+      // imported `json`, it would get the `json.py` below instead, fail, and
+      // leave the search path empty, so `userlib` would be missing from it.
+      await withProject(
+        {
+          "userlib/json.py": shadow("json"),
+          "proj/target.py": "def fn() -> None:\n    pass\n",
+        },
+        { pythonPath: ["userlib"] },
+        (dir) => {
+          const paths = PythonRunner.envFor(
+            path.join(dir, "proj", "target.py")
+          ).paths.map((p) => normalizePathForKey(p));
+          expect(paths).toContain(
+            normalizePathForKey(path.join(dir, "userlib"))
+          );
+        }
+      );
+    });
+
+    it("puts the source root first in the search path used to analyze imports", async () => {
+      await withProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/target.py": "def fn() -> None:\n    pass\n",
+        },
+        {},
+        (dir) => {
+          const paths = PythonRunner.envFor(
+            path.join(dir, "mypkg", "target.py")
+          ).paths.map((p) => normalizePathForKey(p));
+          // The source root first, as the program is imported from it
+          expect(paths[0]).toBe(normalizePathForKey(dir));
+        }
+      );
+    });
+
+    it("starts Python when the program's package has an encodings.py", async () => {
+      // An `encodings` found before the standard library's stops Python from
+      // starting
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/encodings.py": shadow("encodings"),
+          "mypkg/target.py": "def fn(x: int) -> int:\n    return x\n",
+        },
+        { file: "mypkg/target.py", fn: "fn", args: [1] }
+      );
+      expectValue(result, 1);
+    });
+
+    it("does not let modules of the program's package shadow the standard library", async () => {
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/csv.py": shadow("csv"),
+          "mypkg/target.py":
+            "import csv\n\ndef fn(x: int) -> int:\n    return x\n",
+        },
+        { file: "mypkg/target.py", fn: "fn", args: [1] }
+      );
+      expectValue(result, 1);
+    });
+
+    it("supports relative imports in the program", async () => {
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/helper.py": "def inc(x: int) -> int:\n    return x + 1\n",
+          "mypkg/target.py": `from .helper import inc
+
+def add_one(x: int) -> int:
+    return inc(x)
+`,
+        },
+        { file: "mypkg/target.py", fn: "add_one", args: [1] }
+      );
+      expectValue(result, 2);
+    });
+
+    it("loads the program once, even when imported by its package name", async () => {
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/target.py": `import sys
+
+def same_module(x: int) -> bool:
+    import mypkg.target
+    return mypkg.target is sys.modules[__name__]
+`,
+        },
+        { file: "mypkg/target.py", fn: "same_module", args: [1] }
+      );
+      expectValue(result, true);
+    });
+
+    it("imports a package's __init__.py as the package", async () => {
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": `def describe(x: int) -> str:
+    return f"{__name__}:{x}"
+`,
+        },
+        { file: "mypkg/__init__.py", fn: "describe", args: [1] }
+      );
+      expectValue(result, "mypkg:1");
+    });
+
+    it("imports the program's package first, before other copies on PYTHONPATH", async () => {
+      const result = await runInProject(
+        {
+          "other/mypkg/__init__.py": "",
+          "other/mypkg/target.py": `def describe(x: int) -> str:
+    return "other copy"
+`,
+          "proj/mypkg/__init__.py": "",
+          "proj/mypkg/target.py": `def describe(x: int) -> str:
+    return "this copy"
+`,
+        },
+        {
+          file: "proj/mypkg/target.py",
+          fn: "describe",
+          args: [1],
+          pythonPath: ["other", "proj"],
+        }
+      );
+      expectValue(result, "this copy");
+    });
+
+    it("runs property validators of programs in packages", async () => {
+      const result = await runInProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/target.py": `def double(x: int) -> int:
+    return x * 2
+
+def doubleValidator(r) -> str:
+    return "pass" if r["out"] == r["in"][0] * 2 else "fail"
+`,
+        },
+        {
+          file: "mypkg/target.py",
+          fn: "double",
+          args: [1],
+          validators: ["doubleValidator"],
+        }
+      );
+      expectValue(result, 2);
+      expect(result.validators?.["doubleValidator"]).toEqual(
+        jasmine.objectContaining({ tag: "value", value: "pass" })
+      );
+    });
+
+    it("reports a missing source root of a module of a package", async () => {
+      // NaNofuzz works out the source root (see `PythonModule`) and passes it
+      // to the runner host. Without it (e.g., when started by hand), the
+      // runner host cannot import a module of a package, so it says so right
+      // away, rather than failing later with "No module named ...".
+      await withProject(
+        {
+          "mypkg/__init__.py": "",
+          "mypkg/target.py": "def fn() -> None:\n    pass\n",
+        },
+        {},
+        (dir) => {
+          const pyPath = path.join(dir, "mypkg", "target.py");
+          const pythonEnv = PythonRunner.envFor(pyPath);
+          const runnerHost = path.join(
+            path.dirname(findInAncestor(__dirname, "package.json")!),
+            "build",
+            "extension",
+            "PythonRunnerHost.py"
+          );
+          // The runner host's arguments, but no source root: the file, its
+          // module name, the function, the coverage scope and direct imports
+          const res = spawnSync(
+            pythonEnv.interpreter,
+            [runnerHost, pyPath, "mypkg.target", "fn", "project", "[]"],
+            { env: pythonEnv.env, encoding: "utf8", timeout: 20000 }
+          );
+          // Like other errors while it starts, it reports this to NaNofuzz,
+          // on stdout
+          expect(res.stdout).toContain(
+            "Missing source_root for 'mypkg.target', a module of a package"
+          );
+        }
+      );
+    });
+  });
+
+  // TODO: also add oxcaml runner and parity tests once OCaml/OxCaml support is added
+  it("executes functions taking a PRNG callable with and without seed", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-");
+    const pyPath = path.join(tmpDir, "prng_test.py");
+    const pyCode = `
+def sample(prng):
+    return prng()
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def sample(prng: int) -> float:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["sample"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "sample", env);
+      await runner.onRunStart();
+
+      // Invocation with a seeded PRNG payload succeeds deterministically
+      const res1 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        5000
+      );
+      expect(res1.result.tag).toBe("value");
+      if (res1.result.tag === "value") {
+        expect(typeof res1.result.value).toBe("number");
+        if (typeof res1.result.value === "number") {
+          expect(res1.result.value).toBeGreaterThanOrEqual(0);
+          expect(res1.result.value).toBeLessThan(1);
+        }
+      }
+
+      const res2 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        5000
+      );
+      expect(res2.result.tag).toBe("value");
+      if (res2.result.tag === "value" && res1.result.tag === "value") {
+        expect(res2.result.value).toBe(res1.result.value);
+      }
+
+      // Invocation without a seed runs unseeded / pure random and succeeds
+      const unseededRes = await runner.run([{ __nanofuzz_type: "prng" }], 5000);
+      expect(unseededRes.result.tag).toBe("value");
+      if (unseededRes.result.tag === "value") {
+        expect(typeof unseededRes.result.value).toBe("number");
+        if (typeof unseededRes.result.value === "number") {
+          expect(unseededRes.result.value).toBeGreaterThanOrEqual(0);
+          expect(unseededRes.result.value).toBeLessThan(1);
+        }
+      }
+
+      await runner.onRunEnd();
     } finally {
       try {
         fs.rmSync(tmpDir, {
@@ -135,7 +546,7 @@ def process_nested(uuids_list: list[uuid.UUID], obj_data: UserObj, tuple_data: t
       const fnDef = program.functionsExported["process_nested"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_nested", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_nested", env);
       await runner.onRunStart();
 
       const uuidStr1 = "12345678-1234-4123-8123-123456789abc";
@@ -200,7 +611,7 @@ def process_sets(s_data: set[int], f_data: FrozenSet[str]):
       const fnDef = program.functionsExported["process_sets"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_sets", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_sets", env);
       await runner.onRunStart();
 
       const inputSet = new Set([1, 2, 3]);
@@ -268,7 +679,7 @@ def process_data(t: tuple[int, str], d: dict[int, str]):
       const fnDef = program.functionsExported["process_data"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_data", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_data", env);
       await runner.onRunStart();
 
       const res = await runner.run(
@@ -326,7 +737,7 @@ def process_floats(nan_val: float, inf_val: float):
       const fnDef = program.functionsExported["process_floats"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_floats", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_floats", env);
       await runner.onRunStart();
 
       const res = await runner.run(["NaN", "Infinity"], 10000);
@@ -362,6 +773,102 @@ def process_floats(nan_val: float, inf_val: float):
     }
   });
 
+  it("converts generated 0 to an int in Python if numInteger and float otherwise", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-zero-");
+    const pyPath = path.join(tmpDir, "zero_test.py");
+    const pyCode = `
+def check_zero_types(int_val: int, float_val: float) -> dict:
+    return {
+        "int_type": type(int_val).__name__,
+        "float_type": type(float_val).__name__,
+        "int_is_int": type(int_val) is int,
+        "int_is_float": type(int_val) is float,
+        "float_is_int": type(float_val) is int,
+        "float_is_float": type(float_val) is float,
+    }
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const program = ProgramFactory.fromSource(() => pyCode, "python", pyPath);
+      const fnDef = program.functionsExported["check_zero_types"];
+      const env = createFuzzEnv(fnDef);
+
+      const args = fnDef.getArgDefs();
+      expect(args[0].getType()).toBe(ArgTag.NUMBER);
+      expect(args[0].getOptions().numInteger).toBe(true);
+      expect(args[1].getType()).toBe(ArgTag.NUMBER);
+      expect(args[1].getOptions().numInteger).toBe(false);
+
+      const runner = new PythonRunner(pyPath, "check_zero_types", env);
+      await runner.onRunStart();
+
+      // Passing generated 0 for both arguments:
+      // When numInteger is true -> int in Python (0)
+      // When numInteger is false (otherwise) -> float in Python (0.0)
+      const res = await runner.run([0, 0], 10000);
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toEqual({
+          int_type: "int",
+          float_type: "float",
+          int_is_int: true,
+          int_is_float: false,
+          float_is_int: false,
+          float_is_float: true,
+        });
+      }
+
+      // Toggling numInteger on NaNofuzz ArgDef options: first arg becomes float, second becomes int
+      args[0].setOptions({ numInteger: false });
+      args[1].setOptions({ numInteger: true });
+
+      const resToggled = await runner.run([0, 0], 10000);
+      expect(resToggled.result.tag).toBe("value");
+      if (resToggled.result.tag === "value") {
+        expect(resToggled.result.value).toEqual({
+          int_type: "float",
+          float_type: "int",
+          int_is_int: false,
+          int_is_float: true,
+          float_is_int: true,
+          float_is_float: false,
+        });
+      }
+
+      // When both have numInteger: false, both become float in Python
+      args[0].setOptions({ numInteger: false });
+      args[1].setOptions({ numInteger: false });
+
+      const resBothFloat = await runner.run([0, 0], 10000);
+      expect(resBothFloat.result.tag).toBe("value");
+      if (resBothFloat.result.tag === "value") {
+        expect(resBothFloat.result.value).toEqual({
+          int_type: "float",
+          float_type: "float",
+          int_is_int: false,
+          int_is_float: true,
+          float_is_int: false,
+          float_is_float: true,
+        });
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore residual file lock cleanup errors on Windows
+      }
+    }
+  });
+
   it("skips coverage collection when coverage is disabled", async () => {
     const tmpDir = getTmpDir("nanofuzz-runner-");
     const pyPath = path.join(tmpDir, "nocov_test.py");
@@ -377,7 +884,7 @@ def add_one(x: int) -> int:
       const env = createFuzzEnv(fnDef);
       env.options.measures.CoverageMeasure.enabled = false;
 
-      const runner = new PythonRunner(pyPath, "add_one", env, 10000);
+      const runner = new PythonRunner(pyPath, "add_one", env);
       await runner.onRunStart();
 
       const res = await runner.run([5], 10000);
@@ -426,7 +933,7 @@ def loop_timeout(n: int) -> int:
       const fnDef = program.functionsExported["loop_timeout"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "loop_timeout", env, 100);
+      const runner = new PythonRunner(pyPath, "loop_timeout", env);
       await runner.onRunStart();
 
       // First run times out in-host
@@ -453,11 +960,87 @@ def loop_timeout(n: int) -> int:
     }
   });
 
+  (process.platform === "win32" ? xit : it)(
+    "kills PythonRunnerHost when memory usage exceeds configured limit",
+    async () => {
+      const tmpDir = getTmpDir("nanofuzz-runner-ram-");
+      const pyPath = path.join(tmpDir, "leak_test.py");
+      const pyCode = `
+_leaked = []
+
+def leak_memory(n: int) -> int:
+    while True:
+        _leaked.append(b"x" * (10 * 1024 * 1024))
+
+def normal_fn(n: int) -> int:
+    return n * 2
+`;
+      fs.writeFileSync(pyPath, pyCode);
+
+      const prevMaxMem = Config.get("nanofuzz.fuzzer.maxRunnerMemory", 8192);
+      Config.override("nanofuzz.fuzzer.maxRunnerMemory", 100);
+
+      try {
+        const srcCode = `
+def leak_memory(n: int) -> int:
+    pass
+def normal_fn(n: int) -> int:
+    pass
+`;
+        const program = ProgramFactory.fromSource(
+          () => srcCode,
+          "python",
+          pyPath
+        );
+        const fnDef = program.functionsExported["leak_memory"];
+        const env = createFuzzEnv(fnDef);
+
+        // Memory limit configured via Config.override above (1024 MB)
+        const runner = new PythonRunner(pyPath, "leak_memory", env);
+        await runner.onRunStart();
+
+        const res = await runner.run([1], 20000);
+        expect(res.result.tag).toBe("error");
+        if (res.result.tag === "error") {
+          expect(res.result.name).toBe("HostMemoryExceededError");
+          expect(res.result.message).toContain("exceeded RAM limit");
+        }
+
+        await runner.onRunEnd();
+        Config.override("nanofuzz.fuzzer.maxRunnerMemory", prevMaxMem);
+
+        // Subsequent run with normal runner and fresh host succeeds
+        const normalDef = program.functionsExported["normal_fn"];
+        const normalEnv = createFuzzEnv(normalDef);
+        const normalRunner = new PythonRunner(pyPath, "normal_fn", normalEnv);
+        await normalRunner.onRunStart();
+        const normalRes = await normalRunner.run([21], 5000);
+        expect(normalRes.result.tag).toBe("value");
+        if (normalRes.result.tag === "value") {
+          expect(normalRes.result.value).toBe(42);
+        }
+        await normalRunner.onRunEnd();
+      } finally {
+        Config.override("nanofuzz.fuzzer.maxRunnerMemory", prevMaxMem);
+        try {
+          fs.rmSync(tmpDir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 100,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  );
+
   it("heartbeat: keep long-running startups alive", async () => {
     const tmpDir = getTmpDir("nanofuzz-runner-");
     const pyPath = path.join(tmpDir, "slow_import_hb.py");
     const pyCode = `import time
-time.sleep(3.5)
+time.sleep(7.5)
 
 def slow_fn(x: int) -> int:
     return x * 2
@@ -465,7 +1048,7 @@ def slow_fn(x: int) -> int:
     fs.writeFileSync(pyPath, pyCode);
     const hostStartupTimeout = Config.get(
       "nanofuzz.fuzzer.hostStartupTimeout",
-      10000
+      20000
     );
 
     try {
@@ -476,18 +1059,18 @@ def slow_fn(x: int) -> int:
         maxDupeInputs: 10,
       });
 
-      // Set hostStartupTimeout to 2000ms. Without heartbeats (sent every 250ms),
-      // a 3.5s import would time out. Heartbeats reset the 2000ms clock,
-      // allowing the 3.5s import to succeed cleanly.
-      Config.override("nanofuzz.fuzzer.hostStartupTimeout", 2000);
+      // Set hostStartupTimeout to 5000ms. Without heartbeats (sent every 250ms),
+      // a 7.5s import would time out. Heartbeats reset the 5000ms clock,
+      // allowing the 7.5s import to succeed cleanly.
+      Config.override("nanofuzz.fuzzer.hostStartupTimeout", 5000);
 
-      const runner = new PythonRunner(pyPath, "slow_fn", env, 10000);
+      const runner = new PythonRunner(pyPath, "slow_fn", env);
       const start = performance.now();
       await runner.onRunStart();
       const elapsed = performance.now() - start;
-      expect(elapsed).toBeGreaterThanOrEqual(3400);
+      expect(elapsed).toBeGreaterThanOrEqual(7400);
 
-      const res = await runner.run([10], 10000);
+      const res = await runner.run([10], 15000);
       await runner.onRunEnd();
 
       expect(res.result.tag).toBe("value");
@@ -496,6 +1079,91 @@ def slow_fn(x: int) -> int:
       }
     } finally {
       Config.override("nanofuzz.fuzzer.hostStartupTimeout", hostStartupTimeout);
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("executes without naming conflict when a file named logging.py exists in project directory", async () => {
+    const tmpDir = getTmpDir("nanofuzz-logging-py-");
+    const loggingPath = path.join(tmpDir, "logging.py");
+    fs.writeFileSync(
+      loggingPath,
+      `def custom_log(msg: str) -> str:
+    return f"[CUSTOM] {msg}"
+`
+    );
+
+    const pyPath = path.join(tmpDir, "calc.py");
+    const pyCode = `import logging
+
+def compute(x: int) -> int:
+    logging.info("computing")
+    return x * 3
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const program = ProgramFactory.fromSource(() => pyCode, "python", pyPath);
+      const fnDef = program.functionsExported["compute"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "compute", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([7], 10000);
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toBe(21);
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("can directly fuzz a file named logging.py without naming conflicts", async () => {
+    const tmpDir = getTmpDir("nanofuzz-target-logging-py-");
+    const pyPath = path.join(tmpDir, "logging.py");
+    const pyCode = `def format_log(level: str, msg: str) -> str:
+    return f"[{level.upper()}] {msg}"
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const program = ProgramFactory.fromSource(() => pyCode, "python", pyPath);
+      const fnDef = program.functionsExported["format_log"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "format_log", env);
+      await runner.onRunStart();
+
+      const res = await runner.run(["info", "hello world"], 10000);
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toBe("[INFO] hello world");
+      }
+    } finally {
       try {
         fs.rmSync(tmpDir, {
           recursive: true,
@@ -572,7 +1240,9 @@ def calculate(x: int) -> int:
 
         // Case 1: Default 'project static' scope
         Config.override("nanofuzz.fuzzer.coverageScope", "project static");
-        const runnerProject = new PythonRunner(pyPath, "calculate", env, 30000);
+        const runnerProject = new PythonRunner(pyPath, "calculate", env, {
+          acceptsStaticCoverage: true,
+        });
         await runnerProject.onRunStart();
         const resProject = await runnerProject.run([1], 30000);
         const covProject = runnerProject.coverageInfo;
@@ -601,7 +1271,9 @@ def calculate(x: int) -> int:
           "nanofuzz.fuzzer.coverageScope",
           "project directimports static"
         );
-        const runnerImports = new PythonRunner(pyPath, "calculate", env, 30000);
+        const runnerImports = new PythonRunner(pyPath, "calculate", env, {
+          acceptsStaticCoverage: true,
+        });
         await runnerImports.onRunStart();
         const resImports = await runnerImports.run([1], 30000);
         const covImports = runnerImports.coverageInfo;
@@ -665,13 +1337,262 @@ def calculate(x: int) -> int:
 
       // Set bad coverageScope input
       Config.override("nanofuzz.fuzzer.coverageScope", "invalid-scope-value");
-      const runner = new PythonRunner(pyPath, "fn", env, 2000);
+      const runner = new PythonRunner(pyPath, "fn", env);
 
       await expectAsync(runner.onRunStart()).toBeRejectedWithError(
         /Invalid coverageScope configuration 'invalid-scope-value'/
       );
     } finally {
       Config.override("nanofuzz.fuzzer.coverageScope", "project static");
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }, 30000);
+
+  it("coverage scope: measures across package source_root", async () => {
+    const tmpDir = getTmpDir("nanofuzz-sourceroot-cov-");
+    const pkgDir = path.join(tmpDir, "mypkg");
+    const subDir = path.join(pkgDir, "sub");
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, "__init__.py"), "");
+    fs.writeFileSync(path.join(subDir, "__init__.py"), "");
+    fs.writeFileSync(
+      path.join(pkgDir, "core.py"),
+      `def compute(x: int) -> int:
+    if x > 0:
+        return x * 2
+    return -x
+`
+    );
+    const runnerPath = path.join(subDir, "harness.py");
+    fs.writeFileSync(
+      runnerPath,
+      `from mypkg.core import compute
+
+def test_fn(x: int) -> int:
+    return compute(x)
+`
+    );
+
+    try {
+      const program = ProgramFactory.fromFile(runnerPath);
+      const fnDef = program.functionsExported["test_fn"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(runnerPath, "test_fn", env, {
+        acceptsStaticCoverage: true,
+      });
+      await runner.onRunStart();
+      const res = await runner.run([5], 30000);
+      const cov = runner.coverageInfo;
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      expect(cov).toBeDefined();
+      if (cov) {
+        const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
+        expect(fileKeys.some((f) => f.includes("core.py"))).toBeTrue();
+        expect(fileKeys.some((f) => f.includes("harness.py"))).toBeTrue();
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }, 30000);
+
+  it("coverage scope: excludes in-tree site-packages", async () => {
+    const tmpDir = getTmpDir("nanofuzz-intree-sitepkg-");
+    const sitePkgDir = path.join(
+      tmpDir,
+      ".venv",
+      "lib",
+      "python3.13",
+      "site-packages",
+      "intree_mock_pkg"
+    );
+    fs.mkdirSync(sitePkgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sitePkgDir, "__init__.py"),
+      `def mock_lib_fn(x: int) -> int:
+    return x * 10
+`
+    );
+    const runnerPath = path.join(tmpDir, "app.py");
+    const parentSitePkg = path.dirname(sitePkgDir);
+    fs.writeFileSync(
+      runnerPath,
+      `import sys
+sys.path.insert(0, r"${parentSitePkg.replace(/\\/g, "/")}")
+from intree_mock_pkg import mock_lib_fn
+
+def run_app(x: int) -> int:
+    return mock_lib_fn(x)
+`
+    );
+
+    try {
+      const program = ProgramFactory.fromSource(
+        () => fs.readFileSync(runnerPath, "utf8"),
+        "python",
+        runnerPath
+      );
+      const fnDef = program.functionsExported["run_app"];
+      const env = createFuzzEnv(fnDef);
+
+      Config.override("nanofuzz.fuzzer.coverageScope", "project static");
+      const runner = new PythonRunner(runnerPath, "run_app", env, {
+        acceptsStaticCoverage: true,
+      });
+      await runner.onRunStart();
+      const res = await runner.run([2], 30000);
+      const cov = runner.coverageInfo;
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      expect(cov).toBeDefined();
+      if (cov) {
+        const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
+        expect(fileKeys.some((f) => f.includes("app.py"))).toBeTrue();
+        expect(
+          fileKeys.some((f) => f.includes("intree_mock_pkg"))
+        ).toBeFalse();
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }, 30000);
+
+  it("coverage scope: restricts measured files to NANOFUZZ_COVERAGE_INCLUDE_FILES when set", async () => {
+    const tmpDir = getTmpDir("nanofuzz-include-cov-");
+    const helperPath = path.join(tmpDir, "helper.py");
+    const pyPath = path.join(tmpDir, "main_app.py");
+
+    fs.writeFileSync(
+      helperPath,
+      "def helper_fn(x: int) -> int: return x + 1\n"
+    );
+    fs.writeFileSync(
+      pyPath,
+      `import helper
+def run_main(x: int) -> int:
+    return helper.helper_fn(x)
+`
+    );
+
+    try {
+      process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES = JSON.stringify([
+        helperPath,
+      ]);
+      PythonRunner.clearCache();
+      const program = ProgramFactory.fromFile(pyPath);
+      const fnDef = program.functionsExported["run_main"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "run_main", env, {
+        acceptsStaticCoverage: true,
+      });
+      await runner.onRunStart();
+      const res = await runner.run([1], 30000);
+      const cov = runner.coverageInfo;
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      expect(cov).toBeDefined();
+      if (cov) {
+        const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
+        expect(fileKeys.some((f) => f.includes("helper.py"))).toBeTrue();
+        expect(fileKeys.some((f) => f.includes("main_app.py"))).toBeFalse();
+      }
+    } finally {
+      delete process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
+      PythonRunner.clearCache();
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }, 30000);
+
+  it("fails immediately on startup if Python module import fails", async () => {
+    const tmpDir = getTmpDir("nanofuzz-import-fail-");
+    const pyPath = path.join(tmpDir, "bad_import.py");
+    const pyCode = `import non_existent_dummy_module_987654321
+
+def fn(x: int) -> int:
+    return x + 1
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const program = ProgramFactory.fromSource(() => pyCode, "python", pyPath);
+      const fnDef = program.functionsExported["fn"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "fn", env);
+      await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+        /non_existent_dummy_module_987654321/
+      );
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }, 30000);
+
+  it("fails immediately on startup if target function is not callable or not found", async () => {
+    const tmpDir = getTmpDir("nanofuzz-noncallable-");
+    const pyPath = path.join(tmpDir, "non_callable.py");
+    const pyCode = `fn = 42\n`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const program = ProgramFactory.fromSource(() => pyCode, "python", pyPath);
+      const fnDef = program.functionsExported["fn"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "fn", env);
+      await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+        /'fn' is not callable/
+      );
+    } finally {
       try {
         fs.rmSync(tmpDir, {
           recursive: true,
@@ -716,7 +1637,9 @@ def uncalled_func(y: int) -> int:
       const fnDef = program.functionsExported["process_val"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "process_val", env, 10000);
+      const runner = new PythonRunner(pyPath, "process_val", env, {
+        acceptsStaticCoverage: true,
+      });
       await runner.onRunStart();
 
       // 1. Check runner.coverageInfo immediately after onRunStart before running any test inputs.
@@ -755,7 +1678,9 @@ def process_val(x: int) -> int:
         pass
 `;
       fs.writeFileSync(pyPath2, pyTimeoutCode);
-      const runner2 = new PythonRunner(pyPath2, "process_val", env, 200);
+      const runner2 = new PythonRunner(pyPath2, "process_val", env, {
+        acceptsStaticCoverage: true,
+      });
       await runner2.onRunStart();
       const timeoutRes = await runner2.run([1], 100);
       expect(timeoutRes.result.tag).toBe("timeout");
@@ -808,13 +1733,15 @@ def x(val: int) -> int:
     const fnDef = program.functionsExported["x"];
     const env = createFuzzEnv(fnDef);
 
-    const measure = new PythonCoverageMeasure();
+    const measure = new CoverageMeasure();
 
     try {
-      const runner = new PythonRunner(realPyPath, "x", env, 10000);
+      const runner = new PythonRunner(realPyPath, "x", env, {
+        acceptsStaticCoverage: true,
+      });
       await runner.onRunStart();
 
-      // Attach PythonCoverageMeasure to runner
+      // Attach CoverageMeasure to runner
       measure.onRunStart([runner]);
 
       // 1. Initial static coverage on host connect before test execution
@@ -891,6 +1818,7 @@ def x(val: int) -> int:
             erroredTests: 0,
             passedTests: 1,
             inputsSkipped: 0,
+            inputsInterrupted: 0,
             failedTests: 0,
           },
           timers: {
@@ -938,6 +1866,7 @@ def x(val: int) -> int:
             RandomInputGenerator: dummyGenStats,
             MutationInputGenerator: dummyGenStats,
             AiInputGenerator: dummyGenStats,
+            UserInputGenerator: dummyGenStats,
           },
           measures: {},
         },
@@ -1060,10 +1989,10 @@ def x(val: int) -> int:
     const env = createFuzzEnv(fnDef);
 
     Config.override("nanofuzz.fuzzer.coverageScope", "project");
-    const measure = new PythonCoverageMeasure();
+    const measure = new CoverageMeasure();
 
     try {
-      const runner = new PythonRunner(realPyPath, "x", env, 10000);
+      const runner = new PythonRunner(realPyPath, "x", env);
       await runner.onRunStart();
       measure.onRunStart([runner]);
 
@@ -1147,6 +2076,7 @@ def x(val: int) -> int:
             erroredTests: 0,
             passedTests: 1,
             inputsSkipped: 0,
+            inputsInterrupted: 0,
             failedTests: 0,
           },
           timers: {
@@ -1194,6 +2124,7 @@ def x(val: int) -> int:
             RandomInputGenerator: dummyGenStats,
             MutationInputGenerator: dummyGenStats,
             AiInputGenerator: dummyGenStats,
+            UserInputGenerator: dummyGenStats,
           },
           measures: {},
         },
@@ -1247,7 +2178,7 @@ async def async_add(a: int, b: int) -> int:
       const fnDef = program.functionsExported["async_add"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "async_add", env, 10000);
+      const runner = new PythonRunner(pyPath, "async_add", env);
       await runner.onRunStart();
 
       const res = await runner.run([12, 30], 10000);
@@ -1295,7 +2226,7 @@ async def async_fail(msg: str):
       const fnDef = program.functionsExported["async_fail"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "async_fail", env, 10000);
+      const runner = new PythonRunner(pyPath, "async_fail", env);
       await runner.onRunStart();
 
       const res = await runner.run(["boom"], 10000);
@@ -1343,13 +2274,110 @@ async def async_hang():
       const fnDef = program.functionsExported["async_hang"];
       const env = createFuzzEnv(fnDef);
 
-      const runner = new PythonRunner(pyPath, "async_hang", env, 100);
+      const runner = new PythonRunner(pyPath, "async_hang", env);
       await runner.onRunStart();
 
       const res = await runner.run([], 100);
       await runner.onRunEnd();
 
       expect(res.result.tag).toBe("timeout");
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("serialization error: returns an error result over IPC when Python output exceeds MessagePack integer limits", async () => {
+    const tmpDir = getTmpDir("nanofuzz-overflow-py-");
+    const pyPath = path.join(tmpDir, "overflow_test.py");
+    const pyCode = `
+def return_huge_int() -> int:
+    return 10 ** 400
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def return_huge_int() -> int:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["return_huge_int"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "return_huge_int", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([], 5000);
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("error");
+      if (res.result.tag === "error") {
+        expect(["OverflowError", "TypeError"]).toContain(res.result.name);
+        expect(res.result.message).toContain("Serialization failure");
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("provenance environment: propagates extra env variables into python host environment", async () => {
+    const tmpDir = getTmpDir("nanofuzz-provenance-py-");
+    const pyPath = path.join(tmpDir, "prov_test.py");
+    const pyCode = `import os
+
+def read_provenance() -> str:
+    return os.environ.get("NANOFUZZ_PROVENANCE", "none")
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def read_provenance() -> str:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["read_provenance"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "read_provenance", env);
+      await runner.onRunStart();
+
+      const expectedProvenance = "SeedInput->Mutation[string-replaceOneChar]";
+      const res = await runner.run([], 5000, [], {
+        NANOFUZZ_PROVENANCE: expectedProvenance,
+      });
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toBe(expectedProvenance);
+      }
     } finally {
       try {
         fs.rmSync(tmpDir, {
@@ -1394,11 +2422,14 @@ function createFuzzEnv(
         RandomInputGenerator: { enabled: true },
         MutationInputGenerator: { enabled: true },
         AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
       },
       ...optionsOverrides,
     },
+    executionOptions: getDefaultFuzzExecutionOptions(),
     validators: [],
     transformers: [],
+    userGenerators: [],
   };
 } // fn: createFuzzEnv
 

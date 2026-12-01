@@ -143,7 +143,11 @@ export class PythonProgram extends AbstractProgram {
 
         // `from x import *` — whole-namespace, no concrete name (like a
         // TypeScript namespace import).
-        if (stmtNode.namedChildren.some((c) => c.type === "wildcard_import")) {
+        if (
+          Parser.getNamedChildrenNoComments(stmtNode).some(
+            (c) => c.type === "wildcard_import"
+          )
+        ) {
           const result = this._resolveImportModule(moduleRef);
           imports.identifiers[`*:${moduleRef}`] = {
             local: "*",
@@ -266,7 +270,15 @@ export class PythonProgram extends AbstractProgram {
     // Absolute import: project source first, then the interpreter's own
     // search path for external (stdlib/third-party) packages.
     const rootDir = path.dirname(this._root.filename);
-    const searchDirs = [rootDir, ...PythonRunner.envFor(this._filename).paths];
+    const pyEnv = PythonRunner.envFor(this._filename);
+    const envPythonPaths = pyEnv.env.PYTHONPATH
+      ? pyEnv.env.PYTHONPATH.split(process.platform === "win32" ? ";" : ":")
+          .map((p) => p && path.resolve(p))
+          .filter((p): p is string => Boolean(p && fs.existsSync(p)))
+      : [];
+    const searchDirs = Array.from(
+      new Set([rootDir, fromDir, ...envPythonPaths, ...pyEnv.paths])
+    );
     for (const dir of searchDirs) {
       const found = probe(dir, moduleRef);
       if (found) {
@@ -330,7 +342,7 @@ export class PythonProgram extends AbstractProgram {
             `Duplicate type alias '${name}' found in module '${filename}'`
           );
         }
-        types[name] = this._getTypeRefFromAstNode(valueNode.node);
+        types[name] = { ...this._getTypeRefFromAstNode(valueNode.node), name };
       }
     }
 
@@ -351,18 +363,18 @@ export class PythonProgram extends AbstractProgram {
       return this._imports.identifiers[node.text]?.imported === "TypedDict";
     };
 
-    // 1. Class-based TypedDict: class Foo(TypedDict): ...
-    for (const classNode of ast.rootNode.namedChildren.filter(
-      (node) => node.type === "class_definition"
-    )) {
+    // Class-based TypedDict: class Foo(TypedDict): ...
+    for (const classNode of Parser.getNamedChildrenNoComments(
+      ast.rootNode
+    ).filter((node) => node.type === "class_definition")) {
       const superclasses = classNode.childForFieldName("superclasses");
       const inheritedFields =
-        superclasses?.namedChildren.flatMap((node) => {
+        Parser.getNamedChildrenNoComments(superclasses).flatMap((node) => {
           const base = types[node.text];
           return base?.type?.type === ArgTag.OBJECT ? base.type.children : [];
         }) ?? [];
       const isTypedDict =
-        superclasses?.namedChildren.some(isTypedDictBase) ||
+        Parser.getNamedChildrenNoComments(superclasses).some(isTypedDictBase) ||
         inheritedFields.length > 0;
       if (!isTypedDict) continue;
 
@@ -376,8 +388,8 @@ export class PythonProgram extends AbstractProgram {
       }
 
       const children: TypeRef[] = [...inheritedFields];
-      for (const statement of bodyNode.namedChildren) {
-        const assignment = statement.namedChildren.find(
+      for (const statement of Parser.getNamedChildrenNoComments(bodyNode)) {
+        const assignment = Parser.getNamedChildrenNoComments(statement).find(
           (node) => node.type === "assignment"
         );
         const fieldName = assignment?.childForFieldName("left");
@@ -397,6 +409,7 @@ export class PythonProgram extends AbstractProgram {
 
       types[nameNode.text] = {
         module: this._filename,
+        name: nameNode.text,
         dims: 0,
         optional: false,
         isExported: true,
@@ -404,10 +417,10 @@ export class PythonProgram extends AbstractProgram {
       };
     }
 
-    // 2. Functional-style TypedDict: Foo = TypedDict('Foo', {'in': int, 'out': str})
-    for (const expressionNode of ast.rootNode.namedChildren.filter(
-      (node) => node.type === "expression_statement"
-    )) {
+    // Functional-style TypedDict: Foo = TypedDict('Foo', {'in': int, 'out': str})
+    for (const expressionNode of Parser.getNamedChildrenNoComments(
+      ast.rootNode
+    ).filter((node) => node.type === "expression_statement")) {
       for (const assignmentNode of expressionNode.children.filter(
         (node) => node.type === "assignment"
       )) {
@@ -431,7 +444,7 @@ export class PythonProgram extends AbstractProgram {
         if (!argumentsNode) continue;
 
         // The second argument of TypedDict('Name', {fields}) should be a dictionary
-        const dictArg = argumentsNode.namedChildren.find(
+        const dictArg = Parser.getNamedChildrenNoComments(argumentsNode).find(
           (node) => node.type === "dictionary"
         );
         if (!dictArg) continue;
@@ -443,7 +456,7 @@ export class PythonProgram extends AbstractProgram {
         }
 
         const children: TypeRef[] = [];
-        for (const pair of dictArg.namedChildren.filter(
+        for (const pair of Parser.getNamedChildrenNoComments(dictArg).filter(
           (node) => node.type === "pair"
         )) {
           const keyNode = pair.childForFieldName("key");
@@ -453,7 +466,7 @@ export class PythonProgram extends AbstractProgram {
           // Extract field name (handles both quoted strings and identifiers as keys)
           let fieldName = keyNode.text;
           if (keyNode.type === "string") {
-            const content = keyNode.namedChildren.find(
+            const content = Parser.getNamedChildrenNoComments(keyNode).find(
               (c) => c.type === "string_content"
             );
             fieldName = content?.text ?? fieldName.replace(/^['"]|['"]$/g, "");
@@ -466,6 +479,7 @@ export class PythonProgram extends AbstractProgram {
 
         types[left.text] = {
           module: this._filename,
+          name: left.text,
           dims: 0,
           optional: false,
           isExported: true,
@@ -473,8 +487,210 @@ export class PythonProgram extends AbstractProgram {
         };
       }
     }
+
+    // Assignment-based type aliases (PEP 613 TypeAlias, NewType, containers, plain unions, primitive aliases)
+    const isTypeAliasAnnotation = (node: Parser.Node): boolean => {
+      const typeText = node.text;
+      if (
+        [
+          "TypeAlias",
+          "typing.TypeAlias",
+          "typing_extensions.TypeAlias",
+        ].includes(typeText)
+      ) {
+        return true;
+      }
+      return this._imports.identifiers[typeText]?.imported === "TypeAlias";
+    };
+
+    const isNewTypeBase = (node: Parser.Node | null | undefined): boolean => {
+      if (!node) return false;
+      const text = node.text;
+      if (
+        [
+          "NewType",
+          "typing.NewType",
+          "typing_extensions.NewType",
+        ].includes(text)
+      ) {
+        return true;
+      }
+      return this._imports.identifiers[text]?.imported === "NewType";
+    };
+
+    const KNOWN_CONTAINER_BASES = new Set([
+      "list",
+      "List",
+      "Sequence",
+      "MutableSequence",
+      "Iterable",
+      "Collection",
+      "set",
+      "Set",
+      "frozenset",
+      "FrozenSet",
+      "dict",
+      "Dict",
+      "Mapping",
+      "MutableMapping",
+      "tuple",
+      "Tuple",
+      "Union",
+      "Optional",
+      "Literal",
+    ]);
+
+    const isContainerSubscript = (node: Parser.Node): boolean => {
+      if (node.type !== "generic_type" && node.type !== "subscript") {
+        return false;
+      }
+      try {
+        const { base } = this._getGenericParts(node);
+        return KNOWN_CONTAINER_BASES.has(base);
+      } catch {
+        return false;
+      }
+    };
+
+    const BUILTIN_TYPE_IDENTIFIERS = new Set([
+      "int",
+      "float",
+      "complex",
+      "str",
+      "bool",
+      "bytes",
+      "bytearray",
+    ]);
+
+    const isTypeIdentifier = (node: Parser.Node): boolean => {
+      if (node.type !== "identifier") return false;
+      if (BUILTIN_TYPE_IDENTIFIERS.has(node.text)) return true;
+      if (node.text in types) return true;
+      const imp = this._imports.identifiers[node.text];
+      if (imp && imp.imported !== "*") return true;
+      return false;
+    };
+
+    const isUnionTypeArm = (node: Parser.Node): boolean => {
+      let current = node;
+      while (
+        current.type === "parenthesized_expression" ||
+        current.type === "type"
+      ) {
+        const inner = Parser.getFirstNamedChildNoComments(current);
+        if (!inner) return false;
+        current = inner;
+      }
+      if (current.type === "binary_operator") {
+        return isUnionTypeNode(current);
+      }
+      switch (current.type) {
+        case "identifier":
+        case "none":
+        case "generic_type":
+        case "subscript":
+        case "attribute":
+        case "member_type":
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    const isUnionTypeNode = (node: Parser.Node): boolean => {
+      let current = node;
+      while (
+        current.type === "parenthesized_expression" ||
+        current.type === "type"
+      ) {
+        const inner = Parser.getFirstNamedChildNoComments(current);
+        if (!inner) return false;
+        current = inner;
+      }
+      if (current.type !== "binary_operator") {
+        return false;
+      }
+      const op =
+        current.childForFieldName("operator")?.text ??
+        current.children.find((c) => !c.isNamed && c.text === "|")?.text;
+      if (op !== "|") {
+        return false;
+      }
+      const left = current.childForFieldName("left");
+      const right = current.childForFieldName("right");
+      if (!left || !right) {
+        return false;
+      }
+      return isUnionTypeArm(left) && isUnionTypeArm(right);
+    };
+
+    for (const expressionNode of Parser.getNamedChildrenNoComments(
+      ast.rootNode
+    ).filter((node) => node.type === "expression_statement")) {
+      for (const assignmentNode of expressionNode.children.filter(
+        (node) => node.type === "assignment"
+      )) {
+        const left = assignmentNode.childForFieldName("left");
+        const right = assignmentNode.childForFieldName("right");
+        if (!left || !right || left.type !== "identifier") {
+          continue;
+        }
+
+        const typeAnnotation = assignmentNode.childForFieldName("type");
+        const hasTypeAliasAnnot = typeAnnotation
+          ? isTypeAliasAnnotation(typeAnnotation)
+          : false;
+        if (typeAnnotation && !hasTypeAliasAnnot) {
+          continue;
+        }
+
+        let valueNode = right;
+        while (valueNode.type === "parenthesized_expression") {
+          const inner = Parser.getFirstNamedChildNoComments(valueNode);
+          if (!inner) break;
+          valueNode = inner;
+        }
+
+        let isTypeAlias = false;
+        let typeSourceNode = valueNode;
+
+        if (hasTypeAliasAnnot) {
+          isTypeAlias = true;
+        } else if (isUnionTypeNode(valueNode)) {
+          isTypeAlias = true;
+        } else if (isContainerSubscript(valueNode)) {
+          isTypeAlias = true;
+        } else if (
+          valueNode.type === "call" &&
+          isNewTypeBase(valueNode.childForFieldName("function"))
+        ) {
+          const argumentsNode = valueNode.childForFieldName("arguments");
+          const callArgs = Parser.getNamedChildrenNoComments(argumentsNode);
+          if (callArgs.length >= 2) {
+            isTypeAlias = true;
+            typeSourceNode = callArgs[1];
+          }
+        } else if (isTypeIdentifier(valueNode)) {
+          isTypeAlias = true;
+        }
+
+        if (!isTypeAlias) {
+          continue;
+        }
+
+        const name = left.text;
+        if (name in types) {
+          throw new Error(
+            `Duplicate type alias '${name}' found in module '${filename}'`
+          );
+        }
+
+        types[name] = { ...this._getTypeRefFromAstNode(typeSourceNode), name };
+      }
+    }
+
     return types;
-  }
+  } // fn: _findTypes()
 
   /**
    * Returns the literal value from a `Literal[...]` generic_type node.
@@ -488,13 +704,21 @@ export class PythonProgram extends AbstractProgram {
    * @returns The literal value as an ArgType
    */
   protected _getLiteralValueFromNode(node: Parser.SyntaxNode): ArgType {
-    // generic_type -> type_parameter -> type -> <value>
-    const argsNode = node.namedChildren.find(
-      (c) => c.type === "type_parameter"
-    );
-    let valueNode = argsNode?.namedChildren[0];
-    if (valueNode?.type === "type") {
-      valueNode = valueNode.firstNamedChild ?? undefined;
+    let valueNode: Parser.SyntaxNode | undefined;
+    if (node.type === "generic_type") {
+      const argsNode = Parser.getNamedChildrenNoComments(node).find(
+        (c) => c.type === "type_parameter"
+      );
+      valueNode = Parser.getFirstNamedChildNoComments(argsNode);
+      if (valueNode?.type === "type") {
+        valueNode = Parser.getFirstNamedChildNoComments(valueNode);
+      }
+    } else {
+      const args = node.childrenForFieldName("subscript");
+      valueNode = args[0];
+      if (valueNode?.type === "type") {
+        valueNode = Parser.getFirstNamedChildNoComments(valueNode);
+      }
     }
     if (!valueNode) {
       throw new Error(`Missing literal value in '${node.text}'`);
@@ -513,7 +737,7 @@ export class PythonProgram extends AbstractProgram {
       case "string": {
         // The unquoted text lives in `string_content`; an empty string
         // (`Literal[""]`) has no such child.
-        const content = valueNode.namedChildren.find(
+        const content = Parser.getNamedChildrenNoComments(valueNode).find(
           (c) => c.type === "string_content"
         );
         return content?.text ?? "";
@@ -539,7 +763,8 @@ export class PythonProgram extends AbstractProgram {
   ): [ArgTag, number, string?, ArgType?, ArgOptionOverride?] {
     switch (node.type) {
       case "type": {
-        const child = node.firstNamedChild ?? node.firstChild;
+        const child =
+          Parser.getFirstNamedChildNoComments(node) ?? node.firstChild;
         if (child) {
           return this._getTypeFromAstNode(child, options);
         } else {
@@ -551,7 +776,7 @@ export class PythonProgram extends AbstractProgram {
         if (node.text === "()" || node.text === "tuple()") {
           return [ArgTag.TUPLE, 0];
         }
-        const child = node.firstNamedChild;
+        const child = Parser.getFirstNamedChildNoComments(node);
         if (child) {
           return this._getTypeFromAstNode(child, options);
         }
@@ -665,7 +890,7 @@ export class PythonProgram extends AbstractProgram {
       case "splat_type":
       case "list_splat":
       case "starred_expression": {
-        const child = node.firstNamedChild;
+        const child = Parser.getFirstNamedChildNoComments(node);
         if (child) {
           return this._getTypeFromAstNode(child, options);
         }
@@ -713,15 +938,17 @@ export class PythonProgram extends AbstractProgram {
     args: Parser.SyntaxNode[];
   } {
     if (node.type === "generic_type") {
-      const base = node.namedChildren.find(
-        (child) => child.type === "identifier"
-      );
-      const parameters = node.namedChildren.find(
+      const children = Parser.getNamedChildrenNoComments(node);
+      const base = children.find((child) => child.type === "identifier");
+      const parameters = children.find(
         (child) => child.type === "type_parameter"
       );
       if (!base || !parameters)
         throw new Error(`Malformed generic type: ${node.text}`);
-      return { base: base.text, args: parameters.namedChildren };
+      return {
+        base: base.text,
+        args: Parser.getNamedChildrenNoComments(parameters),
+      };
     }
 
     const base = node.childForFieldName("value");
@@ -744,11 +971,12 @@ export class PythonProgram extends AbstractProgram {
    */
   protected _getChildrenFromNode(node: Parser.SyntaxNode): TypeRef[] {
     switch (node.type) {
-      // Unwrap the `type` wrapper and recurse.
-      case "type": {
-        const child = node.firstNamedChild;
+      // Unwrap the `type` wrapper or parenthesized expression and recurse.
+      case "type":
+      case "parenthesized_expression": {
+        const child = Parser.getFirstNamedChildNoComments(node);
         if (!child) {
-          throw new Error(`Empty 'type' node in _getChildrenFromNode`);
+          throw new Error(`Empty '${node.type}' node in _getChildrenFromNode`);
         }
         return this._getChildrenFromNode(child);
       }
@@ -756,7 +984,7 @@ export class PythonProgram extends AbstractProgram {
       case "splat_type":
       case "list_splat":
       case "starred_expression": {
-        const child = node.firstNamedChild;
+        const child = Parser.getFirstNamedChildNoComments(node);
         if (child) {
           return this._getChildrenFromNode(child);
         }
@@ -775,7 +1003,7 @@ export class PythonProgram extends AbstractProgram {
       // defensively. Keep every arm to match `Union[A, B]`, including None.
       case "binary_operator":
       case "union_type":
-        return node.namedChildren.map((arm) =>
+        return Parser.getNamedChildrenNoComments(node).map((arm) =>
           this._getTypeRefFromAstNode(arm)
         );
 
@@ -822,8 +1050,28 @@ export class PythonProgram extends AbstractProgram {
               }
               return child;
             });
+          // `Optional[T]` = `T | None`
+          //
+          // Note: T is not checked for None, either at the top level
+          // (`Optional[None]`) or nested (`Optional[int | None]`); the extra
+          // None arm is harmless.
           case "Optional":
-            return args.map((c) => this._getTypeRefFromAstNode(c));
+            return [
+              ...args.map((c) => this._getTypeRefFromAstNode(c)),
+              {
+                module: this._filename,
+                dims: 0,
+                optional: false,
+                isExported: true,
+                type: {
+                  dims: 0,
+                  type: ArgTag.LITERAL,
+                  children: [],
+                  value: undefined,
+                  resolved: true,
+                },
+              },
+            ];
           case "tuple":
           case "Tuple": {
             if (
@@ -881,14 +1129,15 @@ export class PythonProgram extends AbstractProgram {
         // `name` is the parameter (variable) name — the `identifier` child —
         // matching the TS backend, which sets `name` to the entity name, not
         // the type. The type itself comes from the `type` field.
-        const pattern = node.namedChildren.find(
+        const pattern = Parser.getNamedChildrenNoComments(node).find(
           (c) =>
             c.type === "list_splat_pattern" ||
             c.type === "dictionary_splat_pattern"
         );
         thisType.name =
-          node.namedChildren.find((c) => c.type === "identifier")?.text ??
-          pattern?.firstNamedChild?.text;
+          Parser.getNamedChildrenNoComments(node).find(
+            (c) => c.type === "identifier"
+          )?.text ?? Parser.getFirstNamedChildNoComments(pattern)?.text;
         typeNode = node.childForFieldName("type") ?? node;
         break;
       }
@@ -928,6 +1177,7 @@ export class PythonProgram extends AbstractProgram {
       case ArgTag.BYTES:
       case ArgTag.STRING:
       case ArgTag.BOOLEAN:
+      case ArgTag.BIGINT:
       case ArgTag.NUMBER: {
         thisType.type = {
           dims: dims,
@@ -1008,10 +1258,10 @@ export class PythonProgram extends AbstractProgram {
     if (!nameNode || !defNode) {
       return undefined;
     }
-    const argsNode = defNode.node.namedChildren.find(
+    const argsNode = Parser.getNamedChildrenNoComments(defNode.node).find(
       (c) => c.type === "lambda_parameters" || c.type === "parameters"
     );
-    const bodyNode = defNode.node.lastNamedChild;
+    const bodyNode = Parser.getLastNamedChildNoComments(defNode.node);
     if (!bodyNode) {
       return undefined;
     }
@@ -1029,7 +1279,7 @@ export class PythonProgram extends AbstractProgram {
       isExported: true,
       isVoid,
       args: argsNode
-        ? argsNode.namedChildren
+        ? Parser.getNamedChildrenNoComments(argsNode)
             .filter(
               (arg) =>
                 arg.type === "identifier" ||
@@ -1051,6 +1301,7 @@ export class PythonProgram extends AbstractProgram {
     let returnType = undefined;
     let isVoid = false;
     let fuzzOptions: Partial<FuzzOptions> | undefined;
+    let putTargets: string[] | undefined;
     const nameNode = captures.find((c) => c.name === "function.name");
     const typeNode = captures.find((c) => c.name === "function.return_type");
     const defNode = captures.find((c) => c.name === "function.def");
@@ -1064,10 +1315,12 @@ export class PythonProgram extends AbstractProgram {
     const hypothesisPositionalArgs: (TypeRef | undefined)[] = [];
     const currentNode: Parser.Node | null = defNode.node.parent;
     if (currentNode?.type === "decorated_definition") {
-      for (const child of currentNode.namedChildren) {
+      for (const child of Parser.getNamedChildrenNoComments(currentNode)) {
         if (child.type === "decorator") {
           // Check if decorator calls 'given'
-          const callNode = child.namedChildren.find((n) => n.type === "call");
+          const callNode = Parser.getNamedChildrenNoComments(child).find(
+            (n) => n.type === "call"
+          );
           const funcNode = callNode?.childForFieldName("function");
           const decoName = funcNode?.text.split(".").pop();
           if (decoName === "settings" && callNode) {
@@ -1092,22 +1345,13 @@ export class PythonProgram extends AbstractProgram {
           } else if (decoName === "given" && callNode) {
             const argsNode = callNode.childForFieldName("arguments");
             if (argsNode) {
-              for (const argChild of argsNode.namedChildren) {
-                if (
-                  argChild.type === "comment" ||
-                  argChild.type === "line_comment"
-                ) {
-                  continue;
-                }
+              for (const argChild of Parser.getNamedChildrenNoComments(
+                argsNode
+              )) {
                 if (argChild.type === "keyword_argument") {
                   const paramName = argChild.childForFieldName("name")?.text;
                   const strategyValue = argChild.childForFieldName("value");
-                  if (
-                    paramName &&
-                    strategyValue &&
-                    (strategyValue.type === "call" ||
-                      strategyValue.type === "identifier")
-                  ) {
+                  if (paramName && strategyValue) {
                     const hypothesisTypeRef =
                       this._getTypeRefFromStrategy(strategyValue);
                     if (hypothesisTypeRef !== undefined) {
@@ -1116,10 +1360,25 @@ export class PythonProgram extends AbstractProgram {
                   }
                 } else {
                   hypothesisPositionalArgs.push(
-                    argChild.type === "call" || argChild.type === "identifier"
-                      ? this._getTypeRefFromStrategy(argChild)
-                      : undefined
+                    this._getTypeRefFromStrategy(argChild)
                   );
+                }
+              }
+            }
+          } else if (decoName === "put" && callNode) {
+            const argsNode = callNode.childForFieldName("arguments");
+            if (argsNode) {
+              putTargets = putTargets ?? [];
+              for (const argChild of Parser.getNamedChildrenNoComments(
+                argsNode
+              )) {
+                let targetText = argChild.text.trim();
+                if (argChild.type === "string") {
+                  const val = this._parseLiteral(argChild);
+                  if (typeof val === "string") targetText = val;
+                }
+                if (targetText && !putTargets.includes(targetText)) {
+                  putTargets.push(targetText);
                 }
               }
             }
@@ -1130,7 +1389,7 @@ export class PythonProgram extends AbstractProgram {
 
     // Extract native argument type refs
     const parameterNodes =
-      argsNode?.node.namedChildren.filter(
+      Parser.getNamedChildrenNoComments(argsNode?.node).filter(
         (arg) =>
           arg.type === "identifier" ||
           arg.type === "default_parameter" ||
@@ -1147,22 +1406,26 @@ export class PythonProgram extends AbstractProgram {
       if (paramNode.type === "identifier") {
         paramName = paramNode.text;
       } else {
-        const pattern = paramNode.namedChildren.find(
+        const pattern = Parser.getNamedChildrenNoComments(paramNode).find(
           (c) =>
             c.type === "list_splat_pattern" ||
             c.type === "dictionary_splat_pattern"
         );
         paramName =
-          paramNode.namedChildren.find((c) => c.type === "identifier")?.text ??
-          pattern?.firstNamedChild?.text ??
+          Parser.getNamedChildrenNoComments(paramNode).find(
+            (c) => c.type === "identifier"
+          )?.text ??
+          Parser.getFirstNamedChildNoComments(pattern)?.text ??
           (paramNode.type === "list_splat_pattern"
-            ? paramNode.firstNamedChild?.text
+            ? Parser.getFirstNamedChildNoComments(paramNode)?.text
             : undefined);
       }
 
       const isSplat =
         paramNode.type === "list_splat_pattern" ||
-        paramNode.namedChildren.some((c) => c.type === "list_splat_pattern");
+        Parser.getNamedChildrenNoComments(paramNode).some(
+          (c) => c.type === "list_splat_pattern"
+        );
 
       // If a hypothesis strategy exists for this parameter, use it.
       // Otherwise, parse the native type annotation
@@ -1268,13 +1531,14 @@ export class PythonProgram extends AbstractProgram {
     } // for: parameter AST node
 
     // Docstring extraction logic...
-    const docstringNode = defNode.node
-      .childForFieldName("body")
-      ?.namedChild(0)
-      ?.namedChild(0);
+    const bodyNamed = Parser.getNamedChildrenNoComments(
+      defNode.node.childForFieldName("body")
+    );
+    const docstringStmt = bodyNamed[0];
+    const docstringNode = Parser.getFirstNamedChildNoComments(docstringStmt);
     const stringNodes =
       docstringNode?.type === "concatenated_string"
-        ? docstringNode.namedChildren
+        ? Parser.getNamedChildrenNoComments(docstringNode)
         : docstringNode
           ? [docstringNode]
           : [];
@@ -1295,7 +1559,8 @@ export class PythonProgram extends AbstractProgram {
     );
     try {
       if (typeNode) {
-        isVoid = typeNode.node.namedChild(0)?.type === "none";
+        isVoid =
+          Parser.getFirstNamedChildNoComments(typeNode.node)?.type === "none";
         if (!isVoid) {
           returnType = this._getTypeRefFromAstNode(typeNode.node);
         }
@@ -1303,10 +1568,11 @@ export class PythonProgram extends AbstractProgram {
         isVoid = bodyIsVoid;
       }
     } catch {
-      if (!isVoid) {
-        // !!! console.debug('Unsupported return type for function "' + name + '".');
-        // what can i say
-      }
+      // Ignore unsupported return type syntax
+    }
+
+    if (!putTargets && cmt) {
+      putTargets = AbstractProgram.extractPutTargets(cmt);
     }
 
     return {
@@ -1323,6 +1589,7 @@ export class PythonProgram extends AbstractProgram {
       returnType,
       cmt,
       ...(fuzzOptions ? { fuzzOptions } : {}),
+      ...(putTargets && putTargets.length > 0 ? { putTargets } : {}),
     };
   } // fn: getFunctionFromNode
 
@@ -1358,12 +1625,14 @@ export class PythonProgram extends AbstractProgram {
       visited.add(current.text);
 
       // Find the most recent prior assignment
-      for (const statement of this._ast.rootNode.namedChildren) {
+      for (const statement of Parser.getNamedChildrenNoComments(
+        this._ast.rootNode
+      )) {
         if (statement.startIndex >= current.startIndex) break;
         const assignment =
           statement.type === "assignment"
             ? statement
-            : statement.namedChildren.find(
+            : Parser.getNamedChildrenNoComments(statement).find(
                 (child) => child.type === "assignment"
               );
         const left = assignment?.childForFieldName("left");
@@ -1392,8 +1661,8 @@ export class PythonProgram extends AbstractProgram {
     const argsNode = callNode.childForFieldName("arguments");
     if (!argsNode) return undefined;
 
-    // 1. Look for a named keyword argument (e.g., min_size=5)
-    const kwdNode = argsNode.namedChildren.find(
+    // Look for a named keyword argument (e.g., min_size=5)
+    const kwdNode = Parser.getNamedChildrenNoComments(argsNode).find(
       (child) =>
         child.type === "keyword_argument" &&
         child.childForFieldName("name")?.text === name
@@ -1404,7 +1673,7 @@ export class PythonProgram extends AbstractProgram {
       );
     }
 
-    // 2. Fallback: look for a positional argument at index `pos`
+    // Fallback: look for a positional argument at index `pos`
     if (pos >= 0) {
       const isPositionalArg = (node: Parser.Node): boolean =>
         [
@@ -1432,7 +1701,8 @@ export class PythonProgram extends AbstractProgram {
           "dictionary_splat",
         ].includes(node.type);
 
-      const positionalArgs = argsNode.namedChildren.filter(isPositionalArg);
+      const positionalArgs =
+        Parser.getNamedChildrenNoComments(argsNode).filter(isPositionalArg);
       if (pos < positionalArgs.length) {
         return this._resolveReference(positionalArgs[pos]);
       }
@@ -1444,14 +1714,19 @@ export class PythonProgram extends AbstractProgram {
   // Helper to parse primitive values (int, float, bool, string) from AST nodes
   protected _parseLiteral(valNode: Parser.Node | undefined): unknown {
     if (!valNode) return undefined;
+    if (valNode.type === "none") return undefined;
     if (valNode.type === "integer" || valNode.type === "float") {
       return Number(valNode.text.replace(/_/g, ""));
     }
     if (valNode.type === "parenthesized_expression") {
-      return this._parseLiteral(valNode.firstNamedChild ?? undefined);
+      return this._parseLiteral(
+        Parser.getFirstNamedChildNoComments(valNode) ?? undefined
+      );
     }
     if (valNode.type === "unary_operator") {
-      const operand = this._parseLiteral(valNode.lastNamedChild ?? undefined);
+      const operand = this._parseLiteral(
+        Parser.getLastNamedChildNoComments(valNode) ?? undefined
+      );
       if (typeof operand === "number") {
         if (valNode.text.startsWith("-")) return -operand;
         if (valNode.text.startsWith("+")) return +operand;
@@ -1461,10 +1736,12 @@ export class PythonProgram extends AbstractProgram {
     }
     if (valNode.type === "binary_operator") {
       const left = this._parseLiteral(
-        valNode.childForFieldName("left") ?? valNode.namedChildren[0]
+        valNode.childForFieldName("left") ??
+          Parser.getNamedChildNoComments(valNode, 0)
       );
       const right = this._parseLiteral(
-        valNode.childForFieldName("right") ?? valNode.namedChildren[1]
+        valNode.childForFieldName("right") ??
+          Parser.getNamedChildNoComments(valNode, 1)
       );
       const op = valNode.children.find((c) => !c.isNamed)?.text;
 
@@ -1505,7 +1782,7 @@ export class PythonProgram extends AbstractProgram {
     if (valNode.type === "string") {
       const isRaw = /^[rR]/.test(valNode.text);
       const parts: string[] = [];
-      const children = valNode.namedChildren;
+      const children = Parser.getNamedChildrenNoComments(valNode);
       if (children.length > 0) {
         for (const child of children) {
           if (child.type === "string_content") {
@@ -1543,7 +1820,7 @@ export class PythonProgram extends AbstractProgram {
       resolved.type === "set"
     ) {
       const results: string[] = [];
-      for (const child of resolved.namedChildren) {
+      for (const child of Parser.getNamedChildrenNoComments(resolved)) {
         const val = this._parseLiteral(this._resolveReference(child));
         if (typeof val === "string") {
           results.push(val);
@@ -1821,7 +2098,7 @@ export class PythonProgram extends AbstractProgram {
         const argsNode = resolved.childForFieldName("arguments");
         const listArg =
           this._getKwdArg(resolved, "elements", 0) ??
-          argsNode?.namedChildren[0];
+          Parser.getFirstNamedChildNoComments(argsNode);
         return this._parseAlphabet(listArg);
       }
 
@@ -1871,20 +2148,136 @@ export class PythonProgram extends AbstractProgram {
       this._parseLiteral(valNode);
 
     const actualNode = resolveReference(node);
-    if (!actualNode || actualNode.type !== "call") {
+    if (!actualNode) {
+      return undefined;
+    }
+
+    // Handle None literal
+    if (actualNode.type === "none") {
+      return {
+        module: this._filename,
+        dims: 0,
+        optional: false,
+        isExported: false,
+        type: {
+          type: ArgTag.LITERAL,
+          dims: 0,
+          children: [],
+          value: undefined,
+          resolved: true,
+        },
+      };
+    }
+
+    // Handle strategy union using pipe operator `|` (e.g. st.integers() | st.text())
+    if (actualNode.type === "binary_operator") {
+      const op = actualNode.children.find((c) => c.text === "|");
+      if (op) {
+        const leftNode = actualNode.childForFieldName("left");
+        const rightNode = actualNode.childForFieldName("right");
+        const leftType = leftNode
+          ? this._getTypeRefFromStrategy(leftNode)
+          : undefined;
+        const rightType = rightNode
+          ? this._getTypeRefFromStrategy(rightNode)
+          : undefined;
+        const children: TypeRef[] = [];
+        if (leftType) {
+          if (leftType.type?.type === ArgTag.UNION && leftType.type.children) {
+            children.push(...leftType.type.children);
+          } else {
+            children.push(leftType);
+          }
+        }
+        if (rightType) {
+          if (
+            rightType.type?.type === ArgTag.UNION &&
+            rightType.type.children
+          ) {
+            children.push(...rightType.type.children);
+          } else {
+            children.push(rightType);
+          }
+        }
+        if (children.length > 0) {
+          if (children.length === 1) return children[0];
+          return {
+            module: this._filename,
+            dims: 0,
+            optional: false,
+            isExported: false,
+            type: {
+              type: ArgTag.UNION,
+              dims: 0,
+              children,
+              resolved: true,
+            },
+          };
+        }
+      }
+      return undefined;
+    }
+
+    if (actualNode.type !== "call") {
+      const litVal = parseLiteral(actualNode);
+      if (isArgType(litVal)) {
+        return {
+          module: this._filename,
+          dims: 0,
+          optional: false,
+          isExported: false,
+          type: {
+            type: ArgTag.LITERAL,
+            dims: 0,
+            children: [],
+            value: litVal,
+            resolved: true,
+          },
+        };
+      }
+      try {
+        const astType = this._getTypeRefFromAstNode(actualNode);
+        if (astType?.type && astType.type.type !== ArgTag.UNRESOLVED) {
+          return astType;
+        }
+      } catch {
+        // ignore
+      }
       return undefined;
     }
     node = actualNode;
 
     const getSampledType = (valueNode: Parser.Node): TypeRef | undefined => {
-      if (valueNode.type === "call" || valueNode.type === "identifier") {
-        const strategyTypeRef = this._getTypeRefFromStrategy(valueNode);
+      const resolved = resolveReference(valueNode);
+      if (!resolved) return undefined;
+      if (resolved.type === "none") {
+        return {
+          module: this._filename,
+          dims: 0,
+          optional: false,
+          isExported: false,
+          type: {
+            type: ArgTag.LITERAL,
+            dims: 0,
+            children: [],
+            value: undefined,
+            resolved: true,
+          },
+        };
+      }
+
+      if (
+        resolved.type === "call" ||
+        resolved.type === "identifier" ||
+        resolved.type === "binary_operator"
+      ) {
+        const strategyTypeRef = this._getTypeRefFromStrategy(resolved);
         if (strategyTypeRef) {
           return strategyTypeRef;
         }
       }
 
-      const literalValue = parseLiteral(valueNode);
+      const literalValue = parseLiteral(resolved);
       if (isArgType(literalValue)) {
         return {
           module: this._filename,
@@ -1900,8 +2293,9 @@ export class PythonProgram extends AbstractProgram {
           },
         };
       }
-      if (valueNode.type === "tuple") {
-        const children = valueNode.namedChildren.map(getSampledType);
+      if (resolved.type === "tuple" || resolved.type === "list") {
+        const children =
+          Parser.getNamedChildrenNoComments(resolved).map(getSampledType);
         if (children.every((child): child is TypeRef => child !== undefined)) {
           return {
             module: this._filename,
@@ -1917,11 +2311,14 @@ export class PythonProgram extends AbstractProgram {
           };
         }
       }
-      if (valueNode.type === "dictionary") {
+      if (resolved.type === "dictionary") {
         const children: TypeRef[] = [];
-        for (const pair of valueNode.namedChildren) {
+        for (const pair of Parser.getNamedChildrenNoComments(resolved)) {
           if (pair.type !== "pair") return undefined;
-          const key = parseLiteral(pair.childForFieldName("key") ?? undefined);
+          const keyNode = pair.childForFieldName("key");
+          const key = keyNode
+            ? parseLiteral(resolveReference(keyNode))
+            : undefined;
           const value = pair.childForFieldName("value");
           const child = value ? getSampledType(value) : undefined;
           if (typeof key !== "string" || child === undefined) {
@@ -1953,19 +2350,39 @@ export class PythonProgram extends AbstractProgram {
       const resolved = resolveReference(seqNode);
       if (!resolved) return [];
 
-      // Handle range(...) call
+      // Handle string literal (e.g. "abcde", _SAFE_ESCAPED_CHARS)
+      const litVal = parseLiteral(resolved);
+      if (typeof litVal === "string") {
+        return litVal.split("").map((ch) => ({
+          module: this._filename,
+          dims: 0,
+          optional: false,
+          isExported: false,
+          type: {
+            type: ArgTag.LITERAL,
+            dims: 0,
+            children: [],
+            value: ch,
+            resolved: true,
+          },
+        }));
+      }
+
+      // Handle call expressions: range(...), list(...), tuple(...), set(...)
       if (resolved.type === "call") {
         const fnNode = resolved.childForFieldName("function");
-        if (fnNode?.text.split(".").pop() === "range") {
+        const callName = fnNode?.text.split(".").pop() ?? "";
+        if (callName === "range") {
           const argsNode = resolved.childForFieldName("arguments");
           if (argsNode) {
-            const posArgs = argsNode.namedChildren.filter((c) =>
-              [
-                "integer",
-                "unary_operator",
-                "identifier",
-                "binary_operator",
-              ].includes(c.type)
+            const posArgs = Parser.getNamedChildrenNoComments(argsNode).filter(
+              (c) =>
+                [
+                  "integer",
+                  "unary_operator",
+                  "identifier",
+                  "binary_operator",
+                ].includes(c.type)
             );
             const parsedArgs = posArgs
               .map((c) => parseLiteral(resolveReference(c)))
@@ -2022,6 +2439,16 @@ export class PythonProgram extends AbstractProgram {
               return elementTypes;
             }
           }
+        } else if (
+          callName === "list" ||
+          callName === "tuple" ||
+          callName === "set"
+        ) {
+          const argsNode = resolved.childForFieldName("arguments");
+          const firstArg = Parser.getFirstNamedChildNoComments(argsNode);
+          if (firstArg) {
+            return getSequenceElementTypes(firstArg);
+          }
         }
       }
 
@@ -2032,7 +2459,7 @@ export class PythonProgram extends AbstractProgram {
         resolved.type === "set"
       ) {
         const elementTypes: TypeRef[] = [];
-        for (const item of resolved.namedChildren) {
+        for (const item of Parser.getNamedChildrenNoComments(resolved)) {
           const itemType = getSampledType(item);
           if (itemType !== undefined) {
             elementTypes.push(itemType);
@@ -2044,7 +2471,7 @@ export class PythonProgram extends AbstractProgram {
       // Handle dictionary
       if (resolved.type === "dictionary") {
         const elementTypes: TypeRef[] = [];
-        for (const pair of resolved.namedChildren.filter(
+        for (const pair of Parser.getNamedChildrenNoComments(resolved).filter(
           (n) => n.type === "pair"
         )) {
           const keyNode = pair.childForFieldName("key");
@@ -2289,7 +2716,19 @@ export class PythonProgram extends AbstractProgram {
 
       case "just": {
         const argsNode = node.childForFieldName("arguments");
-        const lit = parseLiteral(argsNode?.namedChildren[0]);
+        const firstArg = Parser.getFirstNamedChildNoComments(argsNode);
+        const resolvedArg = resolveReference(firstArg);
+        if (resolvedArg?.type === "none") {
+          thisType.type = {
+            type: ArgTag.LITERAL,
+            dims: 0,
+            children: [],
+            resolved: true,
+            value: undefined,
+          };
+          break;
+        }
+        const lit = parseLiteral(resolvedArg);
         if (isArgType(lit)) {
           thisType.type = {
             type: ArgTag.LITERAL,
@@ -2306,7 +2745,9 @@ export class PythonProgram extends AbstractProgram {
         break;
       }
 
+      case "frozensets":
       case "sets":
+      case "iterables":
       case "lists": {
         ["unique_by"].forEach((kwd) => {
           if (getKwdArg(node, kwd, -1)) {
@@ -2316,10 +2757,7 @@ export class PythonProgram extends AbstractProgram {
 
         const elementsArg = getKwdArg(node, "elements", 0);
         let innerTypeRef: TypeRef | undefined;
-        if (
-          elementsArg &&
-          (elementsArg.type === "call" || elementsArg.type === "identifier")
-        ) {
+        if (elementsArg) {
           innerTypeRef = this._getTypeRefFromStrategy(elementsArg);
         }
         if (innerTypeRef === undefined) {
@@ -2360,7 +2798,7 @@ export class PythonProgram extends AbstractProgram {
         const dimsUnique = parseLiteral(getKwdArg(node, "unique", -1));
         if (typeof dimsUnique === "boolean") {
           innerResolvedType.options.dimsUnique = dimsUnique;
-        } else if (funcName === "sets") {
+        } else if (funcName === "sets" || funcName === "frozensets") {
           innerResolvedType.options.dimsUnique = true;
         }
         innerResolvedType.options.dimLength.push({
@@ -2368,10 +2806,11 @@ export class PythonProgram extends AbstractProgram {
           max: Number(maxSize),
         });
 
-        if (funcName === "sets") {
+        if (funcName === "sets" || funcName === "frozensets") {
+          const typeName = funcName === "frozensets" ? "frozenset" : "set";
           innerTypeRef.name = "values";
-          thisType.typeRefName = "set";
-          thisType.baseTypeRef = "set";
+          thisType.typeRefName = typeName;
+          thisType.baseTypeRef = typeName;
           thisType.type = {
             type: ArgTag.SET,
             dims: 0,
@@ -2384,7 +2823,7 @@ export class PythonProgram extends AbstractProgram {
               },
             },
             resolved: true,
-            baseTypeRef: "set",
+            baseTypeRef: typeName,
           };
           break;
         }
@@ -2408,17 +2847,57 @@ export class PythonProgram extends AbstractProgram {
         const children: TypeRef[] = [];
 
         if (argsNode) {
-          for (const argNode of argsNode.namedChildren) {
-            // Check if the argument is another hypothesis strategy call
-            const childTypeRef = this._getTypeRefFromStrategy(argNode);
+          const processTupleArm = (armNode: Parser.Node | undefined) => {
+            if (!armNode) return;
+            const resolved = resolveReference(armNode);
+            if (!resolved) return;
+
+            // Splatted / starred expression (*args)
             if (
-              childTypeRef &&
-              (argNode.type === "call" || argNode.type === "identifier")
+              resolved.type === "list_splat" ||
+              resolved.type === "splat" ||
+              resolved.type === "starred_expression"
             ) {
-              children.push(childTypeRef);
-            } else {
-              return undefined;
+              const inner =
+                Parser.getFirstNamedChildNoComments(resolved) ??
+                resolved.childForFieldName("expression");
+              if (inner) {
+                processTupleArm(inner);
+                return;
+              }
             }
+
+            // Unpack sequence expressions
+            if (
+              resolved.type === "list" ||
+              resolved.type === "tuple" ||
+              resolved.type === "set" ||
+              resolved.type === "parenthesized_expression"
+            ) {
+              for (const item of Parser.getNamedChildrenNoComments(resolved)) {
+                processTupleArm(item);
+              }
+              return;
+            }
+
+            // Keyword argument (e.g. arg=strategy)
+            if (resolved.type === "keyword_argument") {
+              const val = resolved.childForFieldName("value");
+              if (val) {
+                processTupleArm(val);
+                return;
+              }
+            }
+
+            const childTypeRef = this._getTypeRefFromStrategy(armNode);
+            if (childTypeRef) {
+              children.push(childTypeRef);
+              return;
+            }
+          };
+
+          for (const argNode of Parser.getNamedChildrenNoComments(argsNode)) {
+            processTupleArm(argNode);
           }
         }
 
@@ -2434,7 +2913,8 @@ export class PythonProgram extends AbstractProgram {
       case "sampled_from": {
         const argsNode = node.childForFieldName("arguments");
         const listArg =
-          getKwdArg(node, "elements", 0) ?? argsNode?.namedChildren[0];
+          getKwdArg(node, "elements", 0) ??
+          Parser.getFirstNamedChildNoComments(argsNode);
         const sampledTypes = getSequenceElementTypes(listArg);
 
         if (sampledTypes.length === 0) {
@@ -2460,7 +2940,8 @@ export class PythonProgram extends AbstractProgram {
       case "permutations": {
         const argsNode = node.childForFieldName("arguments");
         const valuesArgNode =
-          getKwdArg(node, "values", 0) ?? argsNode?.namedChildren[0];
+          getKwdArg(node, "values", 0) ??
+          Parser.getFirstNamedChildNoComments(argsNode);
         const permTypes = getSequenceElementTypes(valuesArgNode);
         const N = permTypes.length;
 
@@ -2526,7 +3007,7 @@ export class PythonProgram extends AbstractProgram {
 
         // Helper to parse a dictionary AST node into TypeRef children
         const parseDictArg = (dictArg: Parser.Node, isOptional: boolean) => {
-          for (const pair of dictArg.namedChildren.filter(
+          for (const pair of Parser.getNamedChildrenNoComments(dictArg).filter(
             (n) => n.type === "pair"
           )) {
             const keyNode = pair.childForFieldName("key");
@@ -2536,7 +3017,7 @@ export class PythonProgram extends AbstractProgram {
             // Extract field name (handles quoted strings or identifiers as keys)
             let fieldName = keyNode.text;
             if (keyNode.type === "string") {
-              const content = keyNode.namedChildren.find(
+              const content = Parser.getNamedChildrenNoComments(keyNode).find(
                 (c) => c.type === "string_content"
               );
               fieldName =
@@ -2545,12 +3026,7 @@ export class PythonProgram extends AbstractProgram {
 
             let fieldTypeRef: TypeRef | undefined =
               this._getTypeRefFromStrategy(valueNode);
-            if (
-              !(
-                fieldTypeRef &&
-                (valueNode.type === "call" || valueNode.type === "identifier")
-              )
-            ) {
+            if (!fieldTypeRef) {
               fieldTypeRef = {
                 module: this._filename,
                 dims: 0,
@@ -2573,7 +3049,7 @@ export class PythonProgram extends AbstractProgram {
         }; // fn: parseDictArg
 
         // Required mappings
-        const positionalDict = argsNode.namedChildren.find(
+        const positionalDict = Parser.getNamedChildrenNoComments(argsNode).find(
           (n) => n.type === "dictionary"
         );
         const keywordMapping = getKwdArg(node, "mapping", 0);
@@ -2605,10 +3081,7 @@ export class PythonProgram extends AbstractProgram {
         const valuesArg = getKwdArg(node, "values", 1);
 
         let keyTypeRef: TypeRef | undefined;
-        if (
-          keysArg &&
-          (keysArg.type === "call" || keysArg.type === "identifier")
-        ) {
+        if (keysArg) {
           keyTypeRef = this._getTypeRefFromStrategy(keysArg);
         }
         if (keyTypeRef === undefined) {
@@ -2629,10 +3102,7 @@ export class PythonProgram extends AbstractProgram {
         keyTypeRef.name = "keys";
 
         let valueTypeRef: TypeRef | undefined;
-        if (
-          valuesArg &&
-          (valuesArg.type === "call" || valuesArg.type === "identifier")
-        ) {
+        if (valuesArg) {
           valueTypeRef = this._getTypeRefFromStrategy(valuesArg);
         }
         if (valueTypeRef === undefined) {
@@ -2680,18 +3150,107 @@ export class PythonProgram extends AbstractProgram {
         const children: TypeRef[] = [];
 
         if (argsNode) {
-          for (const argNode of argsNode.namedChildren) {
-            const child = this._getTypeRefFromStrategy(argNode);
-            if (
-              child &&
-              (argNode.type === "call" || argNode.type === "identifier")
-            ) {
-              children.push(child);
-            } else {
+          const processArm = (armNode: Parser.Node | undefined) => {
+            if (!armNode) return;
+            const resolved = resolveReference(armNode);
+            if (!resolved) {
               throw new Error(
-                `Unsupported strategy arm in 'one_of': '${argNode.text}'.`
+                `Unsupported strategy arm in 'one_of': '${armNode.text}'.`
               );
             }
+
+            // Unpack splat / starred expression (*args)
+            if (
+              resolved.type === "list_splat" ||
+              resolved.type === "splat" ||
+              resolved.type === "starred_expression"
+            ) {
+              const inner =
+                Parser.getFirstNamedChildNoComments(resolved) ??
+                resolved.childForFieldName("expression");
+              if (inner) {
+                processArm(inner);
+                return;
+              }
+            }
+
+            // Unpack list, tuple, set, or parenthesized expressions
+            if (
+              resolved.type === "list" ||
+              resolved.type === "tuple" ||
+              resolved.type === "set" ||
+              resolved.type === "parenthesized_expression"
+            ) {
+              for (const item of Parser.getNamedChildrenNoComments(resolved)) {
+                processArm(item);
+              }
+              return;
+            }
+
+            // Keyword argument (e.g. arg=strategy)
+            if (resolved.type === "keyword_argument") {
+              const val = resolved.childForFieldName("value");
+              if (val) {
+                processArm(val);
+                return;
+              }
+            }
+
+            // None literal
+            if (resolved.type === "none") {
+              children.push({
+                module: this._filename,
+                dims: 0,
+                optional: false,
+                isExported: false,
+                type: {
+                  type: ArgTag.LITERAL,
+                  dims: 0,
+                  children: [],
+                  resolved: true,
+                  value: undefined,
+                },
+              });
+              return;
+            }
+
+            // Strategy call or identifier resolving to a strategy
+            const child = this._getTypeRefFromStrategy(armNode);
+            if (child) {
+              if (child.type?.type === ArgTag.UNION && child.type.children) {
+                children.push(...child.type.children);
+              } else {
+                children.push(child);
+              }
+              return;
+            }
+
+            // Literal value (e.g., int, float, string, boolean)
+            const litVal = parseLiteral(resolved);
+            if (isArgType(litVal)) {
+              children.push({
+                module: this._filename,
+                dims: 0,
+                optional: false,
+                isExported: false,
+                type: {
+                  type: ArgTag.LITERAL,
+                  dims: 0,
+                  children: [],
+                  resolved: true,
+                  value: litVal,
+                },
+              });
+              return;
+            }
+
+            throw new Error(
+              `Unsupported strategy arm in 'one_of': '${armNode.text}'.`
+            );
+          };
+
+          for (const argNode of Parser.getNamedChildrenNoComments(argsNode)) {
+            processArm(argNode);
           }
         }
 
@@ -2712,6 +3271,21 @@ export class PythonProgram extends AbstractProgram {
           resolved: true,
         };
         break;
+      }
+
+      case "filter":
+      case "map":
+      case "flatmap": {
+        const objNode = functionNode?.childForFieldName("object");
+        if (objNode) {
+          const innerType = this._getTypeRefFromStrategy(objNode);
+          if (innerType) {
+            return innerType;
+          }
+        }
+        throw new Error(
+          `Unsupported or unrecognized Hypothesis strategy: '${funcName}'.`
+        );
       }
 
       default:
@@ -2756,14 +3330,24 @@ export class PythonProgram extends AbstractProgram {
         }
       } catch (e: unknown) {
         const msg = getErrorMessageOrJson(e);
-        console.debug(
-          `Error processing function '${name}' in module '${this._filename}': ${msg}`
-        );
-        const defNode = match.captures.find((c) => c.name === "funciton.def");
+        const defNode = match.captures.find((c) => c.name === "function.def");
 
         unsupported[name] = {
           reason: msg,
           node: JSONN.stringify(defNode?.node.toString()),
+          function: defNode
+            ? {
+                module: this._filename,
+                name,
+                src: defNode.node.text,
+                lang: PythonProgram.lang,
+                startOffset: defNode.node.startIndex,
+                endOffset: defNode.node.endIndex,
+                isExported: true,
+                isVoid: false,
+                args: [],
+              }
+            : undefined,
         };
       }
     }
@@ -2789,14 +3373,24 @@ export class PythonProgram extends AbstractProgram {
         }
       } catch (e: unknown) {
         const msg = getErrorMessageOrJson(e);
-        console.debug(
-          `Error processing lambda '${name}' in module '${this._filename}': ${msg}`
-        );
-        const defNode = match.captures.find((c) => c.name === "funciton.def");
+        const defNode = match.captures.find((c) => c.name === "function.def");
 
         unsupported[name] = {
           reason: msg,
           node: JSONN.stringify(defNode?.node.toString()),
+          function: defNode
+            ? {
+                module: this._filename,
+                name,
+                src: defNode.node.text,
+                lang: PythonProgram.lang,
+                startOffset: defNode.node.startIndex,
+                endOffset: defNode.node.endIndex,
+                isExported: true,
+                isVoid: false,
+                args: [],
+              }
+            : undefined,
         };
       }
     }
@@ -2845,7 +3439,7 @@ export class PythonProgram extends AbstractProgram {
 
     // Check if ALL return statements return nothing or `None`
     for (const ret of returnStatements) {
-      const namedChildren = ret.namedChildren;
+      const namedChildren = Parser.getNamedChildrenNoComments(ret);
       if (namedChildren.length > 0) {
         const expr = namedChildren[0];
         // If any return statement returns something other than 'none', it is not void
@@ -2861,7 +3455,7 @@ export class PythonProgram extends AbstractProgram {
 
   public resolveTypeRef(typeRef: TypeRef): TypeRef {
     // Handle any resolved or partially-resolved type references
-    if (typeRef.type) {
+    if (typeRef.type && typeRef.type.type !== ArgTag.UNRESOLVED) {
       if (typeRef.type.resolved) {
         // Base case: We found a fully-resolved type reference
         return typeRef; // Return resolved type
@@ -2879,6 +3473,96 @@ export class PythonProgram extends AbstractProgram {
           typeRef
         )})`
       );
+    }
+
+    // Resolve standard builtin types
+    switch (typeRef.typeRefName) {
+      case "int":
+        typeRef.type = {
+          type: ArgTag.NUMBER,
+          dims: 0,
+          children: [],
+          options: { numInteger: true },
+          resolved: true,
+        };
+        return typeRef;
+      case "float":
+        typeRef.type = {
+          type: ArgTag.NUMBER,
+          dims: 0,
+          children: [],
+          options: { numInteger: false },
+          resolved: true,
+        };
+        return typeRef;
+      case "complex":
+        typeRef.type = {
+          type: ArgTag.NUMBER,
+          dims: 0,
+          children: [],
+          resolved: true,
+        };
+        return typeRef;
+      case "str":
+        typeRef.type = {
+          type: ArgTag.STRING,
+          dims: 0,
+          children: [],
+          resolved: true,
+        };
+        return typeRef;
+      case "bool":
+        typeRef.type = {
+          type: ArgTag.BOOLEAN,
+          dims: 0,
+          children: [],
+          resolved: true,
+        };
+        return typeRef;
+      case "bytes":
+      case "bytearray":
+        typeRef.type = {
+          type: ArgTag.BYTES,
+          dims: 0,
+          children: [],
+          resolved: true,
+        };
+        return typeRef;
+      case "None":
+      case "NoneType":
+      case "none":
+        typeRef.type = {
+          type: ArgTag.LITERAL,
+          dims: 0,
+          children: [],
+          value: undefined,
+          resolved: true,
+        };
+        return typeRef;
+      case "Any":
+        typeRef.type = {
+          type: this.options.anyType,
+          dims: this.options.anyDims,
+          children: [],
+          resolved: true,
+        };
+        return typeRef;
+      case "UUID":
+      case "uuid.UUID":
+        typeRef.typeRefName = "UUID";
+        typeRef.type = {
+          type: ArgTag.STRING,
+          dims: 0,
+          children: [],
+          options: {
+            strLength: { min: 36, max: 36 },
+            strCharset: "0123456789abcdefABCDEF-",
+            strRegex:
+              "\\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\Z",
+          },
+          resolved: true,
+        };
+        return typeRef;
     }
 
     // Type is not yet resolved. Look up and resolve the type reference
@@ -2905,32 +3589,6 @@ export class PythonProgram extends AbstractProgram {
       typeRef.optional = typeRef.optional || resolvedType.optional;
 
       return typeRef; // this._types[typeRef.typeRefName];
-    } else if (typeRef.typeRefName === "Any") {
-      typeRef.type = {
-        type: this.options.anyType,
-        dims: this.options.anyDims,
-        children: [],
-        resolved: true,
-      };
-      return typeRef;
-    } else if (
-      typeRef.typeRefName === "UUID" ||
-      typeRef.typeRefName === "uuid.UUID"
-    ) {
-      typeRef.typeRefName = "UUID";
-      typeRef.type = {
-        type: ArgTag.STRING,
-        dims: 0,
-        children: [],
-        options: {
-          strLength: { min: 36, max: 36 },
-          strCharset: "0123456789abcdefABCDEF-",
-          strRegex:
-            "\\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\Z",
-        },
-        resolved: true,
-      };
-      return typeRef;
     } else {
       // Follow the imported type reference
       // Split the local name into parts (e.g., "foo.bar" => ["foo", "bar"])
@@ -3021,11 +3679,20 @@ export class PythonProgram extends AbstractProgram {
       if (!importRef.resolved) {
         // python does not have default exports
         // Namespace import: create concrete imports for each of the imports
-        for (const exported of Object.values(importProgram.typesExported)) {
+        for (const [key, exported] of Object.entries(
+          importProgram.typesExported
+        )) {
+          // Skip types without names, which should be impossible.
+          if (!exported.name) {
+            console.warn(
+              `Skipping type '${key}' in module '${importProgram.filename}': the type has no name.`
+            );
+            continue;
+          }
           const localName = importName + "." + exported.name;
           this._imports.identifiers[localName] = {
             local: localName,
-            imported: exported.name ?? "__default",
+            imported: exported.name,
             programPath: exported.module,
             resolved: true,
             default: false,
@@ -3217,8 +3884,53 @@ export class PythonProgram extends AbstractProgram {
       case ArgTag.BYTES:
         return "bytes";
 
+      case ArgTag.BIGINT:
+        return "int";
+
       case ArgTag.UNRESOLVED:
         throw new Error(`Internal error: unresolved types cannot be annotated`);
     }
   } // fn: getBaseType()
+
+  /**
+   * Lazily finds callee identifiers called within a Python function body.
+   * Invoked on-demand only when callees are requested, avoiding any overhead
+   * during the editor typing loop.
+   *
+   * @param fnName Name of function to inspect
+   * @returns Set of callee names
+   */
+  protected _findCallees(fnName: string): Set<string> {
+    const callees = new Set<string>();
+    const unsupp = this._functions.unsupported[fnName];
+    const unsuppFn =
+      unsupp && "function" in unsupp ? unsupp.function : undefined;
+    const fnRef = this._functions.supported[fnName] ?? unsuppFn;
+    if (!fnRef || !fnRef.src) return callees;
+
+    const tree = Parser.parse("python", fnRef.src);
+    if (!tree) {
+      throw new Error(
+        `Tree-sitter failed to parse Python function "${fnName}" in module "${this._filename}"`
+      );
+    }
+    const query = Parser.query(
+      "python",
+      `
+[
+  (call function: (identifier) @callee.name)
+  (call function: (attribute attribute: (identifier) @callee.name))
+]
+`
+    );
+    const matches = query.matches(tree.rootNode);
+    for (const match of matches) {
+      const cap = match.captures.find((c) => c.name === "callee.name");
+      if (cap) {
+        callees.add(cap.node.text);
+      }
+    }
+
+    return callees;
+  } // fn: _findCallees()
 } // class: PythonProgram

@@ -3,7 +3,7 @@ import { AbstractProgram } from "./AbstractProgram";
 import { FunctionDef } from "./FunctionDef";
 import { ArgTag, ArgType, ArgValueType, FunctionRef } from "./Types";
 import { TypescriptProgram } from "./typescript/TypescriptProgram";
-import { FuzzOptions } from "../Types";
+import { FuzzExecutionOptions, FuzzOptions } from "../Types";
 
 /**
  * Replacer function for JSON.stringify that removes the parent property
@@ -28,6 +28,7 @@ export function removeParents(key: string, value: unknown): unknown {
  */
 export function isArgType(obj: unknown): obj is ArgType {
   return (
+    typeof obj === "bigint" ||
     typeof obj === "string" ||
     typeof obj === "number" ||
     typeof obj === "boolean" ||
@@ -49,6 +50,7 @@ export function isArgValueType(obj: unknown): obj is ArgValueType {
   if (
     obj === undefined ||
     obj === null ||
+    typeof obj === "bigint" ||
     typeof obj === "string" ||
     typeof obj === "number" ||
     typeof obj === "boolean" ||
@@ -121,8 +123,6 @@ export function isOptionValid(options: FuzzOptions): boolean {
     options.maxTests >= 0 &&
     options.maxDupeInputs >= 0 &&
     options.maxFailures >= 0 &&
-    (options.outputResults === undefined ||
-      ["all", "failures", "none"].includes(options.outputResults)) &&
     ArgDef.isOptionValid(options.argDefaults) &&
     typeof options.generators === "object" &&
     "RandomInputGenerator" in options.generators &&
@@ -132,32 +132,40 @@ export function isOptionValid(options: FuzzOptions): boolean {
 } // fn: isOptionValid()
 
 /**
- * Returns a list of validator FunctionRefs found within the ProgramDef
- * associated with a FunctionDef
+ * Validates a FuzzExecutionOptions object.
  *
- * @param program the ProgramDef to search
- * @returns an array of validator FunctionRefs
+ * @param options execution options
+ * @returns true if the options are valid, false otherwise
  */
-export function getValidators(
-  program: AbstractProgram,
-  fnUnderTest: FunctionDef
-): FunctionRef[] {
-  const fnUnderTestName = fnUnderTest.getName();
-  return Object.values(program.functionsExported)
-    .filter(
-      (fn) =>
-        fn.isValidator() && fn.getValidatorTargetName() === fnUnderTestName
-    )
-    .map((fn) => fn.getRef());
-} // fn: getValidators()
+export function isExecutionOptionValid(options: FuzzExecutionOptions): boolean {
+  return (
+    ["auto", "v1", "v2", "v3"].includes(options.engine) &&
+    (options.workers === "auto" ||
+      (typeof options.workers === "number" && options.workers >= 1)) &&
+    ["all", "interesting", "failures", "none"].includes(
+      options.outputResults
+    ) &&
+    typeof options.precompile === "boolean"
+  );
+} // fn: isExecutionOptionValid()
 
 /**
- * Returns a list of input transformer functions for the function under test.
+ * Returns the given interval bound as a bigint.
  *
- * @param program the program to search
- * @param fnUnderTest the function under test
- * @returns an array of transformer FunctionRefs
+ * @param value interval bound of a bigint ArgDef
+ * @returns the bound as a bigint
+ *
+ * Throws an exception if the bound is not a bigint
  */
+export function bigIntOrThrow(value: ArgType): bigint {
+  if (typeof value !== "bigint") {
+    throw new Error(
+      `Invalid interval bound for bigint type: ${JSON.stringify(String(value))}`
+    );
+  }
+  return value;
+} // fn: bigIntOrThrow()
+
 export function getTransformers(
   program: AbstractProgram,
   fnUnderTest: FunctionDef

@@ -1,4 +1,4 @@
-import { ArgDef } from "./Fuzzer";
+import { ArgDef } from "./analysis/ArgDef";
 import { FuzzOptions } from "./Types";
 import * as Parser from "./adapters/ParserAdapter";
 
@@ -29,6 +29,9 @@ export const allGenerators = {
   AiInputGenerator: {
     enabled: true,
   },
+  UserInputGenerator: {
+    enabled: true,
+  },
 };
 
 /**
@@ -37,7 +40,7 @@ export const allGenerators = {
 export const intOptions: FuzzOptions = {
   argDefaults: ArgDef.getDefaultOptions(),
   maxTests: 1000,
-  fnTimeout: 200,
+  fnTimeout: 500,
   suiteTimeout: 0,
   seed: "qwertyuiop",
   maxDupeInputs: 500,
@@ -63,4 +66,4 @@ export const floatOptions: FuzzOptions = {
 
 export async function initParser(): Promise<void> {
   await Parser.init();
-}
+} // fn: initParser

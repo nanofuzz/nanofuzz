@@ -15,6 +15,7 @@ import {
   FuzzResultCategoryValues,
   FuzzStopReason,
   FuzzStatusUpdater,
+  FuzzStatusObserver,
   FuzzBusyStatusMessage,
   FuzzResultCallback,
   BaseMeasureConfig,
@@ -22,6 +23,7 @@ import {
   TransformedInputAndSource,
   InputAndSource,
   FuzzOptions,
+  FuzzExecutionOptions,
   FuzzEnv,
   FuzzMode,
   FuzzTestResults,
@@ -31,13 +33,15 @@ import {
 import { MeasureFactory } from "./measures/MeasureFactory";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
-import { categorizeResult, getIoKey, isError, isSameJudgments } from "./Util";
 import {
-  getTransformers,
-  getValidators,
-  isArgValueType,
-  isOptionValid,
-} from "./analysis/Util";
+  categorizeResult,
+  getIoKey,
+  isError,
+  isSameJudgments,
+  resolveFullProvenance,
+} from "./Util";
+import { isArgValueType, isOptionValid } from "./analysis/Util";
+import { CompanionManager } from "./analysis/CompanionManager";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
@@ -46,6 +50,7 @@ import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner, RunnerResult } from "./runners/AbstractRunner";
 import { CompilerStaleness } from "./compilers/Types";
 import { getToolVersion } from "../ToolVersion";
+import { GeneratorExhaustedError } from "./generators/Types";
 
 export class Tester {
   protected _module: string; // module filename
@@ -57,18 +62,23 @@ export class Tester {
     "init"; // tester state
 
   protected _options: FuzzOptions; // testing options
+  protected _executionOptions: FuzzExecutionOptions; // execution options
   protected _program: AbstractProgram; // program under test
   protected _function: FunctionDef; // function under test
   protected _compositeInputGenerator: CompositeInputGenerator; // composite input generator
   protected _validators: FunctionRef[] = []; // property validator functions
   protected _transformers: FunctionRef[] = []; // input transformer functions
+  protected _userGenerators: FunctionRef[] = []; // user input generator functions
   protected _lastCompiler?: ReturnType<
     (typeof CompilerFactory)["fromSourcefile"]
   >; // last compiler object used
+  protected _trackProvenance = false;
+  protected _leaderboardProvenance: Map<number, string> = new Map();
 
   protected _results: FuzzTestResults; // test results
   protected _testId = 0; // next test id
 
+  protected _interruptedQueue: TransformedInputAndSource[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
@@ -81,10 +91,11 @@ export class Tester {
     module: string,
     fnName: string,
     options: FuzzOptions,
-    mode: { precompile?: true } = {}
+    executionOptions: FuzzExecutionOptions
   ) {
     this._module = require.resolve(module);
     this._fnName = fnName;
+    this._executionOptions = structuredClone(executionOptions);
 
     const normalizedOptions: FuzzOptions = {
       ...options,
@@ -106,25 +117,37 @@ export class Tester {
         { cause: e }
       );
     }
-    const fnList = this._program.functionsExported;
-    if (!(this._fnName in fnList)) {
-      if (this._fnName in this._program.functionsNotSupported) {
+    const fnList = this._program.functions;
+    if (!Object.hasOwn(fnList, this._fnName)) {
+      if (Object.hasOwn(this._program.functionsNotSupported, this._fnName)) {
         const reason = this._program.functionsNotSupported[this._fnName].reason;
         throw new Error(
           `Function ${this._fnName} in ${this._module} is not supported for reason: ${reason}`
         );
       }
       throw new Error(
-        `Could not find exported function ${this._fnName} in: ${this._module}`
+        `Could not find function ${this._fnName} in: ${this._module}`
       );
     }
     this._function = fnList[this._fnName];
 
     // Get the list of property validators
-    this._validators = getValidators(this._program, fnList[this._fnName]);
+    this._validators = CompanionManager.getValidators(
+      this._program,
+      this._function
+    );
 
     // Get the list of input transformers
-    this._transformers = getTransformers(this._program, fnList[this._fnName]);
+    this._transformers = CompanionManager.getTransformers(
+      this._program,
+      this._function
+    );
+
+    // Get the list of user generators
+    this._userGenerators = CompanionManager.getUserGenerators(
+      this._program,
+      this._function
+    );
 
     // Options
     if (!isOptionValid(normalizedOptions)) {
@@ -163,7 +186,7 @@ export class Tester {
 
     // Start a background compilation if precompile mode is active
     // and this is a compiled language.
-    if (mode.precompile) {
+    if (this._executionOptions.precompile) {
       CompilerFactory.fromSourcefile(module)?.compileAsync(module);
     }
   } // constructor
@@ -223,9 +246,17 @@ export class Tester {
       toolVersion: getToolVersion(),
       env: {
         options: structuredClone(this._options),
+        executionOptions: structuredClone(this._executionOptions),
         function: this._function,
         validators: structuredClone(this._validators),
-        transformers: getTransformers(this._program, this._function),
+        transformers: CompanionManager.getTransformers(
+          this._program,
+          this._function
+        ),
+        userGenerators: CompanionManager.getUserGenerators(
+          this._program,
+          this._function
+        ),
       },
       stopReason: FuzzStopReason.CRASH, // updated later
       stats: {
@@ -247,6 +278,7 @@ export class Tester {
           passedTests: 0, // updated later
           erroredTests: 0, // updated later
           inputsSkipped: 0, // updated later
+          inputsInterrupted: 0, // updated later
           failedTests: 0, // updated later
         },
         outcomes: {
@@ -312,6 +344,20 @@ export class Tester {
               dupeTicks: [],
             },
           },
+          UserInputGenerator: {
+            timers: {
+              gen: 0, // updated below
+              run: 0, // updated later
+              val: 0, // updated later
+              measure: 0, // updated later
+              transform: 0, // updated later
+            },
+            counters: {
+              dupesGenerated: 0, // updated later
+              inputsGenerated: 0, // updated later
+              dupeTicks: [],
+            },
+          },
         },
         measures: {}, // updated later
       },
@@ -355,11 +401,20 @@ export class Tester {
   public get env(): FuzzEnv {
     return {
       options: structuredClone(this._options),
+      executionOptions: structuredClone(this._executionOptions),
       function: this._function,
       validators: structuredClone(this._validators),
       transformers: structuredClone(this._transformers),
+      userGenerators: structuredClone(this._userGenerators),
     };
   } // property: get env
+
+  /**
+   * Returns the current execution options
+   */
+  public get executionOptions(): FuzzExecutionOptions {
+    return structuredClone(this._executionOptions);
+  } // property: get executionOptions
 
   /**
    * Returns the current state
@@ -368,6 +423,7 @@ export class Tester {
     return this._state;
   } // property: get state
 
+  /**
   /**
    * Returns the current module and compiles it if necessary
    */
@@ -383,6 +439,20 @@ export class Tester {
   } // property: get module
 
   /**
+   * Returns the active worker count.
+   */
+  public get workerCount(): number {
+    return 1;
+  } // get: workerCount
+
+  /**
+   * Retrieves the fuzzer engine version.
+   */
+  public get engine(): "v1" {
+    return "v1";
+  } // fn: engine
+
+  /**
    * Runs the tester and returns its results.
    *
    * @param `injectTests` tests to inject
@@ -395,18 +465,22 @@ export class Tester {
   public async test(
     injectTests: FuzzPinnedTest[] = [],
     mode: FuzzMode = { gen: true },
-    updateFn?: FuzzStatusUpdater,
-    cancelFn?: () => boolean,
+    observer?: FuzzStatusObserver,
+    cancelFn: () => boolean = () => false,
     onResultFn?: FuzzResultCallback
   ): Promise<FuzzTestResults> {
     let result: FuzzTestResults | undefined;
     try {
-      const run = this._run(injectTests, mode, updateFn, cancelFn, onResultFn);
+      const run = this._run(injectTests, mode, observer, cancelFn, onResultFn);
       while (!result) {
         result = (await run.next()).value;
       }
       return result;
     } catch (e: unknown) {
+      if (cancelFn()) {
+        this._results.stopReason = FuzzStopReason.PAUSE;
+        return this._results;
+      }
       if (this._state === "running") {
         this._state = "crashed";
       }
@@ -419,7 +493,7 @@ export class Tester {
    *
    * @param `injectTests` tests to inject
    * @param `mode` tester mode
-   * @param `updateFn` called to report status updates
+   * @param `observer` status observer
    * @param `cancelFn` called to check cancel status
    * @param `onResultFn` called for each test result produced
    * @returns test results
@@ -427,8 +501,8 @@ export class Tester {
   protected async *_run(
     injectTests: FuzzPinnedTest[] = [],
     mode: FuzzMode = { gen: true },
-    updateFn?: FuzzStatusUpdater,
-    cancelFn?: () => boolean,
+    observer?: FuzzStatusObserver,
+    cancelFn: () => boolean = () => false,
     onResultFn?: FuzzResultCallback
   ): AsyncGenerator<
     FuzzTestResults | undefined,
@@ -443,6 +517,12 @@ export class Tester {
     }
     this._results.stats.counters.testingRuns++;
 
+    const intervalMs =
+      typeof observer?.granularity === "number" && observer.granularity > 0
+        ? observer.granularity
+        : 0;
+    let lastClientUpdateTimestamp = 0;
+    let lastPendingPayload: FuzzBusyStatusMessage | undefined = undefined;
     let lastUpdateTimestamp = 0;
     let periodicTimer: ReturnType<typeof setInterval> | undefined = undefined;
 
@@ -452,8 +532,29 @@ export class Tester {
         clearInterval(periodicTimer);
         periodicTimer = undefined;
       }
-      if (updateFn) {
-        updateFn({ ...payload });
+      if (observer) {
+        const isMilestone =
+          payload.type === "compiling" ||
+          payload.type === "instrumenting" ||
+          payload.type === "testing-complete";
+        const now = performance.now();
+        if (isMilestone) {
+          if (lastPendingPayload) {
+            observer.update({ ...lastPendingPayload });
+            lastPendingPayload = undefined;
+          }
+          lastClientUpdateTimestamp = now;
+          observer.update({ ...payload });
+        } else if (
+          intervalMs <= 0 ||
+          now - lastClientUpdateTimestamp >= intervalMs
+        ) {
+          lastPendingPayload = undefined;
+          lastClientUpdateTimestamp = now;
+          observer.update({ ...payload });
+        } else {
+          lastPendingPayload = payload;
+        }
       }
     };
     const runStats: CurrentRunStats = {
@@ -466,6 +567,7 @@ export class Tester {
         failedTests: 0, // number of failed tests encountered so far
         passedTests: 0, // number of passed tests encountered so far
         inputsSkipped: 0, // number of skipped tests so far
+        inputsInterrupted: 0, // number of in-flight tests interrupted so far
       },
       outcomes: {
         total: 0,
@@ -515,19 +617,25 @@ export class Tester {
     // Note: Python is currently instrumented in PythonRunnerHost
     // Assumes: put, transformers, & validators are in the same module
     const instrumentTime = performance.now(); // start time: instrument
-    const targetMod = this._lastCompiler
-      ? Instrumenter.prepareInstrumentedTree(
-          mod,
-          this._lastCompiler.getCompiledDependencies(),
-          this._measures,
-          this._lastCompiler.options.tmpDir,
-          updateFn
-        )
-      : mod;
+    const targetMod =
+      this._lastCompiler instanceof CompilerFactory.TypescriptCompiler
+        ? Instrumenter.prepareInstrumentedTree(
+            mod,
+            this._lastCompiler.getCompiledDependencies(),
+            this._measures,
+            this._lastCompiler.options.tmpDir,
+            update
+          )
+        : mod;
     this._results.stats.timers.instrument = performance.now() - instrumentTime;
 
     // Build a test runner for executing tests
-    const runner = RunnerFactory(this.env, targetMod, this._function.getName());
+    const runner = RunnerFactory(
+      this.env,
+      targetMod,
+      this._function.getName(),
+      { acceptsStaticCoverage: true }
+    );
     await runner.onRunStart();
 
     // Build a test runner for executing transformers, if any are present and enabled
@@ -542,13 +650,44 @@ export class Tester {
       await transformRunner.onRunStart();
     }
 
+    // Build a test runner for executing user generators, if any are present and enabled
+    let userGenRunner: ReturnType<typeof RunnerFactory> | undefined;
+    if (
+      this.env.options.generators.UserInputGenerator?.enabled &&
+      this.env.userGenerators.length
+    ) {
+      userGenRunner = RunnerFactory(
+        this.env,
+        targetMod,
+        this.env.userGenerators[0].name
+      );
+      await userGenRunner.onRunStart();
+    }
+
     // Indicate the start of the run for the composite input generator
     this._compositeInputGenerator.onRunStart(
       !!mode.gen,
       injectTests,
       transformRunner,
-      this._options.fnTimeout,
-      this._options.maxDupeInputs
+      this._options,
+      userGenRunner
+    );
+
+    this._compositeInputGenerator.cancelFn = () => {
+      if (cancelFn()) return true;
+      if (this._options.suiteTimeout > 0 && runStats.timers.startGenTime > 0) {
+        if (
+          performance.now() - runStats.timers.startGenTime >=
+          this._options.suiteTimeout
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    this._trackProvenance = Boolean(
+      process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
     );
 
     // Build runners for the property validators
@@ -561,11 +700,14 @@ export class Tester {
 
     // Connect the measures to the runners. Measures that source their data
     // from runners (e.g., Python or TypeScript coverage) need them before the first test.
-    const runners = [runner, transformRunner, ...propRunners].filter(
-      (r): r is AbstractRunner => r !== undefined
-    );
+    const runners = [
+      runner,
+      transformRunner,
+      userGenRunner,
+      ...propRunners,
+    ].filter((r): r is AbstractRunner => r !== undefined);
     this._measures.forEach((m) => {
-      m.onRunStart(runners);
+      m.onRunStart(runners, this.env);
     });
 
     // Injected tests lookup map
@@ -578,6 +720,7 @@ export class Tester {
 
     const checkPeriodicUpdate = () => {
       if (
+        observer?.heartbeat &&
         this._state === "running" &&
         performance.now() - lastUpdateTimestamp >= 100
       ) {
@@ -593,7 +736,7 @@ export class Tester {
           this._compositeInputGenerator.nextable() !== false,
           stillInjecting,
           injectTests.length,
-          !!cancelFn && cancelFn(),
+          cancelFn(),
           runStats,
           !!mode.gen,
           this._fuzzerFocus.mode
@@ -606,11 +749,14 @@ export class Tester {
       }
     };
 
-    periodicTimer = setInterval(checkPeriodicUpdate, 50);
+    if (observer?.heartbeat) {
+      periodicTimer = setInterval(checkPeriodicUpdate, 50);
+    }
 
     try {
       // Main test loop
       while (true) {
+        stillInjecting = runStats.counters.inputsInjected < injectTests.length;
         this._state = "running";
         checkPeriodicUpdate();
         runStats.counters.inputsGenerated =
@@ -626,7 +772,7 @@ export class Tester {
           this._compositeInputGenerator.nextable() !== false,
           stillInjecting,
           injectTests.length,
-          !!cancelFn && cancelFn(),
+          cancelFn(),
           runStats,
           !!mode.gen,
           this._fuzzerFocus.mode
@@ -656,6 +802,8 @@ export class Tester {
             runStats.counters.passedTests;
           this._results.stats.counters.inputsSkipped +=
             runStats.counters.inputsSkipped;
+          this._results.stats.counters.inputsInterrupted +=
+            runStats.counters.inputsInterrupted;
           this._results.stats.counters.failedTests +=
             runStats.counters.failedTests;
 
@@ -698,14 +846,16 @@ export class Tester {
             [
               runner.onRunEnd(),
               transformRunner?.onRunEnd(),
+              userGenRunner?.onRunEnd(),
               ...propRunners.map((p) => p.onRunEnd()),
             ].filter((e) => e !== undefined)
           );
 
           update({
             type: "testing-complete",
-            cancelled: Boolean(cancelFn && cancelFn()),
+            cancelled: cancelFn(),
             pct: 100,
+            stats: runStats,
           });
 
           this._state = "paused";
@@ -760,33 +910,54 @@ export class Tester {
           runStats.timers.startGenTime = startGenTime;
         }
 
-        if (this._compositeInputGenerator.nextable() === "soon") {
-          const remainingTimeout =
-            this._options.suiteTimeout > 0 && runStats.timers.startGenTime > 0
-              ? Math.max(
-                  0,
-                  this._options.suiteTimeout -
-                    (performance.now() - runStats.timers.startGenTime)
-                )
-              : undefined;
-          update({
-            type: "waiting-for-generator",
-            pendingGenerators:
-              this._compositeInputGenerator.getPendingGeneratorNames(),
-            stats: runStats,
-            pct: typeof stopCondition === "number" ? stopCondition : 0,
-          });
-          await this._compositeInputGenerator.waitForNextInput(
-            remainingTimeout
-          );
-        }
+        const getEffectiveCancelFn = (): (() => boolean) => {
+          return () => !stillInjecting && cancelFn();
+        };
 
-        if (
-          this._compositeInputGenerator.nextable() !== "now" &&
-          this._compositeInputGenerator.nextable() !== "now!" &&
-          !stillInjecting
-        ) {
-          continue;
+        if (this._interruptedQueue.length === 0) {
+          if (this._compositeInputGenerator.nextable() === "soon") {
+            const remainingTimeout =
+              this._options.suiteTimeout > 0 && runStats.timers.startGenTime > 0
+                ? Math.max(
+                    0,
+                    this._options.suiteTimeout -
+                      (performance.now() - runStats.timers.startGenTime)
+                  )
+                : undefined;
+
+            if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+              continue;
+            }
+
+            const waitTimer = setTimeout(() => {
+              update({
+                type: "waiting-for-generator",
+                pendingGenerators:
+                  this._compositeInputGenerator.getPendingGeneratorNames(),
+                stats: runStats,
+                pct: typeof stopCondition === "number" ? stopCondition : 0,
+              });
+            }, 200);
+            try {
+              await this._compositeInputGenerator.waitForNextInput(
+                remainingTimeout
+              );
+            } catch (e: unknown) {
+              this._state = "crashed";
+              this._results.stopReason = FuzzStopReason.CRASH;
+              throw e;
+            } finally {
+              clearTimeout(waitTimer);
+            }
+          }
+
+          if (
+            this._compositeInputGenerator.nextable() !== "now" &&
+            this._compositeInputGenerator.nextable() !== "now!" &&
+            !stillInjecting
+          ) {
+            continue;
+          }
         }
 
         const getRemainingSuiteTime = (): number => {
@@ -800,18 +971,25 @@ export class Tester {
             : Infinity;
         };
 
-        const getEffectiveCancelFn = (): (() => boolean) | undefined => {
-          if (!cancelFn) return undefined;
-          return () => !stillInjecting && cancelFn();
-        };
-
-        if (transformRunner) {
+        if (this._interruptedQueue.length > 0) {
+          result.inputGenerated = this._interruptedQueue.shift()!;
+          if (runStats.counters.inputsInterrupted > 0) {
+            runStats.counters.inputsInterrupted--;
+          } else if (this._results.stats.counters.inputsInterrupted > 0) {
+            this._results.stats.counters.inputsInterrupted--;
+          }
+        } else if (transformRunner) {
           let transformedInput: TransformedInputAndSource;
           try {
             transformedInput =
               await this._compositeInputGenerator.nextTransformed();
-          } catch {
-            continue; // stopReason checked at top of loop
+          } catch (e: unknown) {
+            if (e instanceof GeneratorExhaustedError) {
+              continue; // stopReason checked at top of loop
+            }
+            this._state = "crashed";
+            this._results.stopReason = FuzzStopReason.CRASH;
+            throw e;
           }
           result.inputGenerated = transformedInput;
 
@@ -852,8 +1030,13 @@ export class Tester {
         } else {
           try {
             result.inputGenerated = this._compositeInputGenerator.next();
-          } catch {
-            continue; // stopReason checked at top of loop
+          } catch (e: unknown) {
+            if (e instanceof GeneratorExhaustedError) {
+              continue; // stopReason checked at top of loop
+            }
+            this._state = "crashed";
+            this._results.stopReason = FuzzStopReason.CRASH;
+            throw e;
           }
         }
         result.timers.gen = performance.now() - startGenTime; // total time: input generation
@@ -915,6 +1098,14 @@ export class Tester {
           isCancelled: Boolean(cancelFn && cancelFn()),
         });
 
+        const provenance =
+          this._trackProvenance && result.inputGenerated
+            ? resolveFullProvenance(
+                result.inputGenerated.source,
+                this._leaderboardProvenance
+              )
+            : undefined;
+
         // Call the PUT via its runner
         if (!result.skipped && result.harnessErrors.length === 0) {
           const startRunTime = performance.now(); // start timer
@@ -924,13 +1115,17 @@ export class Tester {
               () =>
                 runner.run(
                   result.input.map((e) => e.value),
-                  Math.max(this._options.fnTimeout, 0)
+                  Math.max(this._options.fnTimeout, 0),
+                  undefined,
+                  provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
                 ),
               getRemainingSuiteTime(),
               getEffectiveCancelFn()
             );
           } catch (e: unknown) {
             if (isError(e) && e.message === "runnerInterrupted") {
+              runStats.counters.inputsInterrupted++;
+              this._interruptedQueue.push(result.inputGenerated);
               continue;
             }
 
@@ -1034,6 +1229,8 @@ export class Tester {
                 );
               } catch (e: unknown) {
                 if (isError(e) && e.message === "runnerInterrupted") {
+                  runStats.counters.inputsInterrupted++;
+                  this._interruptedQueue.push(result.inputGenerated);
                   continue;
                 }
                 throw e;
@@ -1159,6 +1356,7 @@ export class Tester {
               RandomInputGenerator: { enabled: false },
               MutationInputGenerator: { enabled: true },
               AiInputGenerator: { enabled: false },
+              UserInputGenerator: { enabled: false },
             };
           }
         }
@@ -1220,8 +1418,21 @@ export class Tester {
           result.interestingReasons =
             this._compositeInputGenerator.onInputFeedback(
               measurements,
-              result.timers.run + result.timers.gen
+              result.timers.run + result.timers.gen,
+              result.inputGenerated
             );
+
+          if (
+            this._trackProvenance &&
+            result.interestingReasons &&
+            result.interestingReasons.length > 0 &&
+            provenance
+          ) {
+            this._leaderboardProvenance.set(
+              result.inputGenerated.tick,
+              provenance
+            );
+          }
 
           // Measurement stats
           const measureTime = performance.now() - startMeasureTime;
@@ -1232,7 +1443,7 @@ export class Tester {
         }
 
         // Store the result for this iteration
-        const retention = this._options.outputResults ?? "all";
+        const retention = this._executionOptions.outputResults;
         const shouldRetain =
           retention === "all" ||
           Boolean(result.inputGenerated?.injected) ||
@@ -1250,6 +1461,8 @@ export class Tester {
         yield undefined;
       } // for: Main test loop
     } finally {
+      this._leaderboardProvenance.clear();
+      this._trackProvenance = false;
       this._fuzzerFocus = deepFreeze({ mode: "gen" });
       if (this._savedGeneratorOptions) {
         this._compositeInputGenerator.options = this._savedGeneratorOptions;
@@ -1319,19 +1532,24 @@ const _checkStopCondition = (
   }
 
   // End testing if we exceed the maximum number of tests
-  const executedNonInjected = gen
-    ? stats.counters.inputsGenerated -
+  if (gen && options.maxTests > 0) {
+    const executedNonInjected =
+      stats.counters.inputsGenerated -
       stats.counters.dupesGenerated -
-      stats.counters.inputsSkipped
-    : 0;
-  const totalInputsCount = stats.counters.inputsInjected + executedNonInjected;
-  const targetCount = injectCount + (gen ? options.maxTests : 0);
+      stats.counters.inputsSkipped;
+    const totalInputsCount =
+      stats.counters.inputsInjected + executedNonInjected;
+    const targetCount = injectCount + options.maxTests;
 
-  if (totalInputsCount >= targetCount) {
-    return FuzzStopReason.MAXTESTS;
-  }
-  if (targetCount > 0) {
-    const testsPct = totalInputsCount / targetCount;
+    if (totalInputsCount >= targetCount) {
+      return FuzzStopReason.MAXTESTS;
+    }
+    if (targetCount > 0) {
+      const testsPct = totalInputsCount / targetCount;
+      if (testsPct > maxPct) maxPct = testsPct;
+    }
+  } else if (!gen && injectCount > 0) {
+    const testsPct = stats.counters.inputsInjected / injectCount;
     if (testsPct > maxPct) maxPct = testsPct;
   }
 
@@ -1360,11 +1578,3 @@ const _checkStopCondition = (
   // No stop condition found; return pct complete
   return Math.max(0, Math.floor(maxPct * 100));
 }; // fn: _checkStopCondition()
-
-export * from "./analysis/typescript/TypescriptProgram";
-export * from "./analysis/FunctionDef";
-export * from "./analysis/ArgDef";
-export * from "./analysis/Types";
-export * from "./analysis/Util";
-export * from "./Types";
-export * from "./Util";

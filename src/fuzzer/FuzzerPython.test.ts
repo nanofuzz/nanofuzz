@@ -1,7 +1,7 @@
-import { Tester } from "./Fuzzer";
+import { FuzzerFactory } from "./FuzzerFactory";
 import { intOptions, initParser } from "./FuzzerTestHelper";
 import * as ValueMapper from "./mappers/ValueMapper";
-import { FuzzPinnedTest, FuzzTestResult } from "./Types";
+import { FuzzPinnedTest, FuzzStopReason, FuzzTestResult } from "./Types";
 
 describe("fuzzer: python targets", () => {
   beforeAll(async () => {
@@ -10,7 +10,7 @@ describe("fuzzer: python targets", () => {
 
   it("Python string input and property test", async () => {
     const results: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "greeting",
       {
@@ -63,19 +63,37 @@ describe("fuzzer: python targets", () => {
   });
 
   it("Python timeouts", async () => {
-    const fuzzResult = await new Tester(
+    const pinned: FuzzPinnedTest[] = [
+      {
+        input: [{ name: "n", offset: 0, value: 0, origin: { type: "user" } }],
+        output: [],
+        pinned: true,
+      },
+      {
+        input: [{ name: "n", offset: 0, value: 1, origin: { type: "user" } }],
+        output: [],
+        pinned: true,
+      },
+    ];
+
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "timeouts",
-      intOptions
-    ).test();
+      {
+        ...intOptions,
+        maxTests: 2,
+        fnTimeout: 100,
+        suiteTimeout: 2000,
+      }
+    ).test(pinned, {});
 
-    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
-    expect(fuzzResult.stats.outcomes.oracles.heuristic.pass).toBeGreaterThan(0);
-    expect(fuzzResult.stats.outcomes.timeouts).toBeGreaterThan(0);
+    expect(fuzzResult.stats.outcomes.total).toBe(2);
+    expect(fuzzResult.stats.outcomes.oracles.heuristic.pass).toBe(1);
+    expect(fuzzResult.stats.outcomes.timeouts).toBe(1);
   });
 
   it("Python exceptions", async () => {
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "throws",
       intOptions
@@ -87,21 +105,18 @@ describe("fuzzer: python targets", () => {
   });
 
   it("Python valid target in invalid file", async () => {
-    const fuzzResult = await new Tester(
-      "./test_fixtures/Fuzzer.testfixtures2.py",
-      "valid",
-      intOptions
-    ).test();
-
-    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
-    expect(fuzzResult.stats.outcomes.exceptions).toEqual(
-      fuzzResult.stats.outcomes.total
-    );
+    await expectAsync(
+      FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures2.py",
+        "valid",
+        intOptions
+      ).test()
+    ).toBeRejectedWithError(/invalid syntax/);
   });
 
   it("Python invalid target in invalid file", async () => {
     expect(() => {
-      new Tester(
+      FuzzerFactory(
         "./test_fixtures/Fuzzer.testfixtures2.py",
         "invalid",
         intOptions
@@ -110,7 +125,7 @@ describe("fuzzer: python targets", () => {
   });
 
   it("Issue #301 (Python) include object members if value is `None`", async () => {
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "issue301",
       intOptions
@@ -138,7 +153,7 @@ describe("fuzzer: python targets", () => {
 
   it("Python assume statement (skipped tests)", async () => {
     const skips: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "with_assume",
       {
@@ -161,7 +176,7 @@ describe("fuzzer: python targets", () => {
   it("Python transformer input transformation, skips, and null return", async () => {
     const skips: FuzzTestResult[] = [];
     const passed: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "py_transformed",
       intOptions
@@ -224,13 +239,11 @@ describe("fuzzer: python targets", () => {
     };
 
     const results: FuzzTestResult[] = [];
-    await new Tester(
+    await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "py_transformed",
       { ...intOptions, maxTests: 0 }
-    ).test([injectedInput], { gen: true }, undefined, undefined, (r) =>
-      results.push(r)
-    );
+    ).test([injectedInput], {}, undefined, undefined, (r) => results.push(r));
 
     expect(results.length).toBe(1);
     const injectedResult = results[0];
@@ -250,7 +263,7 @@ describe("fuzzer: python targets", () => {
 
   it("Python transformer exception", async () => {
     const results: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "py_transformed_exception",
       intOptions
@@ -269,7 +282,7 @@ describe("fuzzer: python targets", () => {
 
   it("Python transformer timeout", async () => {
     const results: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "py_transformed_timeout",
       {
@@ -289,9 +302,130 @@ describe("fuzzer: python targets", () => {
     });
   });
 
+  it("Python UserInputGenerator generation, origin tagging, and execution", async () => {
+    const results: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.py",
+      "py_user_gen",
+      {
+        ...intOptions,
+        maxTests: 20,
+        generators: {
+          RandomInputGenerator: { enabled: false },
+          MutationInputGenerator: { enabled: false },
+          AiInputGenerator: { enabled: false },
+          UserInputGenerator: { enabled: true },
+        },
+      }
+    ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+    expect(fuzzResult.stats.outcomes.total).toBe(20);
+    expect(fuzzResult.stats.outcomes.categories.ok).toBe(20);
+    expect(fuzzResult.stopReason).toBe(FuzzStopReason.MAXTESTS);
+
+    results.forEach((r) => {
+      expect(r.input[0].origin.type).toBe("generator");
+      if (r.input[0].origin.type === "generator") {
+        expect(r.input[0].origin.generator).toBe("UserInputGenerator");
+      }
+      expect<unknown>(r.input[1].value).toBe("custom");
+      expect<unknown>(r.output[0].value).toBe(`custom:${r.input[0].value}`);
+    });
+
+    const covStats = await fuzzResult.stats.measures.CodeCoverageMeasure?.();
+    expect(covStats).toBeDefined();
+    if (covStats && covStats.files.length) {
+      const fileStats = covStats.files[0];
+      const coveredFnNames = Object.keys(fileStats.fileMap.f).map(
+        (idx) => fileStats.fileMap.fnMap[idx]?.name
+      );
+      expect(coveredFnNames).toContain("py_user_gen");
+      expect(
+        coveredFnNames.some(
+          (name) => name && name.includes("py_user_genGenerator")
+        )
+      ).toBeTrue();
+    }
+  });
+
+  it("Python UserInputGenerator exhaustion", async () => {
+    const results: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.py",
+      "py_user_gen_finite",
+      {
+        ...intOptions,
+        maxTests: 50,
+        generators: {
+          RandomInputGenerator: { enabled: false },
+          MutationInputGenerator: { enabled: false },
+          AiInputGenerator: { enabled: false },
+          UserInputGenerator: { enabled: true },
+        },
+      }
+    ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+    expect(results.length).toBe(3);
+    expect(fuzzResult.stopReason).toBe("noMoreInputs");
+  });
+
+  it("Python UserInputGenerator exception stops testing with crash", async () => {
+    let caughtError: unknown;
+    try {
+      await FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures.py",
+        "py_user_gen_exception",
+        {
+          ...intOptions,
+          maxTests: 10,
+          generators: {
+            RandomInputGenerator: { enabled: false },
+            MutationInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: true },
+          },
+        }
+      ).test([], { gen: true });
+    } catch (e: unknown) {
+      caughtError = e;
+    }
+
+    expect(caughtError instanceof Error).toBeTrue();
+    if (caughtError instanceof Error) {
+      expect(caughtError.message).toContain("Python user generator error");
+    }
+  });
+
+  it("Python UserInputGenerator UnsatisfiedAssumption crashes", async () => {
+    let caughtError: unknown;
+    try {
+      await FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures.py",
+        "py_user_gen_assumption",
+        {
+          ...intOptions,
+          maxTests: 10,
+          generators: {
+            RandomInputGenerator: { enabled: false },
+            MutationInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: true },
+          },
+        }
+      ).test([], { gen: true });
+    } catch (e: unknown) {
+      caughtError = e;
+    }
+
+    expect(caughtError instanceof Error).toBeTrue();
+    if (caughtError instanceof Error) {
+      expect(caughtError.message).toContain("UnsatisfiedAssumption");
+    }
+  });
+
   it("Python async fuzz target with property validator and coverage", async () => {
     const results: FuzzTestResult[] = [];
-    const fuzzResult = await new Tester(
+    const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.py",
       "async_greeting",
       {
@@ -328,5 +462,38 @@ describe("fuzzer: python targets", () => {
         )
       ).toBeTrue();
     }
+  });
+
+  it("Python BigInt target with property validator and pin", async () => {
+    const results: FuzzTestResult[] = [];
+    const pinned: FuzzPinnedTest = {
+      input: [
+        {
+          name: "n",
+          offset: 0,
+          value: 42n,
+          origin: { type: "user" },
+        },
+      ],
+      output: [],
+      pinned: true,
+    };
+    const fuzzResult = await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.py",
+      "test_bigint_target",
+      {
+        ...intOptions,
+        useProperty: true,
+        maxTests: 10,
+      }
+    ).test([pinned], { gen: true }, undefined, undefined, (r) =>
+      results.push(r)
+    );
+
+    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+    expect(results.length).toBeGreaterThan(0);
+    const pinnedRes = results.find((r) => Number(r.input[0].value) === 42);
+    expect(pinnedRes).toBeDefined();
+    expect(pinnedRes?.exception).toBeTrue();
   });
 });

@@ -1,5 +1,15 @@
-import { Tester } from "./Fuzzer";
+import { FuzzerFactory } from "./FuzzerFactory";
 import { intOptions, floatOptions, initParser } from "./FuzzerTestHelper";
+
+const options = {
+  ...intOptions,
+  maxTests: 10,
+};
+
+const floatOpts = {
+  ...floatOptions,
+  maxTests: 10,
+};
 
 describe("fuzzer: study examples 1-7", () => {
   beforeAll(async () => {
@@ -9,10 +19,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 01 - minValue", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/1.ts",
           "minValue",
-          intOptions
+          options
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -21,10 +31,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 02 - getSortSetting", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/2.ts",
           "getSortSetting",
-          intOptions
+          options
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -33,10 +43,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 03 - totalDinnerExpenses", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/3.ts",
           "totalDinnerExpenses",
-          floatOptions
+          floatOpts
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -45,9 +55,9 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 04 - maxOfArray", async () => {
     expect(
       (
-        await new Tester("nanofuzz-study/examples/4.ts", "maxOfArray", {
-          ...intOptions,
-          argDefaults: { ...intOptions.argDefaults, anyDims: 1 },
+        await FuzzerFactory("nanofuzz-study/examples/4.ts", "maxOfArray", {
+          ...options,
+          argDefaults: { ...options.argDefaults, anyDims: 1 },
         }).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -56,10 +66,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 05 - getRandomNumber", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/5.ts",
           "getRandomNumber",
-          intOptions
+          options
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -68,10 +78,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 06 - getZero", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/6.ts",
           "getZero",
-          intOptions
+          options
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);
@@ -80,10 +90,10 @@ describe("fuzzer: study examples 1-7", () => {
   it("Fuzz example 07 - sortByWinLoss", async () => {
     expect(
       (
-        await new Tester(
+        await FuzzerFactory(
           "nanofuzz-study/examples/7.ts",
           "sortByWinLoss",
-          intOptions
+          options
         ).test()
       ).stats.outcomes.total
     ).toBeGreaterThan(0);

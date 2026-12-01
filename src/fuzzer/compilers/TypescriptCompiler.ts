@@ -16,17 +16,14 @@ import { Worker } from "worker_threads";
 import path from "node:path";
 import os from "node:os";
 import * as JSONN from "../../Jsonn";
-import {
-  FuzzStatusUpdater,
-  TypescriptCompilerError,
-  VmGlobals,
-} from "../Types";
+import { FuzzStatusUpdater, VmGlobals } from "../Types";
 import * as ts from "typescript";
 import { findInAncestor } from "../Util";
 import {
   CompilerStaleness,
   CompilerMessageToWorker,
   CompilerMessageFromWorker,
+  TypescriptCompilerError,
 } from "./Types";
 
 // Global list of compilations by entrypoint module
@@ -165,7 +162,7 @@ export class TypescriptCompiler {
   /**
    * Compile the TypeScript file
    */
-  public compileSync(updateFn: FuzzStatusUpdater): string {
+  public compileSync(updateFn: FuzzStatusUpdater = () => {}): string {
     // Determine options using the module path
     this._options = structuredClone(defaultOptions);
     this._determineOptions();
@@ -264,7 +261,7 @@ export class TypescriptCompiler {
     }
 
     // Update the list of compilations
-    if (!(this._moduleFile in _compilationsByModule) && !hookException) {
+    if (!hookException) {
       _compilationsByModule[this._moduleFile] = localCompilations;
     }
 
@@ -375,7 +372,10 @@ export class TypescriptCompiler {
    * @param `module` node module
    * @param `updateFn` function for client status updates
    */
-  protected _tsc(module: NodeJS.Module, updateFn: FuzzStatusUpdater): void {
+  protected _tsc(
+    module: NodeJS.Module,
+    updateFn: FuzzStatusUpdater = () => {}
+  ): void {
     let exitCode = 0;
 
     // Determine the compiled name of the module
@@ -513,6 +513,18 @@ export class TypescriptCompiler {
       this._getCompilationRecordFilename(module.filename),
       JSON.stringify(this._newCompilationRecord(module.filename))
     );
+
+    // Append rewire accessor to compiled JavaScript to support testing unexported functions
+    if (fs.existsSync(jsname)) {
+      const cleanSrc = fs.readFileSync(jsname, "utf8");
+      if (!cleanSrc.includes("__nanofuzz_get__")) {
+        fs.writeFileSync(
+          jsname,
+          TypescriptCompiler.appendRewireAccessor(cleanSrc),
+          "utf8"
+        );
+      }
+    }
   } // fn: _tsc
 
   /**
@@ -599,6 +611,15 @@ export class TypescriptCompiler {
       module: module,
       global: globals,
       root: globals,
+      process: process,
+      console: console,
+      Buffer: Buffer,
+      setTimeout: setTimeout,
+      clearTimeout: clearTimeout,
+      setInterval: setInterval,
+      clearInterval: clearInterval,
+      setImmediate: setImmediate,
+      clearImmediate: clearImmediate,
     };
     vm.runInNewContext(src, context, {
       filename: jsname,
@@ -822,6 +843,9 @@ export class TypescriptCompiler {
    * Clears compilation temp files
    */
   public static clean(tmpDir: string = defaultOptions.tmpDir): void {
+    for (const key of Object.keys(_compilationsByModule)) {
+      delete _compilationsByModule[key];
+    }
     if (fs.existsSync(tmpDir)) {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -866,6 +890,36 @@ export class TypescriptCompiler {
     }
     return result.outputText;
   } // fn: compileInMemory
+
+  /**
+   * Appends the __nanofuzz_get__ accessor to compiled JavaScript so the test
+   * runner host can access unexported module-level functions and symbols.
+   *
+   * @param jsSource JavaScript source code
+   * @returns transformed JavaScript code with __nanofuzz_get__ attached
+   */
+  public static appendRewireAccessor(jsSource: string): string {
+    if (jsSource.includes("__nanofuzz_get__")) {
+      return jsSource;
+    }
+    const rewireSnippet = [
+      "",
+      "/* NaNofuzz: accessor for unexported module symbols */",
+      "/* istanbul ignore next */",
+      'if (typeof module !== "undefined" && module.exports) {',
+      "  try {",
+      "    module.exports.__nanofuzz_get__ = function (name) {",
+      "      return eval(name);",
+      "    };",
+      "  } catch (_e) {",
+      "    /* Ignore if module.exports is frozen */",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+
+    return `${jsSource}\n${rewireSnippet}`;
+  } // fn: appendRewireAccessor
 } // class: TypeScriptCompiler
 
 /**

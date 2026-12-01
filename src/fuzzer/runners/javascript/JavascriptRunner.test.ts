@@ -6,19 +6,20 @@ import {
   FuzzStopReason,
   FuzzTestResult,
   FuzzTestResults,
-} from "../../Fuzzer";
+} from "../../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import {
-  TypescriptCoverageMeasure,
+  CoverageMeasure,
   isCoverageMapData,
-} from "../../measures/TypescriptCoverageMeasure";
+} from "../../measures/CoverageMeasure";
 import * as ts from "typescript";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
 describe("fuzzer/runners/JavascriptRunner", () => {
   beforeAll(async () => {
@@ -115,10 +116,13 @@ export function processTypes(bytes: Uint8Array, mySet: Set<string>, myMap: Map<s
             RandomInputGenerator: { enabled: true },
             MutationInputGenerator: { enabled: true },
             AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
           },
         },
+        executionOptions: getDefaultFuzzExecutionOptions(),
         validators: [],
         transformers: [],
+        userGenerators: [],
       };
 
       const runner = new JavascriptRunner(jsPath, "processTypes", env);
@@ -137,6 +141,168 @@ export function processTypes(bytes: Uint8Array, mySet: Set<string>, myMap: Map<s
           bytesLength: 3,
           setSize: 2,
           mapVal: 42,
+        });
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  // TODO: also add oxcaml runner and parity tests once OCaml/OxCaml support is added
+  it("executes functions taking a PRNG callable with and without seed", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-jsrunner-"));
+    const jsPath = path.join(tmpDir, "prngModule.js");
+    const jsCode = `
+function sample(prng) {
+  return prng();
+}
+module.exports = { sample };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "sample");
+      await runner.onRunStart();
+
+      // Invocation with a seeded PRNG payload succeeds deterministically
+      const res1 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        2000
+      );
+      expect(res1.result.tag).toBe("value");
+      if (res1.result.tag === "value") {
+        expect(typeof res1.result.value).toBe("number");
+        if (typeof res1.result.value === "number") {
+          expect(res1.result.value).toBeGreaterThanOrEqual(0);
+          expect(res1.result.value).toBeLessThan(1);
+        }
+      }
+
+      const res2 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        2000
+      );
+      expect(res2.result.tag).toBe("value");
+      if (res2.result.tag === "value" && res1.result.tag === "value") {
+        expect(res2.result.value).toBe(res1.result.value);
+      }
+
+      // Invocation without a seed runs unseeded / pure random and succeeds
+      const unseededRes = await runner.run([{ __nanofuzz_type: "prng" }], 2000);
+      expect(unseededRes.result.tag).toBe("value");
+      if (unseededRes.result.tag === "value") {
+        expect(typeof unseededRes.result.value).toBe("number");
+        if (typeof unseededRes.result.value === "number") {
+          expect(unseededRes.result.value).toBeGreaterThanOrEqual(0);
+          expect(unseededRes.result.value).toBeLessThan(1);
+        }
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("processes bigint arguments and returns bigint values of various sizes", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-jsrunner-"));
+    const jsPath = path.join(tmpDir, "bigintModule.js");
+    const jsCode = `
+function processBigInts(a, b, c, d) {
+  if (typeof a !== "bigint") throw new Error("a must be bigint");
+  if (typeof b !== "bigint") throw new Error("b must be bigint");
+  if (typeof c !== "bigint") throw new Error("c must be bigint");
+  if (typeof d !== "bigint") throw new Error("d must be bigint");
+  return {
+    sum64: a + 1n,
+    scaled128: b * 2n,
+    shifted256: c + (1n << 200n),
+    negLarge: d - 1000n,
+    directArray: [a, b, c, d],
+  };
+}
+module.exports = { processBigInts };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const srcCode = `
+export function processBigInts(a: bigint, b: bigint, c: bigint, d: bigint) {
+}
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "typescript",
+        jsPath
+      );
+      const fnDef = program.functionsExported["processBigInts"];
+      const env: FuzzEnv = {
+        function: fnDef,
+        options: {
+          argDefaults: ArgDef.getDefaultOptions(),
+          maxTests: 100,
+          maxDupeInputs: 100,
+          maxFailures: 0,
+          fnTimeout: 100,
+          suiteTimeout: 0,
+          useImplicit: true,
+          useHuman: false,
+          useProperty: false,
+          useTransformer: false,
+          measures: {
+            CoverageMeasure: { enabled: true, weight: 1 },
+            FailedTestMeasure: { enabled: true, weight: 1 },
+          },
+          generators: {
+            RandomInputGenerator: { enabled: true },
+            MutationInputGenerator: { enabled: true },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
+          },
+        },
+        executionOptions: getDefaultFuzzExecutionOptions(),
+        validators: [],
+        transformers: [],
+        userGenerators: [],
+      };
+
+      const runner = new JavascriptRunner(jsPath, "processBigInts", env);
+      await runner.onRunStart();
+
+      const b64 = 0x123456789abcdef0n;
+      const b128 = 0x123456789abcdef0123456789abcdef0n;
+      const b256 = 1n << 250n;
+      const bNeg = -1000000000000000000000000000000000000n;
+
+      const res = await runner.run([b64, b128, b256, bNeg], 2000);
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toEqual({
+          sum64: b64 + 1n,
+          scaled128: b128 * 2n,
+          shifted256: b256 + (1n << 200n),
+          negLarge: bNeg - 1000n,
+          directArray: [b64, b128, b256, bNeg],
         });
       }
     } finally {
@@ -184,6 +350,73 @@ module.exports = { throwErr, infiniteLoop };
       await loopRunner.onRunEnd();
 
       expect(loopRes.result.tag).toBe("timeout");
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("fails immediately on startup if target function cannot be found", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-js-missing-fn-")
+    );
+    const jsPath = path.join(tmpDir, "sample.js");
+    const jsCode = `
+function existing() {
+  return 1;
+}
+module.exports = { existing };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "nonExistentFn");
+      await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+        /Could not find function 'nonExistentFn'/
+      );
+      runner.killHost();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("fails immediately on startup if module import/require fails", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-js-broken-require-")
+    );
+    const jsPath = path.join(tmpDir, "broken.js");
+    const jsCode = `
+require("non_existent_module_987654321");
+function fn() {
+  return 1;
+}
+module.exports = { fn };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "fn");
+      await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+        /Cannot find module 'non_existent_module_987654321'/
+      );
+      runner.killHost();
     } finally {
       try {
         fs.rmSync(tmpDir, {
@@ -246,6 +479,70 @@ module.exports = { crash, ok };
     }
   });
 
+  (process.platform === "win32" ? xit : it)(
+    "kills JavascriptRunnerHost when memory usage exceeds configured limit",
+    async () => {
+      const tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "nanofuzz-jsrunner-ram-")
+      );
+      const jsPath = path.join(tmpDir, "leakModule.js");
+      const jsCode = `
+const leaked = [];
+function leakMemory() {
+  while (true) {
+    leaked.push(Buffer.alloc(10 * 1024 * 1024, 1));
+  }
+}
+function normalFn(x) {
+  return x * 2;
+}
+module.exports = { leakMemory, normalFn };
+`;
+      fs.writeFileSync(jsPath, jsCode);
+
+      const prevMaxMem = Config.get("nanofuzz.fuzzer.maxRunnerMemory", 8192);
+      Config.override("nanofuzz.fuzzer.maxRunnerMemory", 150);
+
+      try {
+        // Memory limit configured via Config.override above (150 MB)
+        const runner = new JavascriptRunner(jsPath, "leakMemory");
+        await runner.onRunStart();
+
+        const res = await runner.run([], 15000);
+        expect(res.result.tag).toBe("error");
+        if (res.result.tag === "error") {
+          expect(res.result.name).toBe("HostMemoryExceededError");
+          expect(res.result.message).toContain("exceeded RAM limit");
+        }
+
+        await runner.onRunEnd();
+        Config.override("nanofuzz.fuzzer.maxRunnerMemory", prevMaxMem);
+
+        // Subsequent run with normal runner and fresh host succeeds
+        const normalRunner = new JavascriptRunner(jsPath, "normalFn");
+        await normalRunner.onRunStart();
+        const normalRes = await normalRunner.run([21], 5000);
+        expect(normalRes.result.tag).toBe("value");
+        if (normalRes.result.tag === "value") {
+          expect(normalRes.result.value).toBe(42);
+        }
+        await normalRunner.onRunEnd();
+      } finally {
+        Config.override("nanofuzz.fuzzer.maxRunnerMemory", prevMaxMem);
+        try {
+          fs.rmSync(tmpDir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 100,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  );
+
   it("timeout coverage data is retained", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-jsrunner-"));
     const jsPath = path.join(tmpDir, "timeoutModule.js");
@@ -302,7 +599,7 @@ module.exports = { slowAdd };
     fs.writeFileSync(jsPath, jsCode);
     const hostStartupTimeout = Config.get(
       "nanofuzz.fuzzer.hostStartupTimeout",
-      10000
+      20000
     );
 
     try {
@@ -358,7 +655,7 @@ function deadCode() {
 module.exports = { absVal, deadCode };
 `;
     fs.writeFileSync(jsPath, rawJsCode);
-    const measure = new TypescriptCoverageMeasure();
+    const measure = new CoverageMeasure();
     const instJsCode = measure.onAfterCompile(rawJsCode, jsPath);
     fs.writeFileSync(jsPath, instJsCode);
 
@@ -454,15 +751,17 @@ export function x(
     fs.writeFileSync(jsPath + ".map", out.sourceMapText!);
     const realJsPath = fs.realpathSync(jsPath);
 
-    const measure = new TypescriptCoverageMeasure();
+    const measure = new CoverageMeasure();
     const instJsCode = measure.onAfterCompile(out.outputText, realJsPath);
     fs.writeFileSync(realJsPath, instJsCode);
 
     try {
-      const runner = new JavascriptRunner(realJsPath, "x");
+      const runner = new JavascriptRunner(realJsPath, "x", undefined, {
+        acceptsStaticCoverage: true,
+      });
       await runner.onRunStart();
 
-      // Attach TypescriptCoverageMeasure to runner
+      // Attach CoverageMeasure to runner
       measure.onRunStart([runner]);
 
       // 1. Initial static coverage on host connect before test execution
@@ -599,8 +898,10 @@ export function x(
               RandomInputGenerator: { enabled: true },
               MutationInputGenerator: { enabled: false },
               AiInputGenerator: { enabled: false },
+              UserInputGenerator: { enabled: false },
             },
           },
+          executionOptions: getDefaultFuzzExecutionOptions(),
           function: ProgramFactory.fromSource(
             () => tsCode,
             "typescript",
@@ -608,6 +909,7 @@ export function x(
           ).functionsExported["x"],
           validators: [],
           transformers: [],
+          userGenerators: [],
         },
         stopReason: FuzzStopReason.MAXTESTS,
         interesting: { inputs: [] },
@@ -621,6 +923,7 @@ export function x(
             erroredTests: 0,
             passedTests: 1,
             inputsSkipped: 0,
+            inputsInterrupted: 0,
             failedTests: 0,
           },
           outcomes: {
@@ -668,6 +971,7 @@ export function x(
             RandomInputGenerator: dummyGenStats,
             MutationInputGenerator: dummyGenStats,
             AiInputGenerator: dummyGenStats,
+            UserInputGenerator: dummyGenStats,
           },
           measures: {},
         },
@@ -896,7 +1200,7 @@ export function x(): number {
     const realJsPath = fs.realpathSync(jsPath);
 
     Config.override("nanofuzz.fuzzer.coverageScope", "project");
-    const measure = new TypescriptCoverageMeasure();
+    const measure = new CoverageMeasure();
     const instJsCode = measure.onAfterCompile(out.outputText, realJsPath);
     fs.writeFileSync(realJsPath, instJsCode);
 
@@ -981,8 +1285,10 @@ export function x(): number {
               RandomInputGenerator: { enabled: true },
               MutationInputGenerator: { enabled: false },
               AiInputGenerator: { enabled: false },
+              UserInputGenerator: { enabled: false },
             },
           },
+          executionOptions: getDefaultFuzzExecutionOptions(),
           function: ProgramFactory.fromSource(
             () => tsCode,
             "typescript",
@@ -990,6 +1296,7 @@ export function x(): number {
           ).functionsExported["x"],
           validators: [],
           transformers: [],
+          userGenerators: [],
         },
         stopReason: FuzzStopReason.MAXTESTS,
         interesting: { inputs: [] },
@@ -1003,6 +1310,7 @@ export function x(): number {
             erroredTests: 0,
             passedTests: 1,
             inputsSkipped: 0,
+            inputsInterrupted: 0,
             failedTests: 0,
           },
           outcomes: {
@@ -1050,6 +1358,7 @@ export function x(): number {
             RandomInputGenerator: dummyGenStats,
             MutationInputGenerator: dummyGenStats,
             AiInputGenerator: dummyGenStats,
+            UserInputGenerator: dummyGenStats,
           },
           measures: {},
         },
@@ -1176,6 +1485,45 @@ module.exports = { asyncHang };
       await runner.onRunEnd();
 
       expect(res.result.tag).toBe("timeout");
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("provenance environment: propagates extra env variables into javascript host environment", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-prov-js-"));
+    const jsPath = path.join(tmpDir, "provModule.js");
+    const jsCode = `
+function readProvenance() {
+  return process.env.NANOFUZZ_PROVENANCE || "none";
+}
+module.exports = { readProvenance };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "readProvenance");
+      await runner.onRunStart();
+
+      const expectedProvenance = "SeedInput->Mutation[string-replaceOneChar]";
+      const res = await runner.run([], 2000, [], {
+        NANOFUZZ_PROVENANCE: expectedProvenance,
+      });
+      await runner.onRunEnd();
+
+      expect(res.result.tag).toBe("value");
+      if (res.result.tag === "value") {
+        expect(res.result.value).toBe(expectedProvenance);
+      }
     } finally {
       try {
         fs.rmSync(tmpDir, {

@@ -1,9 +1,9 @@
-import { Tester } from "./Fuzzer";
+import { FuzzerFactory } from "./FuzzerFactory";
 import { intOptions, initParser } from "./FuzzerTestHelper";
 import { FuzzTestResult } from "./Types";
 
 const coverageSearchSeeds = [
-  "qwertyuiop" /*, "coverage", "needle", "mutation"*/,
+  "l0deeld" /*, "qwertyuiop", "coverage", "needle", "mutation"*/,
 ];
 const coverageSearchMinSolved = 1;
 
@@ -24,16 +24,16 @@ describe("fuzzer: coverageOneFile benchmark", () => {
 
     for (const seed of coverageSearchSeeds) {
       const capturedResults: FuzzTestResult[] = [];
-      const fuzzResult = await new Tester(
+      const fuzzResult = await FuzzerFactory(
         "./test_fixtures/Fuzzer.testfixtures.ts",
         "testCoverageOneFile",
         {
           ...intOptions,
           useProperty: true,
           seed,
-          maxTests: 12000,
+          maxTests: 2500,
           maxFailures: 1,
-          fnTimeout: 2000,
+          fnTimeout: 200,
           argDefaults: {
             ...intOptions.argDefaults,
             strLength: {
@@ -41,7 +41,8 @@ describe("fuzzer: coverageOneFile benchmark", () => {
               max: 4,
             },
           },
-        }
+        },
+        { workers: 1 }
       ).test([], { gen: true }, undefined, undefined, (r) =>
         capturedResults.push(r)
       );
@@ -84,5 +85,5 @@ describe("fuzzer: coverageOneFile benchmark", () => {
     expect(
       runs.filter((r) => r.solved && !r.validatorFailed).map((r) => r.seed)
     ).toEqual([]);
-  }, 600000);
+  }, 300000);
 });

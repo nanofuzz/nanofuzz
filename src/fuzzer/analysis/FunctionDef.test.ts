@@ -25,7 +25,7 @@ const dummyRef: FunctionRef = {
  */
 describe("fuzzer/analysis/typescript/FunctionDef:", () => {
   it("arrowFunction", () => {
-    const src = `const $_f = (name: string, offset: number, happy: boolean, nums: number[][], lit: 5, obj: {num: number, numA: number[], str:string, strA: string[], bool: boolean, boolA: boolean[], lit:6, litA:6[]}):void => {
+    const src = `const $_f = (name: string, offset: number, happy: boolean, nums: number[][], lit: 5, obj: {num: number, numA: number[], str:string, strA: string[], bool: boolean, boolA: boolean[], lit:6, litA:6[], bigInt: bigint, bigIntA: bigint[]}, bigInt: bigint):void => {
       const whatever:string = name + offset + happy + JSON5.stringify(nums);}`;
     const thisProgram = ProgramFactory.fromSource(
       () => src,
@@ -86,13 +86,16 @@ describe("fuzzer/analysis/typescript/FunctionDef:", () => {
             undefined,
             6
           ),
+          makeTypeRef(dummyRef.module, "bigInt", ArgTag.BIGINT, 0),
+          makeTypeRef(dummyRef.module, "bigIntA", ArgTag.BIGINT, 1),
         ]
       ),
+      makeArgDef(dummyRef.module, "bigInt", 6, ArgTag.BIGINT, argOptions, 0),
     ]);
   });
 
   it("standardFunction", () => {
-    const src = `function $_f(name: string, offset: number, happy: boolean, nums: number[][], lit: 5, obj: {num: number, numA: number[], str:string, strA: string[], bool: boolean, boolA: boolean[], lit: 6, litA: 6[]}):void {
+    const src = `function $_f(name: string, offset: number, happy: boolean, nums: number[][], lit: 5, obj: {num: number, numA: number[], str:string, strA: string[], bool: boolean, boolA: boolean[], lit: 6, litA: 6[], bigInt: bigint, bigIntA: bigint[]}, bigInt: bigint):void {
       const whatever:string = name + offset + happy + JSON5.stringify(nums);}`;
     const thisProgram = ProgramFactory.fromSource(
       () => src,
@@ -153,8 +156,11 @@ describe("fuzzer/analysis/typescript/FunctionDef:", () => {
             undefined,
             6
           ),
+          makeTypeRef(dummyRef.module, "bigInt", ArgTag.BIGINT, 0),
+          makeTypeRef(dummyRef.module, "bigIntA", ArgTag.BIGINT, 1),
         ]
       ),
+      makeArgDef(dummyRef.module, "bigInt", 6, ArgTag.BIGINT, argOptions, 0),
     ]);
   });
 
@@ -1448,5 +1454,51 @@ describe("fuzzer/analysis/typescript/FunctionDef:", () => {
     expect(fnSync.isAsync()).toBeFalse();
     expect(fnAsync.isAsync()).toBeTrue();
     expect(fnDefault.isAsync()).toBeFalse();
+  });
+
+  it("isValidator and isTransformer role checks", () => {
+    const valFn = FunctionDef.fromFunctionRef({
+      ...dummyRef,
+      name: "myPutValidator",
+      isExported: true,
+      args: [
+        {
+          name: "result",
+          module: dummyModule,
+          dims: 0,
+          optional: false,
+          isExported: false,
+          type: {
+            type: ArgTag.OBJECT,
+            dims: 0,
+            children: [],
+            resolved: true,
+          },
+          typeRefName: "FuzzTestResult",
+        },
+      ],
+    });
+    const transFn = FunctionDef.fromFunctionRef({
+      ...dummyRef,
+      name: "myPutTransformer",
+      isExported: true,
+      args: [],
+    });
+    const standardFn = FunctionDef.fromFunctionRef({
+      ...dummyRef,
+      name: "myPut",
+      isExported: true,
+      args: [],
+    });
+
+    expect(valFn.isValidator()).toBeTrue();
+    expect(valFn.isTransformer()).toBeFalse();
+    expect(valFn.getValidatorTargetName()).toBe("myPut");
+
+    expect(transFn.isValidator()).toBeFalse();
+    expect(transFn.isTransformer()).toBeTrue();
+
+    expect(standardFn.isValidator()).toBeFalse();
+    expect(standardFn.isTransformer()).toBeFalse();
   });
 });

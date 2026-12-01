@@ -1,11 +1,19 @@
-import { FunctionDef, FuzzTestStats } from "../Fuzzer";
+import { FunctionDef } from "../analysis/FunctionDef";
 import { AbstractInputGenerator } from "./AbstractInputGenerator";
-import { HumanInputGenerator } from "./HumanInputGenerator";
+import { SeedInputGenerator } from "./SeedInputGenerator";
 import { Leaderboard } from "./Leaderboard";
 import { MutationInputGenerator } from "./MutationInputGenerator";
 import { RandomInputGenerator } from "./RandomInputGenerator";
 import { AiInputGenerator } from "./AiInputGenerator";
-import { FuzzOptions, GetFuzzerFocusFn, InputAndSource } from "../Types";
+import { UserInputGenerator } from "./UserInputGenerator";
+import { AbstractMeasure } from "../measures/AbstractMeasure";
+import { CoverageMeasure } from "../measures/CoverageMeasure";
+import {
+  FuzzOptions,
+  FuzzTestStats,
+  GetFuzzerFocusFn,
+  InputAndSource,
+} from "../Types";
 
 /**
  * Produces a set of concrete input generators appropriate for
@@ -19,6 +27,7 @@ import { FuzzOptions, GetFuzzerFocusFn, InputAndSource } from "../Types";
  * @param `allInputs` running list of dupe-checked inputs
  * @param `moduleSrc` enclosing module source code
  * @param `getFuzzerFocus` focus getter function
+ * @param `measures` active measurement components
  * @returns array of concrete input generators
  */
 export function InputGeneratorFactory(
@@ -29,10 +38,14 @@ export function InputGeneratorFactory(
   genStats: FuzzTestStats["generators"],
   allInputs: Map<string, unknown>,
   moduleSrc: string,
-  getFuzzerFocus?: GetFuzzerFocusFn
+  getFuzzerFocus?: GetFuzzerFocusFn,
+  measures?: AbstractMeasure[]
 ): AbstractInputGenerator[] {
+  const covMeasure = measures?.find(
+    (m): m is CoverageMeasure => m.name === "CoverageMeasure"
+  );
   return [
-    new HumanInputGenerator(fn.getArgDefs(), rngSeed),
+    new SeedInputGenerator(fn.getArgDefs(), rngSeed),
     new RandomInputGenerator(fn.getArgDefs(), rngSeed),
     new MutationInputGenerator(
       fn.getArgDefs(),
@@ -41,6 +54,14 @@ export function InputGeneratorFactory(
       getFuzzerFocus,
       genStats?.MutationInputGenerator
     ),
-    new AiInputGenerator(fn, rngSeed, allInputs, moduleSrc),
+    new AiInputGenerator(
+      fn,
+      rngSeed,
+      allInputs,
+      moduleSrc,
+      covMeasure,
+      leaderboard
+    ),
+    new UserInputGenerator(fn, rngSeed),
   ];
 } // fn: InputGeneratorFactory

@@ -1,5 +1,5 @@
 import * as TSWeb from "web-tree-sitter";
-import { ProgramLanguage } from "../Fuzzer";
+import { ProgramLanguage } from "../analysis/Types";
 
 /**
  * This shim provide a more consistent interface for consumers of
@@ -11,7 +11,14 @@ import { ProgramLanguage } from "../Fuzzer";
 
 // internal variables
 const grammars: Record<string, GrammarData> = {};
-const grammarsToLoad = ["tree-sitter-typescript", "tree-sitter-python"];
+const grammarsToLoad = [
+  "tree-sitter-typescript",
+  "tree-sitter-python",
+  "tree-sitter-rust",
+  "tree-sitter-ocaml",
+  "tree-sitter-java",
+  "tree-sitter-go",
+];
 let loaded: "no" | "pending" | "yes" = "no";
 let initPromise: Promise<void> | undefined; // init only once
 
@@ -57,9 +64,7 @@ export async function init(): Promise<void> {
         for (const g of grammarsToLoad) {
           const url = `${modulesUrl}${g}${sep}${g}.wasm`;
           const grammar = await TSWeb.Language.load(url);
-          const parser = new TSWeb.Parser();
-          parser.setLanguage(grammar);
-          grammars[g] = { parser, grammar };
+          grammars[g] = { grammar };
         }
         loaded = "yes";
         resolve();
@@ -92,8 +97,19 @@ export function parse(lang: ProgramLanguage, text: string): Tree | null {
         : `init() must complete prior to calling getParser()`
     );
   }
-  return _getGrammarOrThrow(_langToGrammarName(lang)).parser.parse(text);
-}
+  const entry = _getGrammarOrThrow(_langToGrammarName(lang));
+  const parser = new TSWeb.Parser();
+  parser.setLanguage(entry.grammar);
+  try {
+    return parser.parse(text);
+  } finally {
+    try {
+      parser.delete();
+    } catch {
+      // Ignore deletion failure if parser was unallocated
+    }
+  }
+} // fn: parse()
 
 /**
  * Returns a Query for a lang and querystring.
@@ -107,7 +123,71 @@ export function query(lang: ProgramLanguage, q: string): Query {
     _getGrammarOrThrow(_langToGrammarName(lang)).grammar,
     q
   );
-}
+} // fn: query()
+
+/**
+ * Returns the named children of an AST node with all comment nodes filtered out.
+ *
+ * @param `node` Tree-sitter AST node
+ * @returns Array of non-comment named child nodes
+ */
+export function getNamedChildrenNoComments(
+  node: Node | SyntaxNode | undefined | null
+): SyntaxNode[] {
+  if (!node) {
+    return [];
+  }
+  return node.namedChildren.filter(
+    (c) =>
+      c.type !== "comment" &&
+      c.type !== "line_comment" &&
+      c.type !== "block_comment"
+  );
+} // fn: getNamedChildrenNoComments()
+
+/**
+ * Alias for getNamedChildrenNoComments
+ */
+export const getNamedChildrenFiltered = getNamedChildrenNoComments;
+
+/**
+ * Returns the nth named child of an AST node, ignoring comment nodes.
+ *
+ * @param `node` Tree-sitter AST node
+ * @param `index` 0-based index of non-comment named child
+ * @returns The nth non-comment named child node or undefined
+ */
+export function getNamedChildNoComments(
+  node: Node | SyntaxNode | undefined | null,
+  index: number
+): SyntaxNode | undefined {
+  return getNamedChildrenNoComments(node)[index];
+} // fn: getNamedChildNoComments()
+
+/**
+ * Returns the first named child of an AST node, ignoring comment nodes.
+ *
+ * @param `node` Tree-sitter AST node
+ * @returns The first non-comment named child node or undefined
+ */
+export function getFirstNamedChildNoComments(
+  node: Node | SyntaxNode | undefined | null
+): SyntaxNode | undefined {
+  return getNamedChildrenNoComments(node)[0];
+} // fn: getFirstNamedChildNoComments()
+
+/**
+ * Returns the last named child of an AST node, ignoring comment nodes.
+ *
+ * @param `node` Tree-sitter AST node
+ * @returns The last non-comment named child node or undefined
+ */
+export function getLastNamedChildNoComments(
+  node: Node | SyntaxNode | undefined | null
+): SyntaxNode | undefined {
+  const children = getNamedChildrenNoComments(node);
+  return children.length > 0 ? children[children.length - 1] : undefined;
+} // fn: getLastNamedChildNoComments()
 
 /**
  * Returns data for a grammar if it is loaded; otherwise, throws an Error.
@@ -126,7 +206,7 @@ function _getGrammarOrThrow(grammarName: string): GrammarData {
     );
   }
   return grammars[grammarName];
-}
+} // fn: _getGrammarOrThrow()
 
 /**
  * Returns a grammar nanme for a programming language
@@ -135,13 +215,25 @@ function _getGrammarOrThrow(grammarName: string): GrammarData {
  * @returns internal grammar name
  */
 function _langToGrammarName(lang: ProgramLanguage): string {
-  return `tree-sitter-${lang}`;
-}
+  switch (lang) {
+    case "oxcaml":
+      return "tree-sitter-ocaml";
+    case "java":
+      return "tree-sitter-java";
+    case "go":
+      return "tree-sitter-go";
+    case "typescript":
+    case "python":
+    case "rust":
+    case "*":
+      return `tree-sitter-${lang}`;
+    default:
+      throw new Error(`Unsupported parser language: ${lang}`);
+  }
+} // fn: _langToGrammarName()
 
-type Parser = TSWeb.Parser;
 type Language = TSWeb.Language;
 type GrammarData = {
-  parser: Parser;
   grammar: Language;
 };
 

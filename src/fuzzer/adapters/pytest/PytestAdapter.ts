@@ -1,10 +1,11 @@
 import * as Config from "../../../Config";
-import { FuzzTests } from "../../Fuzzer";
+import { FuzzTests } from "../../Types";
 import * as ValueMapper from "../../mappers/ValueMapper";
 import * as fs from "node:fs";
 import * as os from "os";
 import * as path from "path";
 import { AbstractTestAdapter } from "../AbstractTestAdapter";
+import { pythonModuleFor } from "../../runners/python/PythonModule";
 
 export class PytestAdapter extends AbstractTestAdapter {
   protected _testSet;
@@ -34,11 +35,7 @@ export class PytestAdapter extends AbstractTestAdapter {
    */
   public toString(): string {
     const pytestData: string[] = [];
-    const moduleName = path
-      .basename(this._module)
-      .split(".")
-      .slice(0, -1)
-      .join("."); // remove .py
+    const moduleName = pythonModuleFor(this._module).name;
 
     // Auto-generated warning comment
     pytestData.push(
@@ -138,9 +135,12 @@ export class PytestAdapter extends AbstractTestAdapter {
         // Property validators
         if (thisFn.options.useProperty) {
           for (const validator of thisFn.validators) {
+            const validatorSuffix = (
+              validator.startsWith(fn) ? validator.slice(fn.length) : validator
+            ).replace(/^_+/, "");
             pytestData.push(
               `@pytest.mark.timeout(${timeout} / 1000)`,
-              `def test_${fn}_${i}_prop_${validator.slice(fn.length)}():`,
+              `def test_${fn}_${i}_prop_${validatorSuffix}():`,
               `  # Expect property validator to not return "fail"`,
               `  input = ${inputArrStr}`,
               `  assert run_property_validator( input, lambda: themodule.${fn}(*input), themodule.${validator}, ${thisFn.options.fnTimeout}) != "fail"`,

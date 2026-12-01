@@ -1,14 +1,19 @@
 import {
   AbstractRunner,
   RunnerInput,
+  RunnerOverrides,
   RunnerResult,
   TypeHint,
+  ValidatorResult,
 } from "../AbstractRunner";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
-import { FuzzEnv } from "../../Fuzzer";
-import { isCoverageMapData } from "../../measures/TypescriptCoverageMeasure";
+import { FuzzEnv } from "../../Types";
+import {
+  isCoverageMapData,
+  isRecordOfFileCoverageData,
+} from "../../measures/CoverageMeasure";
 import {
   CoverageMapData,
   Range,
@@ -16,9 +21,12 @@ import {
   BranchMapping,
 } from "istanbul-lib-coverage";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
+import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { PutTimeoutName } from "../AbstractHost";
 import * as CompilerFactory from "../../compilers/CompilerFactory";
+import * as ProgramFactory from "../../analysis/ProgramFactory";
+import { ProgramImport } from "../../analysis/Types";
 import * as Config from "../../../Config";
 import vscode from "vscode";
 import { serialize, deserialize } from "node:v8";
@@ -36,8 +44,11 @@ export class JavascriptRunner extends AbstractRunner {
   protected _host: NodeHost | undefined = undefined;
   protected _seq = 0;
   protected _coverageInfo: CoverageMapData | undefined = undefined;
+  protected _staticCoverage: CoverageMapData | undefined = undefined;
+  protected _lastRunCoverage?: CoverageMapData;
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
+  protected _overrides: RunnerOverrides;
 
   /**
    * Create a new Javascript function runner
@@ -45,23 +56,28 @@ export class JavascriptRunner extends AbstractRunner {
    * @param `module` loaded program module or file path
    * @param `jsFn` exported function within `module` to call
    * @param `env` optional fuzzer environment
+   * @param `overrides` optional runner configuration overrides
    */
   public constructor(
     module: NodeJS.Module | string,
     jsFn: string,
-    env?: FuzzEnv
+    env?: FuzzEnv,
+    overrides: RunnerOverrides = {}
   ) {
     super(jsFn);
 
     this._jsFn = jsFn;
     this._env = env;
+    this._overrides = overrides;
 
     let targetPath = getModuleFilename(module, env);
-    this._originalFilename = targetPath;
+    this._originalFilename = env?.function
+      ? env.function.getModule()
+      : targetPath;
 
     if (targetPath) {
       const compiler = CompilerFactory.fromSourcefile(targetPath);
-      if (compiler) {
+      if (compiler instanceof CompilerFactory.TypescriptCompiler) {
         const compiledJs = compiler.getJsFilename(targetPath);
         if (fs.existsSync(compiledJs)) {
           targetPath = compiledJs;
@@ -78,6 +94,7 @@ export class JavascriptRunner extends AbstractRunner {
   public async onRunStart(): Promise<void> {
     await super.onRunStart();
     this._killHost();
+    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -90,16 +107,20 @@ export class JavascriptRunner extends AbstractRunner {
    *
    * @param `inputs` inputs to function
    * @param `timeout` stop and fail after `timeout` ms
+   * @param `validators` optional list of validator function names to execute in-host
    * @returns Promise<RunnerResult>
    */
   public async run(
     inputs: unknown[],
-    timeout: number | undefined = 0
+    timeout: number | undefined = 0,
+    validators: string[] = [],
+    env?: Record<string, string>
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     try {
       const host = await this._getHost();
-      const typeHints = this._env?.function.getArgDefs().map(getTypeHint) ?? [];
+      const typeHints =
+        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
 
       const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
       const input: RunnerInput = {
@@ -109,6 +130,8 @@ export class JavascriptRunner extends AbstractRunner {
         timeout: timeout ?? 0,
         fnName: this._jsFn,
         filename: this._filename,
+        validators: validators.length > 0 ? validators : undefined,
+        env,
         collect: {
           coverageData: this._coverageEnabled ? true : undefined,
           debugData: debugEnabled ? true : undefined,
@@ -118,16 +141,15 @@ export class JavascriptRunner extends AbstractRunner {
       const payload = serialize(input);
 
       host.sendMessage(payload);
-      const hostTimeout = timeout && timeout > 0 ? timeout + 200 : Infinity;
+      const numFunctions = 1 + (validators?.length ?? 0);
+      const hostTimeout =
+        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const parsedRes = deserialize(rawResBuf);
 
       if (isParsedHostResponse(parsedRes) && parsedRes.coverageData) {
-        if (
-          typeof parsedRes.coverageData === "object" &&
-          parsedRes.coverageData !== null &&
-          !Array.isArray(parsedRes.coverageData)
-        ) {
+        if (isRecordOfFileCoverageData(parsedRes.coverageData)) {
+          this._lastRunCoverage = parsedRes.coverageData;
           if (!this._coverageInfo) {
             this._coverageInfo = {};
           }
@@ -181,16 +203,19 @@ export class JavascriptRunner extends AbstractRunner {
       let resultInner: RunnerResult["result"];
       if (isParsedHostResponse(parsedRes)) {
         const seq = typeof parsedRes.seq === "number" ? parsedRes.seq : thisSeq;
+        const validators = parsedRes.validators;
         if (parsedRes.tag === "timeout") {
           resultInner = {
             tag: "timeout",
             seq,
+            validators,
           };
         } else if (parsedRes.tag === "skip") {
           resultInner = {
             tag: "skip",
             message: parsedRes.message ?? "",
             seq,
+            validators,
           };
         } else if (parsedRes.tag === "error") {
           resultInner = {
@@ -200,12 +225,14 @@ export class JavascriptRunner extends AbstractRunner {
             stack: parsedRes.stack,
             source: parsedRes.source,
             seq,
+            validators,
           };
         } else {
           resultInner = {
             tag: "value",
             value: parsedRes.value,
             seq,
+            validators,
           };
         }
       } else {
@@ -234,6 +261,11 @@ export class JavascriptRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      if (this._staticCoverage) {
+        this._coverageInfo = structuredClone(this._staticCoverage);
+      } else {
+        this._coverageInfo = undefined;
+      }
       if (e.name === PutTimeoutName) {
         return { result: { tag: "timeout", seq: thisSeq }, env: {} };
       } else {
@@ -252,6 +284,13 @@ export class JavascriptRunner extends AbstractRunner {
   } // fn: run
 
   /**
+   * Gets the module/target filename associated with this runner.
+   */
+  public override get filename(): string {
+    return this._filename;
+  } // get: filename
+
+  /**
    * Gets the current code coverage information.
    *
    * @returns the current code coverage information, or `undefined` if not available
@@ -259,6 +298,13 @@ export class JavascriptRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // property: get coverageInfo
+
+  /**
+   * Gets the single most recent execution's coverage data.
+   */
+  public override get lastRunCoverage(): CoverageMapData | undefined {
+    return this._lastRunCoverage;
+  } // get: lastRunCoverage
 
   /**
    * Registers a callback to be invoked when coverage data is available.
@@ -317,19 +363,42 @@ export class JavascriptRunner extends AbstractRunner {
       "project static"
     );
     const scopeConfig = parseCoverageScope(coverageScopeRaw);
+    const isRespawn = this._staticCoverage !== undefined;
+    const collectStaticCoverage =
+      this._coverageEnabled &&
+      this._overrides.acceptsStaticCoverage === true &&
+      scopeConfig.collectStaticCoverage;
+
+    let directPkgs: string[] = [];
+    if (scopeConfig.target.includes("directimports")) {
+      const srcFile =
+        this._originalFilename.endsWith(".js") &&
+        fs.existsSync(this._originalFilename.replace(/\.js$/, ".ts"))
+          ? this._originalFilename.replace(/\.js$/, ".ts")
+          : this._originalFilename;
+      if (fs.existsSync(srcFile)) {
+        try {
+          const program = ProgramFactory.fromFile(srcFile, "typescript");
+          directPkgs = extractDirectPackages(program.imports);
+        } catch {
+          // Fall back gracefully if file resolution or parsing fails
+        }
+      }
+    }
 
     const args = [
       runnerHost,
       this._filename,
       this._jsFn,
       scopeConfig.target,
-      String(scopeConfig.collectStaticCoverage),
+      JSON.stringify(directPkgs),
+      isRespawn ? "respawn" : String(collectStaticCoverage),
     ];
     const host = new NodeHost(args, path.dirname(this._filename), env);
 
     const hostStartupTimeout = Config.get<number>(
       "nanofuzz.fuzzer.hostStartupTimeout",
-      10000
+      20000
     );
     const okcodeBuf = await host.getResponseBuffer(hostStartupTimeout);
     const okcode = deserialize(okcodeBuf);
@@ -338,7 +407,7 @@ export class JavascriptRunner extends AbstractRunner {
       const initialCoverage = deserialize(
         await host.getResponseBuffer(hostStartupTimeout)
       );
-      if (isCoverageMapData(initialCoverage)) {
+      if (!isRespawn && isCoverageMapData(initialCoverage)) {
         this._coverageInfo = {};
         for (const k of Object.keys(initialCoverage)) {
           const normKey = normalizePathForKey(k);
@@ -347,12 +416,37 @@ export class JavascriptRunner extends AbstractRunner {
             path: normKey,
           };
         }
+        if (
+          this._overrides.acceptsStaticCoverage === true &&
+          scopeConfig.collectStaticCoverage
+        ) {
+          this._staticCoverage = structuredClone(this._coverageInfo);
+        }
+      } else if (this._staticCoverage) {
+        this._coverageInfo = structuredClone(this._staticCoverage);
       }
 
       return host;
     } else {
       host.kill();
-      throw new Error(`NodeHost not ready (okcode: ${okcode})`);
+      if (
+        isRecord(okcode) &&
+        (okcode.tag === "error" || typeof okcode.message === "string")
+      ) {
+        const message =
+          typeof okcode.message === "string"
+            ? okcode.message
+            : "Node runner host failed to load";
+        const err = new Error(message);
+        if (typeof okcode.name === "string") {
+          err.name = okcode.name;
+        }
+        if (typeof okcode.stack === "string") {
+          err.stack = okcode.stack;
+        }
+        throw err;
+      }
+      throw new Error(`NodeHost not ready (okcode: ${String(okcode)})`);
     }
   } // fn: _getHost
 
@@ -442,6 +536,7 @@ type ParsedHostResponse = {
   stack?: string;
   source?: "put" | "host";
   coverageData?: Record<string, FileCoverageData>;
+  validators?: Record<string, ValidatorResult>;
 };
 
 function isParsedHostResponse(val: unknown): val is ParsedHostResponse {
@@ -519,6 +614,7 @@ function getBaseTypeHint(arg: ArgDef): TypeHint {
       const valHint = children[1] ? getTypeHint(children[1]) : "default";
       return { kind: "dictionary", key: keyHint, value: valHint };
     }
+    case ArgTag.BIGINT:
     case ArgTag.STRING:
     case ArgTag.BOOLEAN:
     case ArgTag.LITERAL:
@@ -535,4 +631,46 @@ function getTypeHint(arg: ArgDef): TypeHint {
     hint = { kind: "array", element: hint };
   }
   return hint;
-}
+} // fn: getTypeHint
+
+const TEST_FRAMEWORK_PACKAGES = new Set([
+  "nanofuzz",
+  "nanofuzz-runtime",
+  "@nanofuzz/runtime",
+  "istanbul-lib-coverage",
+  "istanbul-lib-instrument",
+  "istanbul-lib-hook",
+]);
+
+/**
+ * Extracts top-level 3rd-party package names directly imported by the program
+ * using `program.imports`.
+ */
+function extractDirectPackages(
+  imports: Record<string, ProgramImport>
+): string[] {
+  const packages = new Set<string>();
+
+  for (const imp of Object.values(imports)) {
+    const pPath = imp.programPath;
+    if (pPath) {
+      const normalized = pPath.replace(/\\/g, "/");
+      const idx = normalized.lastIndexOf("/node_modules/");
+      if (idx !== -1) {
+        const sub = normalized.substring(idx + "/node_modules/".length);
+        const parts = sub.split("/");
+        if (parts.length > 0 && parts[0]) {
+          const pkg =
+            parts[0].startsWith("@") && parts.length > 1
+              ? `${parts[0]}/${parts[1]}`
+              : parts[0];
+          if (!TEST_FRAMEWORK_PACKAGES.has(pkg.toLowerCase())) {
+            packages.add(pkg);
+          }
+        }
+      }
+    }
+  }
+
+  return Array.from(packages);
+} // fn: extractDirectPackages

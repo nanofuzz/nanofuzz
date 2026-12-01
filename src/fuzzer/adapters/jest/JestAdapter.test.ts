@@ -47,6 +47,7 @@ const generators: FuzzOptions["generators"] = {
   RandomInputGenerator: { enabled: true },
   MutationInputGenerator: { enabled: false },
   AiInputGenerator: { enabled: false },
+  UserInputGenerator: { enabled: false },
 };
 
 const makeOptions = (overrides: Partial<FuzzOptions> = {}): FuzzOptions => ({
@@ -160,6 +161,46 @@ describe("fuzzer/adapters/jest/JestAdapter:", () => {
       "mymodule.ts"
     ).filename;
     expect(fname).toBe("mymodule.nano.test.ts");
+  });
+
+  it("emits BigInt test cases correctly", () => {
+    const tests: FuzzTests = {
+      version: "0.0.0",
+      functions: {
+        bigIntFn: {
+          options: makeOptions({ useHuman: true }),
+          validators: [],
+          tests: {
+            "0": {
+              input: [
+                {
+                  name: "0",
+                  offset: 0,
+                  value: 100n,
+                  origin: { type: "user" },
+                },
+              ],
+              output: [],
+              pinned: true,
+              expectedOutput: [
+                {
+                  name: "0",
+                  offset: 0,
+                  value: 200n,
+                  origin: { type: "user" },
+                },
+              ],
+            },
+          },
+          isVoid: false,
+        },
+      },
+    };
+
+    const out = new JestAdapter(tests, "mymodule.ts").toString();
+    expect(out).toContain(
+      'it("bigIntFn.0.expect", () => {expect(themodule.bigIntFn(100n)).toEqual(200n);},100);'
+    );
   });
 
   it("emits async Jest tests when isAsync is true", () => {
@@ -457,21 +498,29 @@ export function asyncPropValidator(result: { out: number }): string {
     );
 
     try {
-      const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-      const res = spawnSync(
-        npxCmd,
-        [
-          "jest",
-          "asyncModule.test.js",
-          "--config=jest.config.json",
-          "--colors=false",
-        ],
-        {
-          cwd: tmpDir,
-          encoding: "utf8",
-          shell: process.platform === "win32",
-        }
+      const localJest = path.resolve(
+        "./node_modules/.bin",
+        process.platform === "win32" ? "jest.cmd" : "jest"
       );
+      const isLocal = fs.existsSync(localJest);
+      const cmd = isLocal
+        ? localJest
+        : process.platform === "win32"
+          ? "npx.cmd"
+          : "npx";
+      const args = isLocal
+        ? ["asyncModule.test.js", "--config=jest.config.json", "--colors=false"]
+        : [
+            "jest",
+            "asyncModule.test.js",
+            "--config=jest.config.json",
+            "--colors=false",
+          ];
+      const res = spawnSync(cmd, args, {
+        cwd: tmpDir,
+        encoding: "utf8",
+        shell: process.platform === "win32",
+      });
       expect(res.status).toBe(0);
       expect(res.stderr + res.stdout).toContain("4 passed");
     } finally {

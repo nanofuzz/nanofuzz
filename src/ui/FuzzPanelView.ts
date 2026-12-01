@@ -16,12 +16,14 @@ import {
   formatTestingCompleteStatus,
 } from "./FuzzTextFormatter";
 import {
+  CurrentRunStats,
   FuzzArgOverride,
   FuzzIoElement,
   FuzzPinnedTest,
   FuzzResultCategory,
   FuzzSortColumns,
   FuzzSortOrder,
+  FuzzTestResults,
   FuzzValueOrigin,
   isFuzzResultTab,
   Judgment,
@@ -39,15 +41,15 @@ declare global {
 import {
   ArgValueType,
   ArgValueTypeWrapped,
-  FuzzTestResults,
   ProgramLanguage,
-} from "../fuzzer/Fuzzer";
+} from "../fuzzer/analysis/Types";
 import {
   FuzzPanelFuzzRunMessage,
   FuzzPanelMessageToWebView,
   FuzzPanelMessageFromWebView,
   FuzzPanelPinMessage,
-} from "../../src/ui/FuzzPanelController";
+  FuzzPanelViewState,
+} from "./FuzzPanelController";
 import { IdeasPanelView } from "./IdeasPanelView";
 
 const vscode = acquireVsCodeApi();
@@ -163,6 +165,21 @@ let coverageHeatmapIsStale = false;
 
 // Ideas Panel
 let ideasGrid: IdeasPanelView | undefined;
+
+// Busy status bar error dots & stats stored as normalized Uint16 coordinates (0..65535)
+let busyDotBuffer = new Uint16Array(2048); // [x0, y0, r0, x1, y1, r1, ...]
+let busyDotCount = 0;
+let busyLastFailErrorCount = 0;
+let busyLastTotalExecuted = 0;
+let busyLastXNorm = 0;
+let busyFailRateEMA = 0;
+let busyHasEma = false;
+let busyBurstFailures = 0;
+let busyLastStats: CurrentRunStats | undefined;
+let busyCanvasCached: HTMLCanvasElement | null = null;
+let busyCtxCached: CanvasRenderingContext2D | null = null;
+let busyCanvasWidth = 0;
+let busyCanvasHeight = 0;
 
 /**
  * Sets up the UI when the page is loaded, including setting up
@@ -292,7 +309,7 @@ async function main() {
     const message: FuzzPanelMessageFromWebView = {
       command: "open.settings.ai",
     };
-    vscode.postMessage(message);
+    postToController(message);
 
     // Undo the the parent checkbox click
     getElementByIdOrThrow("fuzz-gen-AiInputGenerator-enabled").click();
@@ -308,16 +325,38 @@ async function main() {
     handleGetListOfValidators
   );
 
-  // Add event listener for the transformer button
-  getElementByIdOrThrow("transformer.add").addEventListener(
-    "click",
-    handleAddTransformer
-  );
+  // Add event listener for the transformer buttons
+  const transAddBtn = document.getElementById("transformer.add");
+  if (transAddBtn) {
+    transAddBtn.addEventListener("click", handleAddTransformer);
+  }
+  const transShowBtn = document.getElementById("transformer.show");
+  if (transShowBtn) {
+    transShowBtn.addEventListener("click", handleShowTransformer);
+  }
+  const transRefreshBtn = document.getElementById("transformer.getList");
+  if (transRefreshBtn) {
+    transRefreshBtn.addEventListener("click", handleGetListOfTransformers);
+  }
+
+  // Add event listener for the user generator button
+  const userGenAddBtn = document.getElementById("userGenerator.add");
+  if (userGenAddBtn) {
+    userGenAddBtn.addEventListener("click", handleAddUserGenerator);
+  }
+  const userGenShowBtn = document.getElementById("userGenerator.show");
+  if (userGenShowBtn) {
+    userGenShowBtn.addEventListener("click", handleShowUserGenerator);
+  }
+  const userGenRefreshBtn = document.getElementById("userGenerator.getList");
+  if (userGenRefreshBtn) {
+    userGenRefreshBtn.addEventListener("click", handleGetListOfUserGenerators);
+  }
 
   // Add event listeners for the pause button
   getElementByIdOrThrow("fuzz.pause").addEventListener("click", () => {
     const message: FuzzPanelMessageFromWebView = { command: "fuzz.pause" };
-    vscode.postMessage(message);
+    postToController(message);
     getElementByIdOrThrow("fuzz.pause").setAttribute("disabled", "true");
   });
 
@@ -424,10 +463,15 @@ async function main() {
     });
 
     // Event listener for window resize
+    let resizeEvent: NodeJS.Timeout | undefined = undefined;
     window.addEventListener("resize", () => {
-      if (lastResultsTableShown) {
-        syncTabStripWidth(resultsTabStrip, lastResultsTableShown);
-      }
+      clearTimeout(resizeEvent);
+      resizeEvent = setTimeout(() => {
+        if (lastResultsTableShown) {
+          syncTabStripWidth(resultsTabStrip, lastResultsTableShown);
+        }
+        redrawBusyDots();
+      }, 100);
     }); // onResize event handler
 
     // Event listener for scroll
@@ -447,30 +491,29 @@ async function main() {
 
   // ----------------------- Data Loads ----------------------- //
 
-  // Load the fuzzer results data from the HTML
-  resultsData = JSONN.parse(
-    htmlUnescape(getElementByIdOrThrow("fuzzResultsData").innerHTML)
-  );
+  // Load unified view state from the packed HTML script element
+  const viewStateElem = getElementByIdOrThrow("fuzzViewState");
+  const rawB64 = viewStateElem.textContent?.trim() ?? "";
+  const packedBytes = Uint8Array.from(atob(rawB64), (c) => c.charCodeAt(0));
+  const viewState = JSONN.unpack<FuzzPanelViewState>(packedBytes);
 
-  // Load & display the validator functions from the HTML
-  validators = JSONN.parse(
-    htmlUnescape(getElementByIdOrThrow("validators").innerHTML)
-  );
+  // Load the fuzzer results data from the view state
+  resultsData = viewState.results
+    ? viewState.results
+    : cast<FuzzTestResults>({});
+
+  // Load & display the validator functions from the view state
+  validators = viewState.validators;
   refreshValidators(validators);
 
-  // Load & display the transformer state from the HTML
-  const transformersElem = document.getElementById("transformers");
-  if (transformersElem) {
-    const transformersList: string[] = JSONN.parse(
-      htmlUnescape(transformersElem.innerHTML)
-    );
-    refreshTransformers(transformersList);
-  }
+  // Load & display the transformer state from the view state
+  refreshTransformers(viewState.transformers);
 
-  // Load column sort orders from the HTML
-  columnSortOrders = JSONN.parse(
-    htmlUnescape(getElementByIdOrThrow("fuzzSortColumns").innerHTML)
-  );
+  // Load & display the user generator state from the view state
+  refreshUserGenerators(viewState.userGenerators ?? []);
+
+  // Load column sort orders from the view state
+  columnSortOrders = viewState.sortColumns ?? defaultColumnSortOrders;
   if (Object.keys(columnSortOrders).length === 0) {
     columnSortOrders = defaultColumnSortOrders;
   }
@@ -481,20 +524,26 @@ async function main() {
     }
   });
 
-  // Load the coverage heatmap state from the HTML
-  if (getElementByIdOrThrow("fuzzShowCoverageHeatmap").innerText === "true") {
+  // Load the coverage heatmap state from the view state
+  if (viewState.showCoverageHeatmap) {
     handleToggleCoverageHeatmap();
   }
 
   // Listen for messages from the extension
   window.addEventListener("message", async (event) => {
-    const data: FuzzPanelMessageToWebView = event.data;
+    const rawData: unknown = event.data;
+    const data: FuzzPanelMessageToWebView = isJsonnEnvelope(rawData)
+      ? JSONN.parse(rawData.jsonn)
+      : event.data;
     switch (data.command) {
       case "validator.list":
         refreshValidators(data.validators);
         break;
       case "transformer.list":
         refreshTransformers(data.transformers);
+        break;
+      case "userGenerator.list":
+        refreshUserGenerators(data.userGenerators);
         break;
       case "config.updated": {
         getElementByIdOrThrow("llm-model").innerText =
@@ -512,36 +561,194 @@ async function main() {
 
         switch (msg.type) {
           case "compiling":
-            displayText = `Compiling: ${msg.file}`;
+            clearBusyDots();
+            displayText = `${htmlEscape("Compiling: " + msg.file)}<span class="loading-dots">............</span>`;
             break;
           case "instrumenting":
-            displayText = `Instrumenting: ${msg.file}`;
+            clearBusyDots();
+            displayText = `${htmlEscape("Instrumenting: " + msg.file)}<span class="loading-dots">............</span>`;
             break;
           case "testing":
-            displayText = formatTestingStatus(msg);
+            if ("stats" in msg && msg.stats) {
+              busyLastStats = msg.stats;
+            }
+            displayText = htmlEscape(formatTestingStatus(msg));
             break;
           case "waiting-for-generator":
-            displayText = formatWaitingStatus(msg);
+            if ("stats" in msg && msg.stats) {
+              busyLastStats = msg.stats;
+            }
+            displayText = htmlEscape(formatWaitingStatus(msg)).replace(
+              /(input generator(?:s)?)\.\.\./,
+              `$1<span class="loading-dots">............</span>`
+            );
             break;
           case "testing-complete":
-            displayText = formatTestingCompleteStatus(msg);
+            if ("stats" in msg && msg.stats) {
+              busyLastStats = msg.stats;
+            }
+            displayText = htmlEscape(formatTestingCompleteStatus(msg));
             break;
           case "progress-tick":
             break;
         }
 
         if (displayText !== undefined) {
-          nonMilestone.innerHTML = htmlEscape(displayText);
+          nonMilestone.innerHTML = displayText;
         }
 
         if ("pct" in msg && typeof msg.pct === "number") {
           const pct = Math.max(0.1, Math.min(msg.pct, 100));
           const progressBar = getElementByIdOrThrow("fuzzBusyStatusBar");
+          const percentLabel = document.getElementById("fuzzBusyPercent");
           progressBar.style.width = pct + "%";
-          if (pct > 0) {
-            progressBar.innerHTML = Math.floor(pct) + "%";
+          if (percentLabel) {
+            percentLabel.textContent = pct > 0 ? `${Math.floor(pct)}%` : "";
+          } else if (pct > 0) {
+            progressBar.textContent = `${Math.floor(pct)}%`;
           } else {
-            progressBar.innerHTML = "";
+            progressBar.textContent = "";
+          }
+
+          if (pct < 5 && busyDotCount > 5) {
+            clearBusyDots();
+          }
+
+          const currentTotalExecuted =
+            (busyLastStats?.counters.passedTests ?? 0) +
+            (busyLastStats?.counters.failedTests ?? 0) +
+            (busyLastStats?.counters.erroredTests ?? 0);
+          const currentFailErrorCount =
+            (busyLastStats?.counters.failedTests ?? 0) +
+            (busyLastStats?.counters.erroredTests ?? 0);
+
+          const dExec = currentTotalExecuted - busyLastTotalExecuted;
+          const failDelta = currentFailErrorCount - busyLastFailErrorCount;
+
+          if (dExec > 0) {
+            const instantRate = Math.min(1.0, Math.max(0.0, failDelta / dExec));
+            if (!busyHasEma) {
+              busyFailRateEMA = instantRate;
+              busyHasEma = true;
+            } else {
+              const weight = Math.min(1.0, dExec / 40);
+              busyFailRateEMA =
+                busyFailRateEMA * (1 - weight) + instantRate * weight;
+            }
+          }
+
+          if (failDelta > 0) {
+            // Track consecutive failure burst across updates for logarithmic scaling
+            busyBurstFailures += failDelta;
+
+            // Approximate dot count: <10% -> 1, 10-25% -> 2, 26-50% -> 3-4, 51-75% -> 5-6, >75% -> 7-8
+            const numDots = Math.min(
+              8,
+              Math.max(1, Math.round(1 + 7 * busyFailRateEMA))
+            );
+
+            // Log-scale radius based on burst volume: 1 -> 2.0px, 10 -> 3.25px, 100 -> 4.5px, 1000 -> 5.75px
+            const dotRadius = Math.min(
+              6.5,
+              Math.max(2.0, 2.0 + 1.25 * Math.log10(busyBurstFailures))
+            );
+            const uR = Math.round(dotRadius * 100);
+
+            const currentXNorm = Math.max(0, Math.min(1, pct / 100));
+            const priorXNorm =
+              busyLastXNorm > 0
+                ? Math.max(0, Math.min(currentXNorm, busyLastXNorm))
+                : currentXNorm;
+            const spanX = currentXNorm - priorXNorm;
+            const defaultJitter = 0.015;
+
+            const spanMultiplier =
+              spanX > defaultJitter
+                ? Math.max(1, Math.round(spanX / defaultJitter))
+                : 1;
+            const totalDotsToDraw = Math.min(120, numDots * spanMultiplier);
+
+            const neededLen = (busyDotCount + totalDotsToDraw) * 3;
+            if (neededLen > busyDotBuffer.length) {
+              const nextLen = Math.max(neededLen, busyDotBuffer.length * 2);
+              const nextBuf = new Uint16Array(nextLen);
+              nextBuf.set(busyDotBuffer);
+              busyDotBuffer = nextBuf;
+            }
+
+            const canvas =
+              busyCanvasCached ?? document.getElementById("fuzzBusyDotCanvas");
+            let ctx: CanvasRenderingContext2D | null = null;
+            if (canvas instanceof HTMLCanvasElement) {
+              busyCanvasCached = canvas;
+              ctx = busyCtxCached ?? canvas.getContext("2d");
+              if (ctx) busyCtxCached = ctx;
+              if (busyCanvasWidth <= 0 || busyCanvasHeight <= 0) {
+                const rect = canvas.getBoundingClientRect();
+                busyCanvasWidth = Math.floor(rect.width);
+                busyCanvasHeight = Math.floor(rect.height);
+                if (
+                  canvas.width !== busyCanvasWidth ||
+                  canvas.height !== busyCanvasHeight
+                ) {
+                  canvas.width = busyCanvasWidth;
+                  canvas.height = busyCanvasHeight;
+                }
+              }
+              if (ctx) {
+                ctx.fillStyle = "#e51400";
+                ctx.strokeStyle = "#5a0000";
+                ctx.lineWidth = 1;
+              }
+            }
+
+            const w = busyCanvasWidth;
+            const h = busyCanvasHeight;
+
+            for (let d = 0; d < totalDotsToDraw; d++) {
+              let dotXNorm: number;
+              if (spanX > defaultJitter) {
+                // Randomize across the freeze / lag span [priorX, currentX]
+                dotXNorm = priorXNorm + Math.random() * spanX;
+              } else {
+                // Symmetrical jitter around current progress extent; center reaches right at current extent
+                const jitter = (Math.random() - 0.5) * defaultJitter;
+                dotXNorm = currentXNorm + jitter;
+              }
+              // Maximum x position is bounded by 1.0 (the maximum of the progress bar)
+              dotXNorm = Math.max(0, Math.min(1.0, dotXNorm));
+              const dotYNorm = Math.random(); // Full vertical range 0..1
+              const uX = Math.round(dotXNorm * 65535);
+              const uY = Math.round(dotYNorm * 65535);
+
+              const offset = busyDotCount * 3;
+              busyDotBuffer[offset] = uX;
+              busyDotBuffer[offset + 1] = uY;
+              busyDotBuffer[offset + 2] = uR;
+              busyDotCount++;
+
+              if (ctx && w > 0 && h > 0) {
+                const px = Math.round(dotXNorm * w);
+                const py = Math.round(dotYNorm * h);
+                ctx.beginPath();
+                ctx.arc(px, py, dotRadius, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.stroke();
+              }
+            }
+
+            busyLastFailErrorCount = currentFailErrorCount;
+            busyLastTotalExecuted = currentTotalExecuted;
+            busyLastXNorm = currentXNorm;
+          } else {
+            // Decay consecutive failure burst if we had a purely passing execution batch
+            if (dExec > 0) {
+              busyBurstFailures = Math.max(
+                0,
+                Math.floor(busyBurstFailures * 0.5)
+              );
+              busyLastTotalExecuted = currentTotalExecuted;
+            }
           }
         }
         break;
@@ -580,27 +787,18 @@ async function main() {
   // Load and save the state back to the webview.  There does not seem to be
   // an 'official' way to directly persist state within the extension itself,
   // at least as of vscode 1.69.2.  Hence, the roundtrip.
-  vscode.setState(
-    JSONN.parse(htmlUnescape(getElementByIdOrThrow("fuzzPanelState").innerHTML))
-  );
+  vscode.setState(viewState.panelState);
 
   // Update the list of hidden columns
-  const addlHiddenColumns = JSONN.parse(
-    htmlUnescape(getElementByIdOrThrow("fuzzHideColumns").innerHTML)
-  );
-  if (Array.isArray(addlHiddenColumns)) {
-    hiddenColumns.push(...addlHiddenColumns);
+  if (Array.isArray(viewState.hiddenColumns)) {
+    hiddenColumns.push(...viewState.hiddenColumns);
   }
 
   // Get the fuzzer language
-  lang = JSONN.parse<ProgramLanguage>(
-    htmlUnescape(getElementByIdOrThrow("fuzzLang").innerHTML)
-  );
+  lang = viewState.lang;
 
   // Get the PUT's current input argument names
-  putInputCols = JSONN.parse<string[]>(
-    htmlUnescape(getElementByIdOrThrow("fuzzInputCols").innerHTML)
-  );
+  putInputCols = viewState.inputCols;
 
   // ----------------------- Fill Grids ----------------------- //
 
@@ -663,6 +861,9 @@ async function main() {
               break;
             case "RandomInputGenerator":
               src = { [srcLabel]: "rnd" };
+              break;
+            case "UserInputGenerator":
+              src = { [srcLabel]: "usr" };
               break;
             default:
               throw new Error(
@@ -961,11 +1162,8 @@ async function main() {
     }); // for each type (e.g. bad output, passed)
 
     // If we need to toast a result, do that now
-    const toastResultElement = document.getElementById("fuzzFocusInput");
-    if (toastResultElement) {
-      const toastResult: unknown = JSONN.parse(
-        htmlUnescape(toastResultElement.innerHTML)
-      );
+    if (viewState.focusInput) {
+      const toastResult = viewState.focusInput;
       if (
         Array.isArray(toastResult) &&
         toastResult.length === 2 &&
@@ -1054,7 +1252,7 @@ function handleAddTestInput() {
       command: "fuzz.addTestInput",
       json: JSONN.stringify(overrides),
     };
-    vscode.postMessage(message);
+    postToController(message);
   } else {
     // Input already in the grid. Hide the add input pane.
     toggleAddTestInputOptions();
@@ -1085,7 +1283,7 @@ function handleToggleCoverageHeatmap() {
   const message: FuzzPanelMessageFromWebView = {
     command: `fuzz.coverage.${showingCoverage ? "show" : "hide"}`,
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleToggleCoverageHeatmap
 
 /**
@@ -1289,7 +1487,7 @@ function handlePinToggle(id: number, type: FuzzResultCategory) {
       command: pinning ? "test.pin" : "test.unpin",
       json: JSONN.stringify(msg),
     };
-    vscode.postMessage(message);
+    postToController(message);
 
     // Update the control state
     if (pinning) {
@@ -1417,7 +1615,7 @@ function handleCorrectToggle(
       command: isPinned ? "test.pin" : "test.unpin",
       json: JSONN.stringify(msg),
     };
-    vscode.postMessage(message);
+    postToController(message);
   });
 } // fn: handleCorrectToggle
 
@@ -1465,7 +1663,7 @@ function toggleExpandColumn(type: FuzzResultCategory) {
     command: "columns.sorted",
     json: JSONN.stringify(columnSortOrders),
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: toggleExpandColumn
 
 /**
@@ -1664,7 +1862,7 @@ function handleColumnSort(
       command: "columns.sorted",
       json: JSONN.stringify(columnSortOrders),
     };
-    vscode.postMessage(message);
+    postToController(message);
   }
 } // fn: handleColumnSort
 
@@ -2114,7 +2312,7 @@ function handleExpectedOutput({
               command: "test.pin",
               json: JSONN.stringify(msg),
             };
-            vscode.postMessage(message);
+            postToController(message);
           });
 
           // Re-draw the expected output row again
@@ -2300,11 +2498,12 @@ function buildExpectedTestCase(
  * from the UI and sends them to the extension to start the fuzzer.
  */
 function handleFuzzRun() {
+  clearBusyDots();
   const message: FuzzPanelMessageFromWebView = {
     command: "fuzz.run",
     json: JSONN.stringify(getConfigFromUi()),
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleFuzzRun
 
 /**
@@ -2312,23 +2511,25 @@ function handleFuzzRun() {
  * from the UI and sends them to the extension to start the fuzzer.
  */
 function handleFuzzContinue() {
+  clearBusyDots();
   const message: FuzzPanelMessageFromWebView = {
     command: "fuzz.continue",
     json: JSONN.stringify(getConfigFromUi()),
   };
-  vscode.postMessage(message);
-} // fn: handleFuzzRun
+  postToController(message);
+} // fn: handleFuzzContinue
 
 /**
  * Handles the fuzz.retest button onClick() event: retrieves the fuzzer options
  * from the UI and sends them to the extension to start the fuzzer.
  */
 function handleFuzzRetest() {
+  clearBusyDots();
   const message: FuzzPanelMessageFromWebView = {
     command: "fuzz.retest",
     json: JSONN.stringify(getConfigFromUi()),
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleFuzzRetest
 
 /**
@@ -2336,11 +2537,12 @@ function handleFuzzRetest() {
  * from the UI and sends them to the extension to clear the FuzzPanel
  */
 function handleFuzzClear() {
+  clearBusyDots();
   const message: FuzzPanelMessageFromWebView = {
     command: "fuzz.clear",
     json: JSONN.stringify(getConfigFromUi()),
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleFuzzClear
 
 /**
@@ -2380,6 +2582,9 @@ function getConfigFromUi(): FuzzPanelFuzzRunMessage {
   const AiInputGeneratorEnabled = getElementByIdOrThrow(
     `${fuzzBase}-gen-AiInputGenerator-enabled`
   );
+  const UserInputGeneratorEnabled = getElementByIdOrThrow(
+    `${fuzzBase}-gen-UserInputGenerator-enabled`
+  );
   const CoverageMeasureEnabled = getElementByIdOrThrow(
     `${fuzzBase}-measure-CoverageMeasure-enabled`
   );
@@ -2399,6 +2604,8 @@ function getConfigFromUi(): FuzzPanelFuzzRunMessage {
     document.getElementById("fuzz.addTestInput"), // may be null
     RandomInputGeneratorEnabled,
     MutationInputGeneratorEnabled,
+    AiInputGeneratorEnabled,
+    UserInputGeneratorEnabled,
     CoverageMeasureEnabled,
     CoverageMeasureWeight,
     FailedTestMeasureEnabled,
@@ -2489,6 +2696,12 @@ function getConfigFromUi(): FuzzPanelFuzzRunMessage {
               AiInputGeneratorEnabled.getAttribute("current-checked")) ===
             "true",
         },
+        UserInputGenerator: {
+          enabled:
+            (UserInputGeneratorEnabled.getAttribute("value") ??
+              UserInputGeneratorEnabled.getAttribute("current-checked")) ===
+            "true",
+        },
       },
     },
     args: [],
@@ -2519,6 +2732,8 @@ function getConfigFromUi(): FuzzPanelFuzzRunMessage {
     const strCharset = document.getElementById(idBase + "-strCharset");
     const strRegex = document.getElementById(idBase + "-strRegex");
     const isNoInput = document.getElementById(idBase + "-isNoInput");
+    const bigIntMin = document.getElementById(idBase + "-bigIntMin");
+    const bigIntMax = document.getElementById(idBase + "-bigIntMax");
 
     // Process numeric overrides
     if (numInteger && min && max) {
@@ -2531,6 +2746,24 @@ function getConfigFromUi(): FuzzPanelFuzzRunMessage {
         min: Math.min(minVal, maxVal),
         max: Math.max(minVal, maxVal),
       };
+    } // TODO: Validation !!!
+
+    // Process bigint overrides. These are sent to the back-end with JSONN,
+    // which round-trips bigints, so no lossy Number() conversion is needed.
+    if (bigIntMin && bigIntMax) {
+      disableArr.push(bigIntMin, bigIntMax);
+      const minVal = toBigIntOrUndefined(
+        bigIntMin.getAttribute("current-value")
+      );
+      const maxVal = toBigIntOrUndefined(
+        bigIntMax.getAttribute("current-value")
+      );
+      if (minVal !== undefined && maxVal !== undefined) {
+        thisOverride.bigInt = {
+          min: minVal < maxVal ? minVal : maxVal,
+          max: minVal < maxVal ? maxVal : minVal,
+        };
+      }
     } // TODO: Validation !!!
 
     // Process boolean overrides
@@ -2694,14 +2927,103 @@ function refreshValidators(validatorList: string[]) {
  * @param transformerList list of available input transformer names
  */
 function refreshTransformers(transformerList: string[]) {
-  const btn = document.getElementById("transformer.add");
-  if (btn) {
-    btn.innerText =
-      transformerList.length > 0
-        ? "Show Input Transformer"
-        : "Create Input Transformer";
+  const showBtn = document.getElementById("transformer.show");
+  if (showBtn) {
+    if (transformerList.length > 0) {
+      showBtn.classList.remove("hidden");
+    } else {
+      showBtn.classList.add("hidden");
+    }
+  }
+  const addBtn = document.getElementById("transformer.add");
+  if (addBtn) {
+    if (transformerList.length > 0) {
+      addBtn.classList.add("hidden");
+    } else {
+      addBtn.classList.remove("hidden");
+    }
   }
 } // fn: refreshTransformers
+
+/**
+ * Refreshes the displayed state for user input generators based on a list of
+ * user generator names provided from the back-end.
+ *
+ * @param userGeneratorList list of available user input generator names
+ */
+function refreshUserGenerators(userGeneratorList: string[]) {
+  const showBtn = document.getElementById("userGenerator.show");
+  if (showBtn) {
+    if (userGeneratorList.length > 0) {
+      showBtn.classList.remove("hidden");
+    } else {
+      showBtn.classList.add("hidden");
+    }
+  }
+  const addBtn = document.getElementById("userGenerator.add");
+  if (addBtn) {
+    if (userGeneratorList.length > 0) {
+      addBtn.classList.add("hidden");
+    } else {
+      addBtn.classList.remove("hidden");
+    }
+  }
+} // fn: refreshUserGenerators
+
+/**
+ * Send message to back-end to open user input generator in source code
+ */
+function handleShowUserGenerator() {
+  postToController({
+    command: "userGenerator.show",
+  });
+} // fn: handleShowUserGenerator()
+
+/**
+ * Send message to back-end to add user input generator code skeleton
+ */
+function handleAddUserGenerator() {
+  postToController({
+    command: "userGenerator.add",
+  });
+} // fn: handleAddUserGenerator()
+
+/**
+ * Send message to back-end to refresh the list of user input generators
+ */
+function handleGetListOfUserGenerators() {
+  postToController({
+    command: "userGenerator.getList",
+  });
+} // fn: handleGetListOfUserGenerators()
+
+/**
+ * Send message to back-end to open input transformer in source code
+ */
+function handleShowTransformer() {
+  postToController({
+    command: "transformer.show",
+  });
+} // fn: handleShowTransformer()
+
+/**
+ * Send message to back-end to add input transformer code skeleton
+ */
+function handleAddTransformer() {
+  const message: FuzzPanelMessageFromWebView = {
+    command: "transformer.add",
+  };
+  postToController(message);
+} // fn: handleAddTransformer()
+
+/**
+ * Send message to back-end to refresh the list of transformers
+ */
+function handleGetListOfTransformers() {
+  postToController({
+    command: "transformer.getList",
+  });
+} // fn: handleGetListOfTransformers()
 
 /**
  * Send message to back-end to add code skeleton to source code (because the
@@ -2711,18 +3033,8 @@ function handleAddValidator() {
   const message: FuzzPanelMessageFromWebView = {
     command: "validator.add",
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleAddValidator()
-
-/**
- * Send message to back-end to add input transformer code skeleton
- */
-function handleAddTransformer() {
-  vscode.postMessage({
-    command: "transformer.add",
-    json: JSONN.stringify(""),
-  });
-} // fn: handleAddTransformer()
 
 /**
  * Send message to back-end to add code skeleton to source code (because the
@@ -2732,7 +3044,7 @@ function handleOpenSource() {
   const message: FuzzPanelMessageFromWebView = {
     command: "open.source",
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleOpenSource()
 
 /**
@@ -2742,8 +3054,62 @@ function handleGetListOfValidators() {
   const message: FuzzPanelMessageFromWebView = {
     command: "validator.getList",
   };
-  vscode.postMessage(message);
+  postToController(message);
 } // fn: handleGetListOfValidators()
+
+/**
+ * Converts a control's value to a bigint.
+ *
+ * @param value The value of the control, or null if it has none
+ * @returns The value as a bigint, or undefined if it is not an integer
+ */
+function toBigIntOrUndefined(value: string | null): bigint | undefined {
+  if (value === null || !/^\s*-?\d+\s*$/.test(value)) {
+    return undefined;
+  }
+  return BigInt(value.trim());
+} // fn: toBigIntOrUndefined()
+
+/**
+ * Returns true if the DOM node is hidden using the 'hidden' class.
+ *
+ * @param e The DOM node to check for the 'hidden' class
+ * @returns true if the DOM node is hidden; false otherwise
+ */
+function isHidden(e: HTMLElement) {
+  return e.classList.contains("hidden");
+} // fn: isHidden()
+
+/**
+ * Toggles whether an element is hidden or not
+ *
+ * @param e DOM element to toggle
+ */
+function toggleHidden(e: Element) {
+  if (e.classList.contains("hidden")) {
+    e.classList.remove("hidden");
+  } else {
+    e.classList.add("hidden");
+  }
+} // fn: toggleHidden()
+
+/**
+ * Hides a DOM element
+ *
+ * @param e DOM element to hide
+ */
+function hide(e: Element) {
+  e.classList.add("hidden");
+} // fn: hide()
+
+/**
+ * Shows a DOM element
+ *
+ * @param e DOM element to hide
+ */
+function show(e: Element) {
+  e.classList.remove("hidden");
+} // fn: show()
 
 /**
  * Returns the number of columns in a table
@@ -2812,3 +3178,111 @@ function listForValidatorFnTooltip(validatorList: string[]) {
 function getIdBase(i: number) {
   return "argDef-" + i;
 } // fn: getIdBase()
+
+function cast<T>(val: unknown): T;
+function cast(val: unknown): unknown {
+  return val;
+} // fn: cast()
+
+/**
+ * Adapted from: escape-goat/index.js
+ *
+ * Escapes a string for use in HTML.
+ *
+ * @param str string to escape
+ * @returns escaped string
+ */
+function htmlEscape(str: string) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+} // fn: htmlEscape()
+
+/**
+ * Posts a message to the VS Code extension host serialized using JSONN.
+ *
+ * @param message The message to send to the host.
+ */
+function postToController(message: FuzzPanelMessageFromWebView): void {
+  vscode.postMessage({ jsonn: JSONN.stringify(message) });
+} // fn: postToController()
+
+/**
+ * Type guard function that returns true if `obj` is a JSONN envelope
+ *
+ * @param obj object to check
+ * @returns true if `obj` is a JSONN envelope
+ */
+function isJsonnEnvelope(obj: unknown): obj is { jsonn: string } {
+  return (
+    typeof obj === "object" &&
+    obj !== null &&
+    "jsonn" in obj &&
+    typeof obj.jsonn === "string"
+  );
+} // fn: isJsonnEnvelope()
+
+/**
+ * Redraws the error dots on the busy status bar canvas using the preserved
+ * normalized coordinates in busyDotBuffer.
+ */
+function redrawBusyDots(): void {
+  const canvas =
+    busyCanvasCached ?? document.getElementById("fuzzBusyDotCanvas");
+  if (!(canvas instanceof HTMLCanvasElement)) return;
+  busyCanvasCached = canvas;
+  const ctx = busyCtxCached ?? canvas.getContext("2d");
+  if (!ctx) return;
+  busyCtxCached = ctx;
+
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  busyCanvasWidth = Math.floor(rect.width);
+  busyCanvasHeight = Math.floor(rect.height);
+  if (canvas.width !== busyCanvasWidth || canvas.height !== busyCanvasHeight) {
+    canvas.width = busyCanvasWidth;
+    canvas.height = busyCanvasHeight;
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (busyDotCount === 0) return;
+  ctx.fillStyle = "#e51400";
+  ctx.strokeStyle = "#5a0000";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < busyDotCount; i++) {
+    const offset = i * 3;
+    const x = Math.round((busyDotBuffer[offset] / 65535) * canvas.width);
+    const y = Math.round((busyDotBuffer[offset + 1] / 65535) * canvas.height);
+    const r = busyDotBuffer[offset + 2] / 100;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  }
+} // fn: redrawBusyDots
+
+/**
+ * Clears recorded busy status bar error dots and resets the canvas.
+ */
+function clearBusyDots(): void {
+  busyDotCount = 0;
+  busyLastFailErrorCount = 0;
+  busyLastTotalExecuted = 0;
+  busyLastXNorm = 0;
+  busyFailRateEMA = 0;
+  busyHasEma = false;
+  busyBurstFailures = 0;
+  busyLastStats = undefined;
+  const canvas =
+    busyCanvasCached ?? document.getElementById("fuzzBusyDotCanvas");
+  if (canvas instanceof HTMLCanvasElement) {
+    busyCanvasCached = canvas;
+    const ctx = busyCtxCached ?? canvas.getContext("2d");
+    if (ctx) {
+      busyCtxCached = ctx;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+} // fn: clearBusyDots

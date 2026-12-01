@@ -2,7 +2,7 @@ import {
   importedLiteralDim2Type,
   testCoverageMultiFile2,
 } from "./Fuzzer.textfixturees2";
-import { UnsatisfiedAssumption } from "../Types";
+import { UnsatisfiedAssumption } from "@nanofuzz/runtime";
 
 /**
  * Fuzz target that alters its input - used to verify
@@ -138,8 +138,8 @@ type literalDim2Type = literalDim1Type[];
 type literalDim1Type = "hello"[];
 
 export type FuzzTestResult = {
-  in: (number | string | boolean)[];
-  out: number | string | boolean | null | undefined;
+  in: (number | string | boolean | bigint)[];
+  out: number | string | boolean | bigint | null | undefined;
   exception: boolean;
   timeout: boolean;
 };
@@ -203,6 +203,73 @@ export function targetTransformedCollapsingTransformer(_n: number): [number] {
   return [42];
 }
 
+/**
+ * User generator target and user generator functions for testing user generator features
+ */
+export function targetUserGen(n: number, s: string): string {
+  return `${s}:${n}`;
+}
+export function targetUserGenGenerator(
+  prng: () => number
+): [number, string] | undefined {
+  const n = Math.floor(prng() * 100);
+  return [n, "custom"];
+}
+
+let userGenFiniteCount = 0;
+export function targetUserGenFinite(n: number): number {
+  return n * 2;
+}
+export function targetUserGenFiniteGenerator(
+  _prng: () => number
+): [number] | undefined {
+  userGenFiniteCount++;
+  if (userGenFiniteCount > 3) {
+    return undefined; // Exhausted
+  }
+  return [userGenFiniteCount * 10];
+}
+
+export function targetUserGenException(n: number): number {
+  return n;
+}
+export function targetUserGenExceptionGenerator(
+  _prng: () => number
+): [number] | undefined {
+  throw new Error("User generator error message");
+}
+
+export function targetUserGenAssumption(n: number): number {
+  return n;
+}
+export function targetUserGenAssumptionGenerator(
+  _prng: () => number
+): [number] | undefined {
+  throw new UnsatisfiedAssumption("Illegal assumption in generator");
+}
+
+/**
+ * Unexported (module-private) fuzz targets
+ */
+function testUnexportedFunction(x: number, y: number): number {
+  if (x === 42 && y === 42) {
+    throw new Error("unexported secret hit");
+  }
+  return x + y;
+}
+
+const testUnexportedArrowFunction = (s: string): string => {
+  if (s === "private") {
+    throw new Error("unexported arrow hit");
+  }
+  return `hello ${s}`;
+};
+
+export const _unexportedReferenceSink = [
+  testUnexportedFunction,
+  testUnexportedArrowFunction,
+];
+
 export function targetValidatorTimeout(n: number): number {
   return n;
 }
@@ -262,3 +329,47 @@ export async function testAsyncGreetingValidator(
     ? "pass"
     : "fail";
 }
+
+/**
+ * BigInt fuzz target and validator
+ */
+export function testBigIntTarget(n: bigint): bigint {
+  if (n === 42n) {
+    throw new Error("Target crashed on 42n");
+  }
+  return n * 2n;
+}
+export function testBigIntTargetValidator(
+  r: FuzzTestResult
+): "pass" | "fail" | "unknown" {
+  if (r.exception) return "pass";
+  if (typeof r.out === "bigint" && typeof r.in[0] === "bigint") {
+    return r.out === r.in[0] * 2n ? "pass" : "fail";
+  }
+  return "fail";
+}
+
+/**
+ * Test fixtures for CLI shrinking and failure tests
+ */
+export function testAlwaysFailValidator(x: number): number {
+  return x;
+} // fn: testAlwaysFailValidator
+
+export function testAlwaysFailValidatorValidator(
+  _r: FuzzTestResult
+): "pass" | "fail" | "unknown" {
+  return "fail";
+} // fn: testAlwaysFailValidatorValidator
+
+export function testReturnNaN(_x: number): number {
+  return NaN;
+} // fn: testReturnNaN
+
+export function testTimeoutPut(x: number): number {
+  if (x > 0)
+    while (true) {
+      /* infinite loop */
+    }
+  return x;
+} // fn: testTimeoutPut
