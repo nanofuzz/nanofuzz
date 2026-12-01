@@ -5,29 +5,6 @@ import * as ProgramFactory from "../analysis/ProgramFactory";
 import { FuzzConfigStore } from "../FuzzConfigStore";
 import { isRecord } from "../../Util";
 
-class MockRunner extends AbstractRunner {
-  private _runFn: (inputs: unknown[]) => Promise<RunnerResult>;
-
-  public constructor(
-    name: string,
-    runFn: (inputs: unknown[]) => Promise<RunnerResult>
-  ) {
-    super(name);
-    this._runFn = runFn;
-  } // fn: constructor
-
-  public override killHost(): void {
-    // No-op
-  }
-
-  public override async run(
-    inputs: unknown[],
-    _timeout?: number
-  ): Promise<RunnerResult> {
-    return this._runFn(inputs);
-  } // fn: run
-}
-
 describe("fuzzer/generators/UserInputGenerator:", () => {
   const tsCode = `export function testFn(n: number, s: string): string { return s + n; }`;
   const program = ProgramFactory.fromSource(() => tsCode, "typescript");
@@ -42,7 +19,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
     expect(() => gen.next()).toThrow();
   });
 
-  it("produces inputs from runner and tags origin correctly", async () => {
+  it("produce inputs from runner and tags origin correctly", async () => {
     let passedInputs: unknown[] = [];
     const mockRunner = new MockRunner("testFnGenerator", async (inputs) => {
       passedInputs = inputs;
@@ -91,7 +68,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
     });
   });
 
-  it("exhausts when runner returns undefined or null", async () => {
+  it("treat results.length === 0 as an internal failure", async () => {
     let callCount = 0;
     const mockRunner = new MockRunner("testFnGenerator", async () => {
       callCount++;
@@ -122,13 +99,71 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
     const first = await gen.nextSoon();
     expect<unknown>(first.value[0].value).toBe(99);
 
-    // The second call is in-flight prefetching; once awaited, the generator exhausts
+    // The subsequent calls return results: [] which is an internal failure, not voluntary exhaustion.
+    // After consecutive failures threshold is reached, nextSoon() throws an Error.
+    let caughtError: unknown;
     while (gen.nextable() === "soon") {
       try {
         await gen.nextSoon();
-      } catch {
+      } catch (e: unknown) {
+        caughtError = e;
         break;
       }
+    }
+    expect(caughtError instanceof Error).toBeTrue();
+    if (caughtError instanceof Error) {
+      expect(caughtError.message).toContain("failed to produce valid inputs");
+    }
+    expect(gen.nextable()).toBe(false);
+    const cf: number = gen.consecutiveFailures;
+    expect(cf).toBe(5);
+  });
+
+  it("treat results === undefined as an internal error rather than voluntary exhaustion", async () => {
+    const mockRunner = new MockRunner("testFnGenerator", async () => {
+      return {
+        results: undefined!,
+        seq: 1,
+        env: {},
+      };
+    });
+
+    const dftOptions = FuzzConfigStore.getDefaultFuzzOptions();
+    const gen = new UserInputGenerator(fnDef, "seed123", mockRunner);
+    gen.onRunStart(true, [], undefined, dftOptions, mockRunner);
+
+    let caughtError: unknown;
+    try {
+      await gen.nextSoon();
+    } catch (e: unknown) {
+      caughtError = e;
+    }
+
+    expect(caughtError instanceof Error).toBeTrue();
+    expect(gen.nextable()).toBe(false);
+  });
+
+  it("treat runner failure as an internal error", async () => {
+    const mockRunner = new MockRunner("testFnGenerator", async () => {
+      throw new Error(
+        'Runner "testFnGenerator" IPC contract violation: requested 10 repetition(s) but host returned 0'
+      );
+    });
+
+    const dftOptions = FuzzConfigStore.getDefaultFuzzOptions();
+    const gen = new UserInputGenerator(fnDef, "seed123", mockRunner);
+    gen.onRunStart(true, [], undefined, dftOptions, mockRunner);
+
+    let caughtError: unknown;
+    try {
+      await gen.nextSoon();
+    } catch (e: unknown) {
+      caughtError = e;
+    }
+
+    expect(caughtError instanceof Error).toBeTrue();
+    if (caughtError instanceof Error) {
+      expect(caughtError.message).toContain("IPC contract violation");
     }
     expect(gen.nextable()).toBe(false);
   });
@@ -362,9 +397,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
 
     expect(caughtError instanceof Error).toBeTrue();
     if (caughtError instanceof Error) {
-      expect(caughtError.message).toContain(
-        "failed to produce valid inputs"
-      );
+      expect(caughtError.message).toContain("failed to produce valid inputs");
     }
   });
 
@@ -450,3 +483,26 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
     expect(gen.failureCount).toBe(2);
   });
 });
+
+class MockRunner extends AbstractRunner {
+  private _runFn: (inputs: unknown[]) => Promise<RunnerResult>;
+
+  public constructor(
+    name: string,
+    runFn: (inputs: unknown[]) => Promise<RunnerResult>
+  ) {
+    super(name);
+    this._runFn = runFn;
+  } // fn: constructor
+
+  public override killHost(): void {
+    // No-op
+  }
+
+  public override async run(
+    inputs: unknown[],
+    _timeout?: number
+  ): Promise<RunnerResult> {
+    return this._runFn(inputs);
+  } // fn: run
+} // class: MockRunner

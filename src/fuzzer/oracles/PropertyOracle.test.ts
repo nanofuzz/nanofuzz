@@ -3,23 +3,6 @@ import { Judgment } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
 import { RunnerResult } from "../runners/Types";
 
-class MockPropRunner extends AbstractRunner {
-  private readonly _runFn: () => Promise<RunnerResult>;
-
-  public constructor(name: string, runFn: () => Promise<RunnerResult>) {
-    super(name);
-    this._runFn = runFn;
-  }
-
-  public override async run(): Promise<RunnerResult> {
-    return this._runFn();
-  }
-
-  public override killHost(): void {
-    // No-op for mock
-  }
-}
-
 describe("fuzzer.oracles.PropertyOracle", () => {
   it("Property Oracle - summary - empty", () => {
     const judgments: Judgment[] = [];
@@ -29,7 +12,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - all unknown", () => {
+  it("summary - all unknown", () => {
     const judgments: Judgment[] = ["unknown", "unknown"];
     expect(PropertyOracle.summarize(judgments)).toBe("unknown");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -37,7 +20,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - unknowns and fails - 1", () => {
+  it("summary - unknowns and fails - 1", () => {
     const judgments: Judgment[] = ["unknown", "fail", "unknown"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -45,7 +28,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - unknowns and fails - 2", () => {
+  it("summary - unknowns and fails - 2", () => {
     const judgments: Judgment[] = ["fail", "unknown", "fail", "unknown"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -53,7 +36,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - unknowns and passes - 1", () => {
+  it("summary - unknowns and passes - 1", () => {
     const judgments: Judgment[] = ["unknown", "pass", "unknown"];
     expect(PropertyOracle.summarize(judgments)).toBe("pass");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -61,7 +44,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - unknowns and passes - 2", () => {
+  it("summary - unknowns and passes - 2", () => {
     const judgments: Judgment[] = ["pass", "unknown", "pass", "unknown"];
     expect(PropertyOracle.summarize(judgments)).toBe("pass");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -69,7 +52,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - passes and fails - 1", () => {
+  it("summary - passes and fails - 1", () => {
     const judgments: Judgment[] = ["pass", "fail"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -77,7 +60,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - passes and fails - 2", () => {
+  it("summary - passes and fails - 2", () => {
     const judgments: Judgment[] = ["pass", "pass", "fail"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -85,7 +68,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - passes and fails - 3", () => {
+  it("summary - passes and fails - 3", () => {
     const judgments: Judgment[] = ["fail", "pass", "pass"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -93,7 +76,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - passes, fails, and unknowns - 1", () => {
+  it("summary - passes, fails, and unknowns - 1", () => {
     const judgments: Judgment[] = ["unknown", "pass", "fail"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -101,7 +84,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - summary - passes, fails, and unknowns - 2", () => {
+  it("summary - passes, fails, and unknowns - 2", () => {
     const judgments: Judgment[] = ["pass", "unknown", "pass", "fail"];
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
     expect(PropertyOracle.summarize(judgments)).toEqual(
@@ -109,7 +92,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
   });
 
-  it("Property Oracle - judge handles error, timeout, skip, and values", async () => {
+  it("judge handles error, timeout, skip, and values", async () => {
     const mockRunnerPass = new MockPropRunner("passVal", async () => ({
       results: [{ tag: "value", value: "pass" }],
       seq: 0,
@@ -174,7 +157,62 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     }
   });
 
-  it("Property Oracle - mapJudgments maps value, timeout, skip, error, and return value issues", () => {
+  it("handle runner semantic failure", async () => {
+    const mockRunnerViolation = new MockPropRunner("violationVal", async () => {
+      throw new Error(
+        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
+      );
+    });
+
+    const oracle = new PropertyOracle([mockRunnerViolation]);
+    const res = await oracle.judge(
+      { in: [1], out: 1, exception: false, timeout: false },
+      100
+    );
+
+    expect(res.length).toBe(1);
+    const err = res[0];
+    expect(err instanceof Error).toBeTrue();
+    if (err instanceof Error) {
+      expect(err.message).toContain(
+        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
+      );
+    }
+  });
+
+  it("handle runner returning error result", async () => {
+    const mockRunnerError = new MockPropRunner(
+      "violationResultVal",
+      async () => ({
+        results: [
+          {
+            tag: "error",
+            name: "Error",
+            message:
+              'Runner "violationResultVal" IPC contract violation: requested 1 repetition(s) but host returned 0',
+          },
+        ],
+        seq: 0,
+        env: {},
+      })
+    );
+
+    const oracle = new PropertyOracle([mockRunnerError]);
+    const res = await oracle.judge(
+      { in: [1], out: 1, exception: false, timeout: false },
+      100
+    );
+
+    expect(res.length).toBe(1);
+    const err = res[0];
+    expect(err instanceof Error).toBeTrue();
+    if (err instanceof Error) {
+      expect(err.name).toBe("Error");
+      expect(err.message).toContain("IPC contract violation");
+    }
+  });
+
+  it("mapJudgments maps value, timeout, skip, error, and return value issues", () => {
     const validators = [
       { name: "vPass", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vFail", module: "mod", startOffset: 0, endOffset: 0 },
@@ -256,3 +294,20 @@ function summarizeOld(judgments: Judgment[]): Judgment {
   // Convert back to a v0.4-style judgment
   return s === true ? "pass" : s === false ? "fail" : "unknown";
 } // fn: summarizeOld
+
+class MockPropRunner extends AbstractRunner {
+  private readonly _runFn: () => Promise<RunnerResult>;
+
+  public constructor(name: string, runFn: () => Promise<RunnerResult>) {
+    super(name);
+    this._runFn = runFn;
+  }
+
+  public override async run(): Promise<RunnerResult> {
+    return this._runFn();
+  }
+
+  public override killHost(): void {
+    // No-op for mock
+  }
+} // class: MockPropRunner
