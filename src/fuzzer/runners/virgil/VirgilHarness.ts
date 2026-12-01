@@ -12,7 +12,7 @@ import * as Config from "../../../Config";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.1";
+const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.2";
 
 const _instrumentCache = new Map<
   string,
@@ -88,7 +88,12 @@ export function buildVirgilHarness(
         path.join(path.dirname(normTarget), "vendor", imp, `${imp}.v3`),
         path.join(path.dirname(normTarget), "deps", imp, `${imp}.v3`),
         path.join(path.dirname(path.dirname(normTarget)), imp, `${imp}.v3`),
-        path.join(path.dirname(path.dirname(normTarget)), imp, "src", `${imp}.v3`),
+        path.join(
+          path.dirname(path.dirname(normTarget)),
+          imp,
+          "src",
+          `${imp}.v3`
+        ),
       ];
       for (const cand of candidates) {
         if (fs.existsSync(cand)) {

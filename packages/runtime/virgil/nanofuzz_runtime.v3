@@ -1,7 +1,7 @@
 // NaNofuzz runtime library for Virgil
 
 component NanofuzzRuntime {
-    def version: string = "0.4.1";
+    def version: string = "0.4.2";
 
     def assume(cond: bool, msg: string) -> bool {
         if (!cond) {
