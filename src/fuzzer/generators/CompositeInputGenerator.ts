@@ -235,15 +235,30 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           g.waitUntilReady()
         );
 
-        if (remaining !== undefined) {
-          let timerId: NodeJS.Timeout;
-          const timeoutPromise = new Promise<void>((resolve) => {
-            timerId = setTimeout(resolve, remaining);
-          });
-          await Promise.race([...promises, timeoutPromise]);
-          clearTimeout(timerId!);
-        } else {
-          await Promise.race(promises);
+        let cancelInterval: NodeJS.Timeout | undefined;
+        let timerId: NodeJS.Timeout | undefined;
+        const timeoutPromise =
+          remaining !== undefined
+            ? new Promise<void>((resolve) => {
+                timerId = setTimeout(resolve, remaining);
+              })
+            : undefined;
+
+        try {
+          await Promise.race([
+            ...promises,
+            new Promise<void>((resolve) => {
+              cancelInterval = setInterval(() => {
+                if (this._cancelFn?.()) {
+                  resolve();
+                }
+              }, 50);
+            }),
+            ...(timeoutPromise ? [timeoutPromise] : []),
+          ]);
+        } finally {
+          if (cancelInterval !== undefined) clearInterval(cancelInterval);
+          if (timerId !== undefined) clearTimeout(timerId);
         }
 
         if (this._cancelFn?.()) {
