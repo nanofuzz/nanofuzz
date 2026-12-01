@@ -203,7 +203,7 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
       NANOFUZZ_PROVENANCE: expectedProvenance,
     });
 
-    expect(res.result.tag).toBe("value");
+    expect(res.results[0].tag).toBe("value");
     expect(sentBuffer).toBeDefined();
     const unpacked = JSONN.unpack<{
       seq: number;

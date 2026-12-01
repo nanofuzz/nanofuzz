@@ -1,10 +1,13 @@
 import fs from "node:fs";
+import { AbstractRunner } from "../AbstractRunner";
 import {
-  AbstractRunner,
+  RunnerInput,
   RunnerOverrides,
   RunnerResult,
+  RunnerResultItem,
   ValidatorResult,
-} from "../AbstractRunner";
+} from "../Types";
+import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -14,7 +17,8 @@ import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
 
 export type VirgilHostResponse = {
-  tag: "value" | "skip" | "error" | "timeout";
+  results?: RunnerResultItem[];
+  tag?: "value" | "skip" | "error" | "timeout";
   value?: unknown;
   message?: string;
   name?: string;
@@ -101,19 +105,21 @@ export class VirgilRunner extends AbstractRunner {
     inputs: unknown[],
     timeout: number | undefined = 0,
     validators: string[] = [],
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
 
     try {
       const host = await this._getHost();
 
-      const input = {
+      const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
+        repetitions: repetitions ?? 1,
         timeout: timeout ?? 0,
-        ...(validators.length > 0 ? { validators } : {}),
-        ...(env ? { env } : {}),
+        validators: validators ?? [],
+        env: env ?? {},
       };
 
       const encoded = JSONN.pack(input);
@@ -130,54 +136,46 @@ export class VirgilRunner extends AbstractRunner {
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
       const hostValidators = hostPayload.validators;
-      let resultInner: RunnerResult["result"];
+      let results: RunnerResultItem[] = [];
 
-      if (hostPayload.tag === "timeout") {
-        resultInner = {
-          tag: "timeout",
-          seq,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "skip") {
-        resultInner = {
-          tag: "skip",
-          message: hostPayload.message ?? "",
-          seq,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "error") {
-        resultInner = {
-          tag: "error",
-          name: hostPayload.name ?? "Panic",
-          message: hostPayload.message ?? "",
-          stack: hostPayload.stack,
-          source: hostPayload.source ?? "put",
-          seq,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else {
-        resultInner = {
-          tag: "value",
-          value: hostPayload.value,
-          seq,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
+      if (Array.isArray(hostPayload.results)) {
+        results = hostPayload.results.filter(isRunnerResultItem);
+      } else if (isRunnerResultItem(hostPayload)) {
+        results = [
+          {
+            ...hostPayload,
+            ...(hostValidators ? { validators: hostValidators } : {}),
+          },
+        ];
+      }
+
+      if (results.length === 0) {
+        results = [
+          {
+            tag: "error",
+            name: "UnknownVirgilRunnerError",
+            message: "Invalid response from host",
+          },
+        ];
       }
 
       return {
-        result: resultInner,
+        results,
+        seq,
         env: {},
       };
     } catch (e: unknown) {
       if (e instanceof Error) {
         return {
-          result: {
-            tag: "error",
-            name: e.name,
-            message: e.message,
-            stack: e.stack,
-            seq: thisSeq,
-          },
+          results: [
+            {
+              tag: "error",
+              name: e.name,
+              message: e.message,
+              stack: e.stack,
+            },
+          ],
+          seq: thisSeq,
           env: {},
         };
       }
