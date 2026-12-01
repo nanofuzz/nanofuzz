@@ -19,6 +19,8 @@ import * as ts from "typescript";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { serialize } from "node:v8";
+import { NodeHost } from "./NodeHost";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
 describe("fuzzer/runners/JavascriptRunner", () => {
@@ -205,6 +207,85 @@ module.exports = { sample };
           expect(unseededRes.result.value).toBeGreaterThanOrEqual(0);
           expect(unseededRes.result.value).toBeLessThan(1);
         }
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("error when host returns empty or undefined or mismatched eresults", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-contract-")
+    );
+    const jsPath = path.join(tmpDir, "contractModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function f(x) { return x; } module.exports = { f };`
+    );
+
+    try {
+      const runner = new InspectableJavascriptRunner(jsPath, "f");
+      await runner.onRunStart();
+
+      // host returns results: [] (0 results when 1 was expected)
+      const host1 = await runner.getHostForTesting();
+      spyOn(host1, "getResponseBuffer").and.returnValue(
+        Promise.resolve(serialize({ seq: 0, results: [] }))
+      );
+      const resEmpty = await runner.run([1], 2000);
+      expect(resEmpty.results.length).toBe(1);
+      expect(resEmpty.results[0].tag).toBe("error");
+      if (resEmpty.results[0].tag === "error") {
+        expect(resEmpty.results[0].message).toContain(
+          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+        );
+      }
+
+      // host returns results === undefined
+      const host2 = await runner.getHostForTesting();
+      spyOn(host2, "getResponseBuffer").and.returnValue(
+        Promise.resolve(serialize({ seq: 1 }))
+      );
+      const resUndefined = await runner.run([1], 2000);
+      expect(resUndefined.results.length).toBe(1);
+      expect(resUndefined.results[0].tag).toBe("error");
+      if (resUndefined.results[0].tag === "error") {
+        expect(resUndefined.results[0].message).toContain(
+          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+        );
+      }
+
+      // host returns mismatched repetition count (requested 4, returned 2)
+      const host3 = await runner.getHostForTesting();
+      spyOn(host3, "getResponseBuffer").and.returnValue(
+        Promise.resolve(
+          serialize({
+            seq: 2,
+            results: [
+              { tag: "value", value: 1 },
+              { tag: "value", value: 2 },
+            ],
+          })
+        )
+      );
+      const resMismatched = await runner.run([1], 2000, [], {}, 4);
+      expect(resMismatched.results.length).toBe(1);
+      expect(resMismatched.results[0].tag).toBe("error");
+      if (resMismatched.results[0].tag === "error") {
+        expect(resMismatched.results[0].message).toContain(
+          'Runner "f" IPC contract violation: requested 4 repetition(s) but host returned 2'
+        );
       }
 
       await runner.onRunEnd();
@@ -451,9 +532,11 @@ module.exports = { crash, ok };
 
       // First run crashes the process
       const crashRes = await runner.run([], 2000);
-      expect(crashRes.result.tag).toBe("error");
-      if (crashRes.result.tag === "error") {
-        expect(crashRes.result.message).toContain("Host exited unexpectedly");
+      expect(crashRes.results[0].tag).toBe("error");
+      if (crashRes.results[0].tag === "error") {
+        expect(crashRes.results[0].message).toContain(
+          "Host exited unexpectedly"
+        );
       }
 
       // Next run should automatically spawn a new host and succeed
@@ -1533,3 +1616,9 @@ module.exports = { readProvenance };
     }
   });
 });
+
+class InspectableJavascriptRunner extends JavascriptRunner {
+  public getHostForTesting(): Promise<NodeHost> {
+    return this._getHost();
+  } // fn: getHostForTesting
+}
