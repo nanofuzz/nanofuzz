@@ -795,8 +795,17 @@ def print_post_check_summary(results_rows: list, rubric: dict):
 
     total_trials = len(results_rows)
     completed = [r for r in results_rows if r.get("Status") == "COMPLETED"]
+    failed = [r for r in results_rows if r.get("Status") != "COMPLETED"]
     print(
-        f"Total Trials: {total_trials} | Completed: {len(completed)} | Failed: {total_trials - len(completed)}")
+        f"Total Trials: {total_trials} | Completed: {len(completed)} | Failed: {len(failed)}")
+
+    if failed:
+        failed_list = [
+            f"{r.get('RunID')} ({r.get('Task')} under {r.get('Treatment')}, rep {r.get('Replicate')}): {r.get('Error', 'unknown error')[:120]}"
+            for r in failed
+        ]
+        msg = f"Benchmark validation failed: {len(failed)} of {total_trials} trials did not complete successfully:\n" + "\n".join(f"  - {d}" for d in failed_list)
+        raise RuntimeError(msg)
 
     # Denominator Cross-Checks
     denom_errors = []
@@ -836,8 +845,13 @@ def print_post_check_summary(results_rows: list, rubric: dict):
         print(f"    [{rid}] {task:<15} under {tr:<6} => Elicited {el}/{tot} bugs ({rate:.1%}) | Cov: {cov}% ({r['BranchesCovered']}/{r['BranchesTotal']}) | Tests: {tests}")
 
     # Provenance Verification
-    prov_empty = [r["RunID"] for r in results_rows if r.get(
-        "BugsElicited", 0) > 0 and not r.get("ElicitingGenerators")]
+    prov_empty = [
+        r["RunID"]
+        for r in results_rows
+        if r.get("Status") == "COMPLETED"
+        and float(r.get("BugsElicited", 0)) > 0
+        and not r.get("ElicitingGenerators")
+    ]
     if not prov_empty:
         print("\n✓ Generator Provenance Chains: ALL VERIFIED (non-empty provenance for all elicited defects)")
     else:
