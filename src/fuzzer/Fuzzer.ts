@@ -908,6 +908,11 @@ export class Tester {
                       (performance.now() - runStats.timers.startGenTime)
                   )
                 : undefined;
+
+            if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+              continue;
+            }
+
             const waitTimer = setTimeout(() => {
               update({
                 type: "waiting-for-generator",
