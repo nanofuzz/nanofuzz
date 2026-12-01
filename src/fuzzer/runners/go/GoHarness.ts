@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import { FileCoverageData } from "istanbul-lib-coverage";
 import { GoCompiler } from "../../compilers/go/GoCompiler";
-import { GoCompilerError } from "../../compilers/Types";
+import { GoCompilerError } from "../../compilers/go/Types";
 import { GoProgram } from "../../analysis/go/GoProgram";
 import { FuzzEnv } from "../../Types";
 import { findInAncestor } from "../../Util";

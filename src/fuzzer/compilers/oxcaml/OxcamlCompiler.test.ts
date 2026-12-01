@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { OxcamlCompiler } from "./OxcamlCompiler";
 import * as CompilerFactory from "../CompilerFactory";
-import { OxcamlCompilerError } from "../Types";
+import { OxcamlCompilerError } from "./Types";
 
 describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
   let tempDir: string;

@@ -3,11 +3,8 @@ import path from "node:path";
 import os from "node:os";
 import * as Config from "../../../Config";
 import * as CompilerFactory from "../CompilerFactory";
-import {
-  VirgilCompiler,
-  parseVirgilCompilerOutput,
-} from "./VirgilCompiler";
-import { VirgilCompilerError } from "../Types";
+import { VirgilCompiler, parseVirgilCompilerOutput } from "./VirgilCompiler";
+import { VirgilCompilerError } from "./Types";
 
 describe("fuzzer/compilers/virgil/VirgilCompiler: ", () => {
   let tempDir: string;

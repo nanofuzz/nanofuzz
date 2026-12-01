@@ -9,7 +9,7 @@ import {
   CargoPackage,
   CargoMetadata,
 } from "../../compilers/rust/RustCompiler";
-import { RustCompilerError } from "../../compilers/Types";
+import { RustCompilerError } from "../../compilers/rust/Types";
 import { RustProgram } from "../../analysis/rust/RustProgram";
 import { FuzzEnv } from "../../Types";
 import { findInAncestor } from "../../Util";

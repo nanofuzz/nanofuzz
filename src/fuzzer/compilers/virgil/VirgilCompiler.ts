@@ -5,11 +5,8 @@ import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import * as JSONN from "../../../Jsonn";
 import * as Config from "../../../Config";
-import {
-  CompilerStaleness,
-  VirgilCompilerError,
-  VirgilCompilerErrorDetails,
-} from "../Types";
+import { CompilerStaleness } from "../Types";
+import { VirgilCompilerError, VirgilCompilerErrorDetails } from "./Types";
 
 export interface VirgilCompilerOptions {
   tmpDir: string;
@@ -111,7 +108,11 @@ export class VirgilCompiler {
 
     const outDir = path.join(
       this._options.tmpDir,
-      crypto.createHash("sha256").update(this._moduleFile).digest("hex").slice(0, 16)
+      crypto
+        .createHash("sha256")
+        .update(this._moduleFile)
+        .digest("hex")
+        .slice(0, 16)
     );
     fs.mkdirSync(outDir, { recursive: true });
     const outFile = path.join(outDir, "binary");
@@ -201,9 +202,7 @@ export class VirgilCompiler {
 
     // Check system PATH
     const pathVal =
-      Object.entries(env).find(
-        ([k]) => k.toLowerCase() === "path"
-      )?.[1] ?? "";
+      Object.entries(env).find(([k]) => k.toLowerCase() === "path")?.[1] ?? "";
 
     const pathDirs = pathVal.split(path.delimiter).filter(Boolean);
     for (const dir of pathDirs) {
@@ -257,7 +256,8 @@ export function parseVirgilCompilerOutput(
 ): VirgilCompilerErrorDetails {
   const combined = `${stderr}\n${stdout}`.trim();
   const lines = combined.split("\n").filter((l) => l.trim().length > 0);
-  const diagnostics: NonNullable<VirgilCompilerErrorDetails["diagnostics"]> = [];
+  const diagnostics: NonNullable<VirgilCompilerErrorDetails["diagnostics"]> =
+    [];
 
   const locRegex = /^([^:\n]+):(\d+):(\d+):\s+(.+)$/gm;
   let match: RegExpExecArray | null;

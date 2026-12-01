@@ -7,11 +7,8 @@ import * as JSONN from "../../../Jsonn";
 import { FuzzStatusUpdater } from "../../Types";
 import { findInAncestor } from "../../Util";
 import * as Config from "../../../Config";
-import {
-  CompilerStaleness,
-  JavaCompilerError,
-  JavaCompilerErrorDetails,
-} from "../Types";
+import { CompilerStaleness } from "../Types";
+import { JavaCompilerError, JavaCompilerErrorDetails } from "./Types";
 import { JavaProgram } from "../../analysis/java/JavaProgram";
 
 /**
