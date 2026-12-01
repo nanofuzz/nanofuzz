@@ -365,6 +365,7 @@ export class VirgilProgram extends AbstractProgram {
     }
 
     const cmt = extractLeadingDocComment(outerDecl);
+    const putTargets = AbstractProgram.extractPutTargets(cmt);
 
     const fnRef: FunctionRef = {
       module: this._filename,
@@ -381,6 +382,7 @@ export class VirgilProgram extends AbstractProgram {
       args,
       ...(returnType ? { returnType } : {}),
       ...(cmt ? { cmt } : {}),
+      ...(putTargets && putTargets.length > 0 ? { putTargets } : {}),
     };
 
     return fnRef;
@@ -652,9 +654,7 @@ function resolveVirgilPrimitive(
       return {
         tag: ArgTag.BIGINT,
         options: {
-          bigintIntervals: [
-            { min: 0n, max: 18446744073709551615n },
-          ],
+          bigintIntervals: [{ min: 0n, max: 18446744073709551615n }],
         },
       };
     case "float":
@@ -713,9 +713,16 @@ function extractLeadingDocComment(node: Parser.SyntaxNode): string | undefined {
       prev.type === "block_comment")
   ) {
     const text = prev.text.trim();
-    if (text.startsWith("///") || text.startsWith("//") || text.startsWith("/*")) {
+    if (
+      text.startsWith("///") ||
+      text.startsWith("//") ||
+      text.startsWith("/*")
+    ) {
       comments.unshift(
-        text.replace(/^(\/\/\/?|\/\*+)\s?/, "").replace(/\*+\/$/, "").trim()
+        text
+          .replace(/^(\/\/\/?|\/\*+)\s?/, "")
+          .replace(/\*+\/$/, "")
+          .trim()
       );
     }
     prev = prev.previousNamedSibling;

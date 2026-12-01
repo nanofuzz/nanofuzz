@@ -254,7 +254,11 @@ def levenshtein(a: string, b: string) -> int {
     return 0;
 }
 `;
-    const program = ProgramFactory.fromSource(() => src, "virgil", "levenshtein.v3");
+    const program = ProgramFactory.fromSource(
+      () => src,
+      "virgil",
+      "levenshtein.v3"
+    );
     expect("min3" in program.functions).toBeTrue();
     expect("levenshtein" in program.functions).toBeTrue();
   });
@@ -295,5 +299,29 @@ def compute() -> int {
     expect(directImports).toContain("MathLib");
     expect(directImports).not.toContain("System");
     expect(directImports).not.toContain("Virgil");
+  });
+
+  it("extracts PUT targets from leading comments", () => {
+    const fileV3 = path.join(tempDir, "harness.v3");
+    const src = `
+// @put(TargetOne, TargetTwo)
+def testHarness(x: int) -> int {
+    return x;
+}
+
+// nanofuzz:put TargetThree
+def testHarness2(y: int) -> int {
+    return y;
+}
+`;
+    fs.writeFileSync(fileV3, src);
+
+    const program = ProgramFactory.fromFile(fileV3, "virgil");
+    const fns = program.functionsExported;
+    expect(fns["testHarness"].getPutTargets()).toEqual([
+      "TargetOne",
+      "TargetTwo",
+    ]);
+    expect(fns["testHarness2"].getPutTargets()).toEqual(["TargetThree"]);
   });
 });
