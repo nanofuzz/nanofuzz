@@ -10,6 +10,7 @@ import { FuzzEnv } from "../../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import * as Parser from "../../adapters/ParserAdapter";
+import * as JSONN from "../../../Jsonn";
 
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
@@ -70,7 +71,10 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
 
   it("RunnerFactory returns VirgilRunner for .v3 modules", () => {
     const v3File = path.join(tempDir, "test.v3");
-    fs.writeFileSync(v3File, "def add(a: int, b: int) -> int { return a + b; }\n");
+    fs.writeFileSync(
+      v3File,
+      "def add(a: int, b: int) -> int { return a + b; }\n"
+    );
 
     const program = ProgramFactory.fromFile(v3File, "virgil");
     const fnDef = program.functionsExported["add"];
@@ -149,5 +153,63 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     const result = await runner.run([5], 1000);
     expect(result).toBeDefined();
     await runner.onRunEnd();
+  });
+
+  it("propagate extra env variables into run request payload", async () => {
+    const v3File = path.join(tempDir, "prov.v3");
+    fs.writeFileSync(
+      v3File,
+      `def readProv() -> string {
+    return "ok";
+}\n`
+    );
+
+    const program = ProgramFactory.fromFile(v3File, "virgil");
+    const fnDef = program.functionsExported["readProv"];
+    const env = createRunnerTestEnv(fnDef);
+
+    let sentBuffer: Buffer | undefined;
+
+    class MockVirgilHost extends VirgilHost {
+      public override get isActive(): boolean {
+        return true;
+      }
+      public override sendMessage(buf: string | Buffer): void {
+        sentBuffer = typeof buf === "string" ? Buffer.from(buf, "utf-8") : buf;
+      }
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack({
+          tag: "value",
+          value: "ok",
+          seq: 0,
+        });
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+      public override kill(): void {}
+    }
+
+    class TestableVirgilRunner extends VirgilRunner {
+      public setMockHost(host: VirgilHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableVirgilRunner(v3File, "readProv", env);
+    const mockHost = new MockVirgilHost(process.execPath);
+    runner.setMockHost(mockHost);
+
+    const expectedProvenance = "SeedInput->Mutation[string-replaceOneChar]";
+    const res = await runner.run([], 1000, [], {
+      NANOFUZZ_PROVENANCE: expectedProvenance,
+    });
+
+    expect(res.result.tag).toBe("value");
+    expect(sentBuffer).toBeDefined();
+    const unpacked = JSONN.unpack<{
+      seq: number;
+      env?: Record<string, string>;
+    }>(sentBuffer!);
+    expect(unpacked.env).toBeDefined();
+    expect(unpacked.env?.NANOFUZZ_PROVENANCE).toBe(expectedProvenance);
   });
 });
