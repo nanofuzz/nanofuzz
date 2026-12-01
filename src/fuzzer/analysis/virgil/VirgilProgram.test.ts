@@ -278,6 +278,11 @@ def levenshtein(a: string, b: string) -> int {
     expect(localModules.length).toBe(2);
     expect(localModules.some((f) => f.includes("helper.v3"))).toBeTrue();
     expect(localModules.some((f) => f.includes("sub.v3"))).toBeTrue();
+
+    const projectFiles = VirgilProgram.findProjectSourceFiles(mainV3);
+    expect(projectFiles.length).toBe(2);
+    expect(projectFiles.some((f) => f.includes("helper.v3"))).toBeTrue();
+    expect(projectFiles.some((f) => f.includes("sub.v3"))).toBeTrue();
   });
 
   it("discovers direct external imports excluding Virgil builtins", () => {

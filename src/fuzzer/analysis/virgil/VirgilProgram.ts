@@ -508,6 +508,16 @@ export class VirgilProgram extends AbstractProgram {
     sourceFile: string,
     visited: Set<string> = new Set()
   ): string[] {
+    return VirgilProgram.findProjectSourceFiles(sourceFile, visited);
+  } // fn: findLocalModules
+
+  /**
+   * Discovers all .v3 source files across the project (excluding tests, vendor, node_modules, and hidden dirs).
+   */
+  public static findProjectSourceFiles(
+    sourceFile: string,
+    visited: Set<string> = new Set()
+  ): string[] {
     const norm = fs.existsSync(sourceFile)
       ? fs.realpathSync(path.resolve(sourceFile))
       : path.resolve(sourceFile);
@@ -520,16 +530,19 @@ export class VirgilProgram extends AbstractProgram {
       try {
         const entries = fs.readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
+          if (
+            entry.name.startsWith(".") ||
+            entry.name === "node_modules" ||
+            entry.name === "vendor" ||
+            entry.name === "third_party" ||
+            entry.name === "target" ||
+            entry.name === "build"
+          ) {
+            continue;
+          }
           const fullPath = path.join(dir, entry.name);
           if (entry.isDirectory()) {
-            if (
-              entry.name !== "node_modules" &&
-              entry.name !== ".git" &&
-              entry.name !== "vendor" &&
-              entry.name !== "third_party"
-            ) {
-              walkDir(fullPath);
-            }
+            walkDir(fullPath);
           } else if (entry.isFile() && entry.name.endsWith(".v3")) {
             const real = fs.realpathSync(fullPath);
             if (!visited.has(real) && real !== norm) {
@@ -545,7 +558,7 @@ export class VirgilProgram extends AbstractProgram {
 
     walkDir(projectRoot);
     return results;
-  } // fn: findLocalModules
+  } // fn: findProjectSourceFiles
 
   /**
    * Discovers external directly imported component/library names,
