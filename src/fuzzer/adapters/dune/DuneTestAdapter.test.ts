@@ -221,8 +221,7 @@ describe("fuzzer/adapters/dune/DuneTestAdapter:", () => {
   it("compiles and executes synthesized OCaml regression tests via dune runtest", () => {
     const duneBin = OxcamlCompiler.resolveDune();
     if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
+      throw new Error("Dune executable not found in environment");
     }
 
     const runtimePath = path.resolve("./packages/runtime/oxcaml");
