@@ -1,0 +1,220 @@
+{
+  version: "0.4.0",
+  options: {},
+  functions: {
+    decode: {
+      options: {},
+      tests: {
+        '{"value":[[160]]}': {
+          input: [
+            {
+              name: "src",
+              offset: 0,
+              value: [160],
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: "",
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":[[161,97]]}': {
+          input: [
+            {
+              name: "src",
+              offset: 0,
+              value: [161, 97],
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: "a",
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":[[165,104,101,108,108,111]]}': {
+          input: [
+            {
+              name: "src",
+              offset: 0,
+              value: [165, 104, 101, 108, 108, 111],
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: "hello",
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":[[168,110,97,110,111,102,117,122,122]]}': {
+          input: [
+            {
+              name: "src",
+              offset: 0,
+              value: [168, 110, 97, 110, 111, 102, 117, 122, 122],
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: "nanofuzz",
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":[[172,104,101,108,108,111,32,119,111,114,108,100,33]]}': {
+          input: [
+            {
+              name: "src",
+              offset: 0,
+              value: [
+                172, 104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 33,
+              ],
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: "hello world!",
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+      },
+    },
+    encode: {
+      options: {},
+      tests: {
+        '{"value":[""]}': {
+          input: [
+            {
+              name: "s",
+              offset: 0,
+              value: "",
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: [160],
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":["a"]}': {
+          input: [
+            {
+              name: "s",
+              offset: 0,
+              value: "a",
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: [161, 97],
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":["hello"]}': {
+          input: [
+            {
+              name: "s",
+              offset: 0,
+              value: "hello",
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: [165, 104, 101, 108, 108, 111],
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":["nanofuzz"]}': {
+          input: [
+            {
+              name: "s",
+              offset: 0,
+              value: "nanofuzz",
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: [168, 110, 97, 110, 111, 102, 117, 122, 122],
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+        '{"value":["hello world!"]}': {
+          input: [
+            {
+              name: "s",
+              offset: 0,
+              value: "hello world!",
+              origin: { type: "user" },
+            },
+          ],
+          output: [],
+          expectedOutput: [
+            {
+              name: "0",
+              offset: 0,
+              value: [
+                172, 104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 33,
+              ],
+              origin: { type: "user" },
+            },
+          ],
+          pinned: true,
+        },
+      },
+    },
+  },
+}

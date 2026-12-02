@@ -62,6 +62,7 @@ describe("fuzzer: virgil targets", () => {
       },
     ];
 
+    const results: FuzzTestResult[] = [];
     const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.v3",
       "throws",
@@ -71,7 +72,7 @@ describe("fuzzer: virgil targets", () => {
         fnTimeout: 2000,
         suiteTimeout: 10000,
       }
-    ).test(pinned, {});
+    ).test(pinned, {}, undefined, undefined, (r) => results.push(r));
 
     expect(fuzzResult.stats.outcomes.total).toBe(2);
     expect(fuzzResult.stats.outcomes.exceptions).toBe(1);
@@ -133,5 +134,159 @@ describe("fuzzer: virgil targets", () => {
 
     expect(fuzzResult.stats.outcomes.total).toBe(1);
     expect(fuzzResult.stats.outcomes.exceptions).toBe(0);
+  });
+
+  it("virgil messagepack decode with official seed outputs and validator", async () => {
+    const seeds: FuzzPinnedTest[] = [
+      {
+        input: [
+          {
+            name: "src",
+            offset: 0,
+            value: [0xa8, 0x6e, 0x61, 0x6e, 0x6f, 0x66, 0x75, 0x7a, 0x7a],
+            origin: { type: "user" },
+          },
+        ],
+        output: [],
+        expectedOutput: [
+          {
+            name: "0",
+            offset: 0,
+            value: "nanofuzz",
+            origin: { type: "user" },
+          },
+        ],
+        pinned: true,
+      },
+      {
+        input: [
+          {
+            name: "src",
+            offset: 0,
+            value: [
+              0xac, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c,
+              0x64, 0x21,
+            ],
+            origin: { type: "user" },
+          },
+        ],
+        output: [],
+        expectedOutput: [
+          {
+            name: "0",
+            offset: 0,
+            value: "hello world!",
+            origin: { type: "user" },
+          },
+        ],
+        pinned: true,
+      },
+    ];
+
+    const results: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "../../packages/msgpack/virgil/msgpack.v3",
+      "decode",
+      {
+        ...intOptions,
+        maxTests: 10,
+        fnTimeout: 2000,
+        useProperty: true,
+        useHuman: true,
+        suiteTimeout: 10000,
+      }
+    ).test(seeds, { gen: true }, undefined, undefined, (r) => results.push(r));
+
+    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+    expect(fuzzResult.stats.outcomes.oracles.heuristic.pass).toEqual(
+      fuzzResult.stats.outcomes.total
+    );
+    expect(fuzzResult.stats.outcomes.oracles.property.pass).toEqual(
+      fuzzResult.stats.outcomes.total
+    );
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results[0].output[0].value === "nanofuzz").toBeTrue();
+    expect(results[1].output[0].value === "hello world!").toBeTrue();
+    results.forEach((r) => {
+      expect(r.passedValidators.length).toBe(1);
+      expect(r.passedValidator).toBe("pass");
+    });
+  });
+
+  it("virgil messagepack encode with official seed outputs and validator", async () => {
+    const seeds: FuzzPinnedTest[] = [
+      {
+        input: [
+          {
+            name: "s",
+            offset: 0,
+            value: "nanofuzz",
+            origin: { type: "user" },
+          },
+        ],
+        output: [],
+        expectedOutput: [
+          {
+            name: "0",
+            offset: 0,
+            value: new Uint8Array([
+              0xa8, 0x6e, 0x61, 0x6e, 0x6f, 0x66, 0x75, 0x7a, 0x7a,
+            ]),
+            origin: { type: "user" },
+          },
+        ],
+        pinned: true,
+      },
+      {
+        input: [
+          {
+            name: "s",
+            offset: 0,
+            value: "hello world!",
+            origin: { type: "user" },
+          },
+        ],
+        output: [],
+        expectedOutput: [
+          {
+            name: "0",
+            offset: 0,
+            value: new Uint8Array([
+              0xac, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c,
+              0x64, 0x21,
+            ]),
+            origin: { type: "user" },
+          },
+        ],
+        pinned: true,
+      },
+    ];
+
+    const results: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "../../packages/msgpack/virgil/msgpack.v3",
+      "encode",
+      {
+        ...intOptions,
+        maxTests: 10,
+        fnTimeout: 2000,
+        useProperty: true,
+        useHuman: true,
+        suiteTimeout: 10000,
+      }
+    ).test(seeds, { gen: true }, undefined, undefined, (r) => results.push(r));
+
+    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+    expect(fuzzResult.stats.outcomes.oracles.heuristic.pass).toEqual(
+      fuzzResult.stats.outcomes.total
+    );
+    expect(fuzzResult.stats.outcomes.oracles.property.pass).toEqual(
+      fuzzResult.stats.outcomes.total
+    );
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    results.forEach((r) => {
+      expect(r.passedValidators.length).toBe(1);
+      expect(r.passedValidator).toBe("pass");
+    });
   });
 });

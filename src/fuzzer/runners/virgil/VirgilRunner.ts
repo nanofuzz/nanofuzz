@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
+import { PutTimeoutName } from "../AbstractHost";
 import {
   RunnerInput,
   RunnerOverrides,
@@ -48,6 +49,14 @@ export class VirgilRunner extends AbstractRunner {
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
 
+  /**
+   * Constructs a new VirgilRunner for the given module file and target function.
+   *
+   * @param filename Absolute path to the Virgil source file
+   * @param fn Target function name
+   * @param env Fuzzing environment configuration
+   * @param overrides Execution overrides
+   */
   constructor(
     filename: string,
     fn: string,
@@ -61,6 +70,11 @@ export class VirgilRunner extends AbstractRunner {
     this._overrides = overrides;
   } // constructor
 
+  /**
+   * Initializes compilation and static coverage mapping before executing test batches.
+   *
+   * @returns Promise resolving when startup preparations complete
+   */
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
@@ -101,6 +115,16 @@ export class VirgilRunner extends AbstractRunner {
     }
   } // fn: onRunStart
 
+  /**
+   * Executes a single test case input or repeated iterations against the Virgil host.
+   *
+   * @param inputs Array of input argument values
+   * @param timeout Execution timeout in milliseconds (0 for unlimited)
+   * @param validators Array of companion property validator function names
+   * @param env Optional environment variable overrides
+   * @param repetitions Number of repetitions to run in batch
+   * @returns RunnerResult containing outcome tag, return values, errors, or timeouts
+   */
   public async run(
     inputs: unknown[],
     timeout: number | undefined = 0,
@@ -172,6 +196,27 @@ export class VirgilRunner extends AbstractRunner {
       this.killHost();
 
       if (e instanceof Error) {
+        if (e.name === PutTimeoutName || e.message === "PutTimeout") {
+          return {
+            results: [{ tag: "timeout" }],
+            seq: thisSeq,
+            env: {},
+          };
+        }
+
+        if (hostStderr.includes("UnsatisfiedAssumption")) {
+          return {
+            results: [
+              {
+                tag: "skip",
+                message: hostStderr.trim(),
+              },
+            ],
+            seq: thisSeq,
+            env: {},
+          };
+        }
+
         // If the process crashed/aborted with stderr or non-zero exit, capture as PUT panic
         if (
           hostStderr.trim().length > 0 ||
@@ -211,6 +256,11 @@ export class VirgilRunner extends AbstractRunner {
     }
   } // fn: run
 
+  /**
+   * Spawns or returns the active Virgil runner host process.
+   *
+   * @returns Active VirgilHost instance ready for execution requests
+   */
   protected override async _getHost(): Promise<VirgilHost> {
     if (this._host && this._host.isActive) {
       return this._host;
@@ -243,22 +293,45 @@ export class VirgilRunner extends AbstractRunner {
     throw new Error(`Virgil runner host failed to start: ${okcode}`);
   } // fn: _getHost
 
+  /**
+   * Returns the path to the target source file being executed.
+   *
+   * @returns Absolute path to target source file
+   */
   public override get filename(): string {
     return this._filename;
   } // get: filename
 
+  /**
+   * Returns static coverage structural metadata across all monitored files.
+   *
+   * @returns CoverageMapData mapping file paths to static branch/stmt metadata
+   */
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
 
+  /**
+   * Returns coverage metrics recorded from the most recent test run.
+   *
+   * @returns CoverageMapData with hit counts
+   */
   public override get lastRunCoverage(): CoverageMapData | undefined {
     return this._lastRunCoverage ?? this._coverageInfo;
   } // get: lastRunCoverage
 
+  /**
+   * Registers a callback invoked whenever dynamic coverage information arrives from the host.
+   *
+   * @param callback Function receiving dynamic coverage payload
+   */
   public override onCoverage(callback: (covData: unknown) => void): void {
     this._coverageCallback = callback;
   } // fn: onCoverage
 
+  /**
+   * Terminates the active runner host process and releases its process resources.
+   */
   public killHost(): void {
     if (this._host) {
       this._host.kill();
@@ -266,6 +339,11 @@ export class VirgilRunner extends AbstractRunner {
     }
   } // fn: killHost
 
+  /**
+   * Cleans up runner host execution sessions and temporary processes on suite completion.
+   *
+   * @returns Promise resolving when host cleanup completes
+   */
   public override async onRunEnd(): Promise<void> {
     await super.onRunEnd();
     this.killHost();

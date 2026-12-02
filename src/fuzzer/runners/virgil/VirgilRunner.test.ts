@@ -215,8 +215,9 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     const env = createRunnerTestEnv(fnDef);
 
     class CrashingHost extends VirgilHost {
+      private _active = true;
       public override get isActive(): boolean {
-        return false;
+        return this._active;
       }
       public override get exitCode(): number {
         return 139; // SIGSEGV
@@ -226,9 +227,12 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
       }
       public override sendMessage(_buf: string | Buffer): void {}
       public override async getResponseBuffer(): Promise<Buffer> {
+        this._active = false;
         throw new Error("Host pipe error: read ECONNRESET");
       }
-      public override kill(): void {}
+      public override kill(): void {
+        this._active = false;
+      }
     }
 
     class TestableVirgilRunner extends VirgilRunner {

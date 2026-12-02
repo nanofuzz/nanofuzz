@@ -13,7 +13,7 @@ import {
   TypeAnnotationOptionDefaults,
   ProgramLanguage,
 } from "../Types";
-import { getErrorMessageOrJson } from "../../Util";
+import { findInAncestor, getErrorMessageOrJson } from "../../Util";
 import * as JSONN from "../../../Jsonn";
 import * as Parser from "../../adapters/ParserAdapter";
 import { ArgDef } from "../ArgDef";
@@ -23,6 +23,14 @@ export class VirgilProgram extends AbstractProgram {
   public static readonly extensions: readonly string[] = Object.freeze([".v3"]);
   protected _ast: Parser.Tree | undefined;
 
+  /**
+   * Initializes a new VirgilProgram instance for the given source file.
+   *
+   * @param getSource Function providing the module source code string
+   * @param filename Path to the Virgil source file
+   * @param options Argument configuration options
+   * @param parent Optional parent abstract program
+   */
   constructor(
     getSource: () => string,
     filename: string,
@@ -35,18 +43,32 @@ export class VirgilProgram extends AbstractProgram {
         `A "${VirgilProgram.lang}" program cannot be a child of a "${parent.lang}" program.`
       );
     }
-  }
+  } // constructor
 
+  /**
+   * Returns the program language identifier ("virgil").
+   *
+   * @returns ProgramLanguage literal
+   */
   public get lang(): ProgramLanguage {
     return VirgilProgram.lang;
-  }
+  } // get: lang
 
+  /**
+   * Returns the file extensions recognized for Virgil programs.
+   *
+   * @returns Array of file extensions
+   */
   public get extensions(): readonly string[] {
     return VirgilProgram.extensions;
-  }
+  } // get: extensions
 
   /**
    * Returns a Virgil type annotation string for the given argument.
+   *
+   * @param arg Argument definition to annotate
+   * @param options Formatting options for type annotation
+   * @returns Formatted Virgil type string
    */
   public static getTypeAnnotation(
     arg: ArgDef,
@@ -62,6 +84,10 @@ export class VirgilProgram extends AbstractProgram {
 
   /**
    * Returns the base Virgil type string for the given argument.
+   *
+   * @param arg Argument definition to inspect
+   * @param options Formatting options for type annotation
+   * @returns Base Virgil type string
    */
   public static getBaseType(
     arg: ArgDef,
@@ -136,6 +162,12 @@ export class VirgilProgram extends AbstractProgram {
     }
   } // fn: getBaseType
 
+  /**
+   * Resolves a TypeRef descriptor into a fully-qualified concrete ArgTag type.
+   *
+   * @param typeRef The TypeRef descriptor to resolve
+   * @returns Resolved TypeRef with concrete type metadata
+   */
   public resolveTypeRef(typeRef: TypeRef): TypeRef {
     if (typeRef.type && typeRef.type.type !== ArgTag.UNRESOLVED) {
       if (typeRef.type.resolved) {
@@ -160,7 +192,7 @@ export class VirgilProgram extends AbstractProgram {
     }
 
     const name = typeRef.typeRefName;
-    if (name === "FuzzTestResult" || name === "prng") {
+    if (name === "FuzzTestResult" || name === "prng" || name === "Msgpck") {
       typeRef.type = {
         type: ArgTag.OBJECT,
         dims: 0,
@@ -205,10 +237,20 @@ export class VirgilProgram extends AbstractProgram {
     );
   } // fn: resolveTypeRef
 
+  /**
+   * Parses Virgil source code into an abstract syntax tree using Tree-sitter.
+   *
+   * @param src Virgil source code string
+   */
   protected _parse(src: string): void {
     this._ast = Parser.parse(VirgilProgram.lang, src) ?? undefined;
   } // fn: _parse
 
+  /**
+   * Discovers and parses component imports declared in the Virgil module.
+   *
+   * @returns ProgramImports collection
+   */
   protected _findImports(): ProgramImports {
     const imports: ProgramImports = { programs: {}, identifiers: {} };
     if (!this._ast) {
@@ -232,10 +274,60 @@ export class VirgilProgram extends AbstractProgram {
     return imports;
   } // fn: _findImports
 
+  /**
+   * Discovers type declarations within the module.
+   *
+   * @returns Record mapping type names to TypeRef descriptors
+   */
   protected _findTypes(): Record<IdentifierName, TypeRef> {
-    return {};
+    const types: Record<IdentifierName, TypeRef> = {};
+    if (!this._ast) {
+      return types;
+    }
+
+    try {
+      const query = Parser.query(
+        VirgilProgram.lang,
+        `
+[
+  (class_decl name: (identifier) @type.name)
+  (component_decl name: (identifier) @type.name)
+]
+`
+      );
+      const matches = query.matches(this._ast.rootNode);
+      for (const m of matches) {
+        const nameCap = m.captures.find((c) => c.name === "type.name");
+        if (nameCap) {
+          const typeName = nameCap.node.text.trim();
+          types[typeName] = {
+            name: typeName,
+            typeRefName: typeName,
+            dims: 0,
+            optional: false,
+            isExported: true,
+            module: this._filename,
+            type: {
+              type: ArgTag.OBJECT,
+              dims: 0,
+              children: [],
+              resolved: true,
+            },
+          };
+        }
+      }
+    } catch {
+      // fallback if query is not supported
+    }
+
+    return types;
   } // fn: _findTypes
 
+  /**
+   * Discovers top-level and component functions within the Virgil source file.
+   *
+   * @returns Supported and unsupported function mappings
+   */
   protected _findFunctions(): typeof this._functions {
     if (!this._ast) {
       throw new Error("AST not loaded");
@@ -264,17 +356,34 @@ export class VirgilProgram extends AbstractProgram {
       )?.node;
       if (!methodNode || !nameNode) continue;
 
-      const fnName = nameNode.text.trim();
+      let qualifiedName = nameNode.text.trim();
+      let currNode: Parser.SyntaxNode | null = methodNode.parent;
+      while (currNode) {
+        if (currNode.type === "component_decl") {
+          const idNode =
+            currNode.childForFieldName("name") ??
+            currNode.namedChildren.find((c) => c.type === "identifier");
+          if (idNode) {
+            qualifiedName = `${idNode.text.trim()}.${qualifiedName}`;
+          }
+        }
+        currNode = currNode.parent;
+      }
+
       try {
         const fnRef = this._buildFunctionRef(methodNode, nameNode, match);
-        supported[fnName] = fnRef;
+        supported[fnRef.name] = fnRef;
+        const bare = nameNode.text.trim();
+        if (bare !== fnRef.name && !(bare in supported)) {
+          supported[bare] = fnRef;
+        }
       } catch (e: unknown) {
         const msg = getErrorMessageOrJson(e);
-        unsupported[fnName] = {
+        unsupported[qualifiedName] = {
           reason: msg,
           function: {
             module: this._filename,
-            name: fnName,
+            name: qualifiedName,
             src: methodNode.text,
             lang: VirgilProgram.lang,
             startOffset: methodNode.startIndex,
@@ -290,6 +399,14 @@ export class VirgilProgram extends AbstractProgram {
     return { supported, unsupported };
   } // fn: _findFunctions
 
+  /**
+   * Constructs a FunctionRef descriptor from a Tree-sitter method syntax node.
+   *
+   * @param methodNode Syntax node of the method
+   * @param nameNode Syntax node containing the method identifier
+   * @param match Query match from Tree-sitter
+   * @returns FunctionRef representation of the method
+   */
   protected _buildFunctionRef(
     methodNode: Parser.SyntaxNode,
     nameNode: Parser.SyntaxNode,
@@ -298,10 +415,19 @@ export class VirgilProgram extends AbstractProgram {
     // Check if inside a class (methods with instance 'this' state are flagged as unsupported)
     let curr: Parser.SyntaxNode | null = methodNode.parent;
     let isInsideClass = false;
+    let componentPrefix = "";
     while (curr) {
       if (curr.type === "class_decl") {
         isInsideClass = true;
         break;
+      }
+      if (curr.type === "component_decl") {
+        const idNode =
+          curr.childForFieldName("name") ??
+          curr.namedChildren.find((c) => c.type === "identifier");
+        if (idNode) {
+          componentPrefix = `${idNode.text.trim()}.`;
+        }
       }
       curr = curr.parent;
     }
@@ -367,9 +493,10 @@ export class VirgilProgram extends AbstractProgram {
     const cmt = extractLeadingDocComment(outerDecl);
     const putTargets = AbstractProgram.extractPutTargets(cmt);
 
+    const fnName = `${componentPrefix}${nameNode.text.trim()}`;
     const fnRef: FunctionRef = {
       module: this._filename,
-      name: nameNode.text.trim(),
+      name: fnName,
       src: (parentDefMember?.type === "def_member"
         ? parentDefMember
         : methodNode
@@ -388,6 +515,12 @@ export class VirgilProgram extends AbstractProgram {
     return fnRef;
   } // fn: _buildFunctionRef
 
+  /**
+   * Converts a Tree-sitter type syntax node into a TypeRef descriptor.
+   *
+   * @param typeNode Tree-sitter syntax node representing a type
+   * @returns Resolved TypeRef descriptor
+   */
   protected _getTypeRefFromNode(typeNode: Parser.SyntaxNode): TypeRef {
     const rawText = typeNode.text.trim();
 
@@ -467,6 +600,12 @@ export class VirgilProgram extends AbstractProgram {
     return this.resolveTypeRef(typeRef);
   } // fn: _getTypeRefFromNode
 
+  /**
+   * Constructs a base TypeRef descriptor from a raw type name string.
+   *
+   * @param typeName Type annotation name string
+   * @returns New TypeRef descriptor
+   */
   protected _createTypeRefFromTypeName(typeName: string): TypeRef {
     let dims = 0;
     let base = typeName.trim();
@@ -492,10 +631,21 @@ export class VirgilProgram extends AbstractProgram {
     return typeRef;
   } // fn: _createTypeRefFromTypeName
 
+  /**
+   * Returns the default type export for the module, if any.
+   *
+   * @returns TypeRef if found, undefined otherwise
+   */
   protected _findDefaultTypeExport(): TypeRef | undefined {
     return undefined;
   } // fn: _findDefaultTypeExport
 
+  /**
+   * Discovers callee function names called by the given function.
+   *
+   * @param _fnName Function name to inspect
+   * @returns Set of callee function names
+   */
   protected _findCallees(_fnName: string): Set<string> {
     return new Set<string>();
   } // fn: _findCallees
@@ -503,6 +653,10 @@ export class VirgilProgram extends AbstractProgram {
   /**
    * Discovers all local module files for the project scope starting from sourceFile.
    * Finds all `.v3` files within the containing project directory.
+   *
+   * @param sourceFile Path to the root Virgil source file
+   * @param visited Set of visited absolute file paths
+   * @returns Array of absolute file paths to discovered local modules
    */
   public static findLocalModules(
     sourceFile: string,
@@ -513,6 +667,10 @@ export class VirgilProgram extends AbstractProgram {
 
   /**
    * Discovers all .v3 source files across the project (excluding tests, vendor, node_modules, and hidden dirs).
+   *
+   * @param sourceFile Path to the root Virgil source file
+   * @param visited Set of visited absolute file paths
+   * @returns Array of absolute file paths to discovered project source files
    */
   public static findProjectSourceFiles(
     sourceFile: string,
@@ -530,20 +688,17 @@ export class VirgilProgram extends AbstractProgram {
       try {
         const entries = fs.readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
-          if (
-            entry.name.startsWith(".") ||
-            entry.name === "node_modules" ||
-            entry.name === "vendor" ||
-            entry.name === "third_party" ||
-            entry.name === "target" ||
-            entry.name === "build"
-          ) {
+          if (entry.name.startsWith(".")) {
             continue;
           }
           const fullPath = path.join(dir, entry.name);
           if (entry.isDirectory()) {
             walkDir(fullPath);
-          } else if (entry.isFile() && entry.name.endsWith(".v3")) {
+          } else if (
+            entry.isFile() &&
+            entry.name.endsWith(".v3") &&
+            !entry.name.includes(".template.")
+          ) {
             const real = fs.realpathSync(fullPath);
             if (!visited.has(real) && real !== norm) {
               visited.add(real);
@@ -554,7 +709,7 @@ export class VirgilProgram extends AbstractProgram {
       } catch {
         // ignore permission or read errors
       }
-    }
+    } // fn: walkDir
 
     walkDir(projectRoot);
     return results;
@@ -563,6 +718,9 @@ export class VirgilProgram extends AbstractProgram {
   /**
    * Discovers external directly imported component/library names,
    * strictly excluding Virgil built-in internals (System, Virgil, etc.).
+   *
+   * @param sourceFile Absolute or relative path to the source file
+   * @returns Array of discovered imported component identifiers
    */
   public static findDirectImports(sourceFile: string): string[] {
     const norm = fs.existsSync(sourceFile)
@@ -572,7 +730,8 @@ export class VirgilProgram extends AbstractProgram {
 
     const src = fs.readFileSync(norm, "utf8");
     const imports = new Set<string>();
-    const regex = /import\s+(?:".*"\s+)?component\s+([A-Za-z0-9_]+)/g;
+    const regex =
+      /import\s+(?:".*"\s+)?component\s+([A-Za-z0-9_]+)(?:\s*\{[^}]*\})?/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(src)) !== null) {
       const compName = match[1];
@@ -585,18 +744,23 @@ export class VirgilProgram extends AbstractProgram {
   } // fn: findDirectImports
 } // class: VirgilProgram
 
+/**
+ * Intrinsic Virgil compiler components and NaNofuzz internal runtime modules.
+ * These are provided automatically by the compiler or NaNofuzz harness and should
+ * not be treated as external user-project component imports.
+ */
 const BUILTIN_VIRGIL_MODULES = new Set([
-  "System",
-  "Virgil",
-  "Runtime",
-  "Memory",
-  "Pointer",
-  "Address",
-  "Array",
-  "Range",
-  "nanofuzz_runtime",
+  "System", // Virgil compiler intrinsic component providing I/O, file, and OS primitives
+  "Virgil", // Virgil compiler intrinsic component providing runtime internals
+  "nanofuzz_runtime", // NaNofuzz harness test execution runtime injected during fuzzing
 ]);
 
+/**
+ * Resolves a Virgil primitive type name into an ArgTag and optional interval options.
+ *
+ * @param name Virgil primitive type name
+ * @returns Object with ArgTag and optional overrides, or undefined
+ */
 function resolveVirgilPrimitive(
   name: string
 ): { tag: ArgTag; options?: ArgOptionOverride } | undefined {
@@ -687,6 +851,12 @@ function resolveVirgilPrimitive(
   }
 } // fn: resolveVirgilPrimitive
 
+/**
+ * Splits comma-separated type argument list handling nested parentheses, angles, and brackets.
+ *
+ * @param text Type parameter string to split
+ * @returns Array of split type argument strings
+ */
 function splitTypeArgs(text: string): string[] {
   const result: string[] = [];
   let depth = 0;
@@ -715,6 +885,12 @@ function splitTypeArgs(text: string): string[] {
   return result;
 } // fn: splitTypeArgs
 
+/**
+ * Extracts leading documentation comments from previous sibling nodes.
+ *
+ * @param node AST syntax node to inspect
+ * @returns Extracted comment string or undefined
+ */
 function extractLeadingDocComment(node: Parser.SyntaxNode): string | undefined {
   const comments: string[] = [];
   let prev = node.previousNamedSibling;
@@ -744,17 +920,23 @@ function extractLeadingDocComment(node: Parser.SyntaxNode): string | undefined {
   return comments.length > 0 ? comments.join("\n") : undefined;
 } // fn: extractLeadingDocComment
 
+/**
+ * Resolves the root directory of a Virgil project containing the source file.
+ * Checks for Virgil-specific project markers (V3PATH, v3c.json) in ancestor directories,
+ * falling back to the directory containing the source file.
+ *
+ * @param startFile Path to Virgil source file
+ * @returns Path to the project root directory
+ */
 function findProjectRoot(startFile: string): string {
-  let curr = path.dirname(startFile);
-  while (curr !== path.dirname(curr)) {
-    if (
-      fs.existsSync(path.join(curr, ".git")) ||
-      fs.existsSync(path.join(curr, "package.json")) ||
-      fs.existsSync(path.join(curr, "Makefile"))
-    ) {
-      return curr;
-    }
-    curr = path.dirname(curr);
+  const dir = path.dirname(startFile);
+  const v3path = findInAncestor(dir, "V3PATH");
+  if (v3path) {
+    return path.dirname(v3path);
   }
-  return path.dirname(startFile);
+  const v3cJson = findInAncestor(dir, "v3c.json");
+  if (v3cJson) {
+    return path.dirname(v3cJson);
+  }
+  return dir;
 } // fn: findProjectRoot

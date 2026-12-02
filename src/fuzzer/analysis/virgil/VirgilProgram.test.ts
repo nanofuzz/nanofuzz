@@ -4,6 +4,7 @@ import os from "node:os";
 import * as ProgramFactory from "../ProgramFactory";
 import { ArgTag } from "../Types";
 import { VirgilProgram } from "./VirgilProgram";
+import { CompanionManager } from "../CompanionManager";
 import * as Parser from "../../adapters/ParserAdapter";
 
 describe("fuzzer/analysis/virgil/VirgilProgram: ", () => {
@@ -328,5 +329,17 @@ def testHarness2(y: int) -> int {
       "TargetTwo",
     ]);
     expect(fns["testHarness2"].getPutTargets()).toEqual(["TargetThree"]);
+  });
+
+  it("parses msgpack.v3 functions and validators", () => {
+    const msgpackPath = path.resolve("./packages/msgpack/virgil/msgpack.v3");
+    const program = ProgramFactory.fromFile(msgpackPath, "virgil");
+    expect("decode" in program.functions).toBeTrue();
+    expect("decodeValidator" in program.functions).toBeTrue();
+    const decodeFn = program.functions["decode"];
+    const valFn = program.functions["decodeValidator"];
+    expect(valFn.isValidator()).toBeTrue();
+    const vals = CompanionManager.getValidators(program, decodeFn);
+    expect(vals.length).toBe(1);
   });
 });

@@ -3,8 +3,12 @@
 def greeting(name: string) -> string {
     var prefix = "Hello ";
     var res = string.new(prefix.length + name.length);
-    for (i = 0; i < prefix.length; i++) res[i] = prefix[i];
-    for (i = 0; i < name.length; i++) res[prefix.length + i] = name[i];
+    for (i < prefix.length) {
+        res[i] = prefix[i];
+    }
+    for (j < name.length) {
+        res[prefix.length + j] = name[j];
+    }
     return res;
 }
 
@@ -13,8 +17,8 @@ def greetingValidator(r: FuzzTestResult) -> bool {
     var outStr = r.get_out_string();
     if (outStr.length >= inStr.length) {
         var start = outStr.length - inStr.length;
-        for (i = 0; i < inStr.length; i++) {
-            if (outStr[start + i] != inStr[i]) return false;
+        for (k < inStr.length) {
+            if (outStr[start + k] != inStr[k]) return false;
         }
         return true;
     }
@@ -52,14 +56,17 @@ def transformedTransformer(n: int) -> int {
 }
 
 def userGen(n: int, s: string) -> string {
-    var sep = ":";
-    var res = string.new(s.length + 1 + 10);
-    for (i = 0; i < s.length; i++) res[i] = s[i];
+    var res = string.new(s.length + 1);
+    for (i < s.length) {
+        res[i] = s[i];
+    }
     res[s.length] = ':';
-    return s;
+    return res;
 }
 
 def userGenGenerator(prng: () -> float) -> (int, string) {
     var n = int.truncf(prng() * 100.0f);
     return (n, "custom");
 }
+
+

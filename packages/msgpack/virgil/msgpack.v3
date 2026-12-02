@@ -57,6 +57,14 @@ class MsgpckDouble(val: double) extends Msgpck {
 
 class MsgpckString(val: string) extends Msgpck {
     def asString() -> string { return val; }
+    def asBytes() -> Array<byte> {
+        if (val == null) return Array<byte>.new(0);
+        var res = Array<byte>.new(val.length);
+        for (i = 0; i < val.length; i++) {
+            res[i] = byte.view(val[i]);
+        }
+        return res;
+    }
 }
 
 class MsgpckBytes(val: Array<byte>) extends Msgpck {
@@ -65,6 +73,14 @@ class MsgpckBytes(val: Array<byte>) extends Msgpck {
 
 class MsgpckList(val: Array<Msgpck>) extends Msgpck {
     def asList() -> Array<Msgpck> { return val; }
+    def asBytes() -> Array<byte> {
+        if (val == null) return Array<byte>.new(0);
+        var res = Array<byte>.new(val.length);
+        for (i = 0; i < val.length; i++) {
+            res[i] = byte.view(val[i].asInt());
+        }
+        return res;
+    }
 }
 
 class MsgpckMap(keys: Array<string>, values: Array<Msgpck>) extends Msgpck {
@@ -464,6 +480,7 @@ class MsgpckReader {
     }
 
     def read_str_payload(len: int) -> string {
+        if (len < 0 || src == null || len > src.length - pos) return "";
         var s = string.new(len);
         for (i = 0; i < len; i++) {
             s[i] = read_byte();
@@ -472,6 +489,7 @@ class MsgpckReader {
     }
 
     def read_bin_payload(len: int) -> Array<byte> {
+        if (len < 0 || src == null || len > src.length - pos) return Array<byte>.new(0);
         var bytes = Array<byte>.new(len);
         for (i = 0; i < len; i++) {
             bytes[i] = read_byte();
@@ -480,6 +498,7 @@ class MsgpckReader {
     }
 
     def read_list_payload(count: int) -> MsgpckList {
+        if (count < 0 || src == null || count > src.length - pos) return MsgpckList.new(Array<Msgpck>.new(0));
         var elems = Array<Msgpck>.new(count);
         for (i = 0; i < count; i++) {
             elems[i] = read();
@@ -488,6 +507,7 @@ class MsgpckReader {
     }
 
     def read_map_payload(count: int) -> MsgpckMap {
+        if (count < 0 || src == null || count > (src.length - pos) / 2) return MsgpckMap.new(Array<string>.new(0), Array<Msgpck>.new(0));
         var keys = Array<string>.new(count);
         var values = Array<Msgpck>.new(count);
         for (i = 0; i < count; i++) {
@@ -497,4 +517,52 @@ class MsgpckReader {
         }
         return MsgpckMap.new(keys, values);
     }
+}
+
+def encode(s: string) -> Array<byte> {
+    var buf = MsgpackBuffer.new(32);
+    MsgpckCodec.encode(MsgpckString.new(s), buf);
+    return buf.to_array();
+}
+
+def decode(src: Array<byte>) -> string {
+    var v = MsgpckCodec.decode(src);
+    if (v == null) return "";
+    return v.asString();
+}
+
+def encodeValidator(r: FuzzTestResult) -> bool {
+    var inStr = r.get_in_string(0);
+    var outBytes = r.get_out_bytes();
+    var decoded = decode(outBytes);
+    if (decoded.length != inStr.length) return false;
+    for (i < inStr.length) {
+        if (decoded[i] != inStr[i]) return false;
+    }
+    return true;
+}
+
+def encodeGenerator(prng: () -> float) -> string {
+    if (prng() > 0.5f) {
+        return "nanofuzz";
+    }
+    return "hello world!";
+}
+
+def decodeGenerator(prng: () -> float) -> Array<byte> {
+    if (prng() > 0.5f) {
+        return encode("nanofuzz");
+    }
+    return encode("hello world!");
+}
+
+def decodeValidator(r: FuzzTestResult) -> bool {
+    var outVal = r.get_out_string();
+    var reEncoded = encode(outVal);
+    var reDecoded = decode(reEncoded);
+    if (reDecoded.length != outVal.length) return false;
+    for (i < outVal.length) {
+        if (reDecoded[i] != outVal[i]) return false;
+    }
+    return true;
 }

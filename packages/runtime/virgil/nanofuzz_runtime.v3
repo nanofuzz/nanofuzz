@@ -18,14 +18,26 @@ component NanofuzzRuntime {
 class FuzzTestResult {
     var in_strings: Array<string>;
     var out_string: string;
+    var in_bytes: Array<Array<byte>>;
+    var out_bytes: Array<byte>;
     var exception: bool;
     var timeout: bool;
 
     new(in_strings: Array<string>, out_string: string, exception: bool, timeout: bool) {
         this.in_strings = in_strings;
         this.out_string = out_string;
+        this.in_bytes = Array<Array<byte>>.new(0);
+        this.out_bytes = Array<byte>.new(0);
         this.exception = exception;
         this.timeout = timeout;
+    }
+
+    def set_in_bytes(b: Array<Array<byte>>) {
+        this.in_bytes = b;
+    }
+
+    def set_out_bytes(b: Array<byte>) {
+        this.out_bytes = b;
     }
 
     def get_in_string(idx: int) -> string {
@@ -35,6 +47,16 @@ class FuzzTestResult {
 
     def get_out_string() -> string {
         return out_string;
+    }
+
+    def get_in_bytes(idx: int) -> Array<byte> {
+        if (in_bytes == null || idx < 0 || idx >= in_bytes.length) return Array<byte>.new(0);
+        return in_bytes[idx];
+    }
+
+    def get_out_bytes() -> Array<byte> {
+        if (out_bytes == null) return Array<byte>.new(0);
+        return out_bytes;
     }
 
     def is_exception() -> bool {

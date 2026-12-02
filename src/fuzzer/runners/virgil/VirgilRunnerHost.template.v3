@@ -69,15 +69,7 @@ component VirgilRunnerHost {
             var resultsList = Array<Msgpck>.new(reps);
 
             for (r = 0; r < reps; r++) {
-                var itemKeys = Array<string>.new(2);
-                var itemVals = Array<Msgpck>.new(2);
-                itemKeys[0] = "tag";
-                itemVals[0] = MsgpckString.new("value");
-                itemKeys[1] = "value";
-
                 /* __NANOFUZZ_FN_CALL__ */
-
-                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);
             }
 
             var respKeys = Array<string>.new(2);
