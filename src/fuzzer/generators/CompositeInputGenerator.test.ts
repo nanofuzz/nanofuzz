@@ -1300,12 +1300,12 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
           allInputs,
           src
         );
-        // Replace autonomous generator with MockAutonomousGen while keeping HumanInputGenerator
-        const humanGen = this._subgens.find(
-          (g) => g.name === "HumanInputGenerator"
+        // Replace autonomous generator with MockAutonomousGen while keeping SeedInputGenerator
+        const seedGen = this._subgens.find(
+          (g) => g.name === "SeedInputGenerator"
         )!;
         this._subgens = [
-          humanGen,
+          seedGen,
           new MockAutonomousGen(this._specs, this._rngSeed),
         ];
         this._activeSubgens = [true, true];
@@ -1428,11 +1428,11 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
           allInputs,
           src
         );
-        const humanGen = this._subgens.find(
-          (g) => g.name === "HumanInputGenerator"
+        const seedGen = this._subgens.find(
+          (g) => g.name === "SeedInputGenerator"
         )!;
         this._subgens = [
-          humanGen,
+          seedGen,
           new MockRawNumberGen(this._specs, this._rngSeed),
         ];
         this._activeSubgens = [true, true];
@@ -1611,5 +1611,475 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
     const result = await cig.nextTransformed();
     expect<unknown>(result.value[0].value).toBe(99);
     expect(cig.dupesGenerated).toBe(1);
+  });
+
+  describe("cancelFn lifecycle & priority subgen behavior", () => {
+    it("drains priority/injected inputs even when cancelFn returns true, then exhausts on next generation", () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = createGenOptions();
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      const injected: InputAndSource[] = [
+        {
+          tick: 0,
+          value: [{ tag: "ArgValueTypeWrapped", value: 1 }],
+          source: { type: "user" },
+          injected: true,
+        },
+        {
+          tick: 0,
+          value: [{ tag: "ArgValueTypeWrapped", value: 2 }],
+          source: { type: "user" },
+          injected: true,
+        },
+      ];
+
+      const cig = new CompositeInputGenerator(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        injected,
+        undefined,
+        createTestFuzzOptions({ maxDupeInputs: 100 })
+      );
+
+      // cancelFn returns true immediately from the start
+      cig.cancelFn = () => true;
+
+      // 1. First injected input must be delivered
+      const inp1 = cig.next();
+      expect(inp1.injected).toBeTrue();
+      expect<unknown>(inp1.value[0].value).toBe(1);
+
+      // 2. Second injected input must be delivered
+      const inp2 = cig.next();
+      expect(inp2.injected).toBeTrue();
+      expect<unknown>(inp2.value[0].value).toBe(2);
+
+      // 3. Injected inputs are exhausted. cancelFn takes effect on generative path:
+      // must suppress generators and throw GeneratorExhaustedError
+      expect(() => cig.next()).toThrowMatching(
+        (e) => e instanceof GeneratorExhaustedError
+      );
+      expect(cig.nextable()).toBe(false);
+    });
+
+    it("nextTransformed() drains priority/injected inputs before cancelFn exhausts", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = createGenOptions();
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      const injected: InputAndSource[] = [
+        {
+          tick: 0,
+          value: [{ tag: "ArgValueTypeWrapped", value: 10 }],
+          source: { type: "user" },
+          injected: true,
+        },
+      ];
+
+      const cig = new CompositeInputGenerator(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        injected,
+        undefined,
+        createTestFuzzOptions({ maxDupeInputs: 100 })
+      );
+
+      cig.cancelFn = () => true;
+
+      // 1. Injected delivered
+      const inp1 = await cig.nextTransformed();
+      expect(inp1.injected).toBeTrue();
+      expect<unknown>(inp1.value[0].value).toBe(10);
+
+      // 2. Next generative call throws GeneratorExhaustedError
+      await expectAsync(cig.nextTransformed()).toBeRejectedWith(
+        jasmine.any(GeneratorExhaustedError)
+      );
+      expect(cig.nextable()).toBe(false);
+    });
+
+    it("waitForNextInput returns immediately when cancelFn becomes true for pending subgenerator", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = {
+        RandomInputGenerator: { enabled: false },
+        MutationInputGenerator: { enabled: false },
+        AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
+      };
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      // Mock subgenerator that remains "soon" with a long-running promise
+      class HangingAsyncSubgen extends AbstractInputGenerator {
+        public constructor(specs: ArgDef[], rngSeed: string | undefined) {
+          super(specs, rngSeed);
+        }
+        private _ready = false;
+        public nextable(): NextableStatus {
+          return this._ready ? "now" : "soon";
+        }
+        public override async waitUntilReady(): Promise<boolean> {
+          // Simulates long in-flight network call (e.g. 2000ms)
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          this._ready = true;
+          return true;
+        }
+        public next(): InputAndSource {
+          return {
+            tick: 0,
+            value: [{ tag: "ArgValueTypeWrapped", value: 1 }],
+            source: { type: "generator", generator: "RandomInputGenerator" },
+          };
+        }
+      }
+
+      class TestCigWithAsyncSubgen extends CompositeInputGenerator {
+        public addSubgen(subgen: AbstractInputGenerator): void {
+          this._subgens.push(subgen);
+          this._activeSubgens.push(true);
+        }
+      }
+
+      const hangingSubgen = new HangingAsyncSubgen(
+        fnDef.getArgDefs(),
+        "test-seed"
+      );
+      const cig = new TestCigWithAsyncSubgen(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        [],
+        undefined,
+        createTestFuzzOptions({
+          suiteTimeout: 0,
+          maxTests: 0,
+          maxDupeInputs: 100000,
+        })
+      );
+
+      cig.addSubgen(hangingSubgen);
+
+      // CIG is now in "soon" state waiting for the async generator
+      expect(cig.nextable()).toBe("soon");
+
+      // Set cancellation token: cancelled!
+      cig.cancelFn = () => true;
+
+      // When cancelFn is true, waitForNextInput must return false immediately (< 500ms)
+      const start = performance.now();
+      const ready = await cig.waitForNextInput();
+      const elapsed = performance.now() - start;
+
+      expect(ready).toBeFalse();
+      expect(elapsed).toBeLessThan(500);
+    });
+
+    it("waitForNextInput unblocks promptly when cancelFn transitions to true while waiting", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = {
+        RandomInputGenerator: { enabled: false },
+        MutationInputGenerator: { enabled: false },
+        AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
+      };
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      class LongPendingAsyncSubgen extends AbstractInputGenerator {
+        public constructor(specs: ArgDef[], rngSeed: string | undefined) {
+          super(specs, rngSeed);
+        }
+        public nextable(): NextableStatus {
+          return "soon";
+        }
+        public override async waitUntilReady(): Promise<boolean> {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return true;
+        }
+        public next(): InputAndSource {
+          return {
+            tick: 0,
+            value: [{ tag: "ArgValueTypeWrapped", value: 1 }],
+            source: { type: "generator", generator: "RandomInputGenerator" },
+          };
+        }
+      }
+
+      class TestCigWithAsyncSubgen2 extends CompositeInputGenerator {
+        public addSubgen(subgen: AbstractInputGenerator): void {
+          this._subgens.push(subgen);
+          this._activeSubgens.push(true);
+        }
+      }
+
+      const longSubgen = new LongPendingAsyncSubgen(
+        fnDef.getArgDefs(),
+        "test-seed"
+      );
+      const cig = new TestCigWithAsyncSubgen2(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        [],
+        undefined,
+        createTestFuzzOptions({
+          suiteTimeout: 0,
+          maxTests: 0,
+          maxDupeInputs: 100000,
+        })
+      );
+
+      cig.addSubgen(longSubgen);
+
+      let isCancelled = false;
+      cig.cancelFn = () => isCancelled;
+
+      // Transition cancelFn to true after 50ms while waitForNextInput is waiting
+      setTimeout(() => {
+        isCancelled = true;
+      }, 50);
+
+      // Pass a 100ms timeout (matching how Fuzzer passes remainingTimeout)
+      const start = performance.now();
+      const ready = await cig.waitForNextInput(100);
+      const elapsed = performance.now() - start;
+
+      expect(ready).toBeFalse();
+      expect(elapsed).toBeLessThan(500);
+    });
+
+    it("waitForNextInput unblocks when cancelFn activates during untimed wait", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = {
+        RandomInputGenerator: { enabled: false },
+        MutationInputGenerator: { enabled: false },
+        AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
+      };
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      class LongPendingAsyncSubgen extends AbstractInputGenerator {
+        public constructor(specs: ArgDef[], rngSeed: string | undefined) {
+          super(specs, rngSeed);
+        }
+        public nextable(): NextableStatus {
+          return "soon";
+        }
+        public override async waitUntilReady(): Promise<boolean> {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          return true;
+        }
+        public next(): InputAndSource {
+          return {
+            tick: 0,
+            value: [{ tag: "ArgValueTypeWrapped", value: 1 }],
+            source: { type: "generator", generator: "RandomInputGenerator" },
+          };
+        }
+      }
+
+      class TestCigWithAsyncSubgen2 extends CompositeInputGenerator {
+        public addSubgen(subgen: AbstractInputGenerator): void {
+          this._subgens.push(subgen);
+          this._activeSubgens.push(true);
+        }
+      }
+
+      const longSubgen = new LongPendingAsyncSubgen(
+        fnDef.getArgDefs(),
+        "test-seed"
+      );
+      const cig = new TestCigWithAsyncSubgen2(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        [],
+        undefined,
+        createTestFuzzOptions({
+          suiteTimeout: 0,
+          maxTests: 0,
+          maxDupeInputs: 100000,
+        })
+      );
+
+      cig.addSubgen(longSubgen);
+
+      let isCancelled = false;
+      cig.cancelFn = () => isCancelled;
+
+      setTimeout(() => {
+        isCancelled = true;
+      }, 50);
+
+      const start = performance.now();
+      const ready = await cig.waitForNextInput();
+      const elapsed = performance.now() - start;
+
+      expect(ready).toBeFalse();
+      expect(elapsed).toBeLessThan(500);
+    });
+
+    it("nextTransformed unblocks when cancelFn activates during soon wait", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = {
+        RandomInputGenerator: { enabled: false },
+        MutationInputGenerator: { enabled: false },
+        AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
+      };
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      class LongPendingAsyncSubgen extends AbstractInputGenerator {
+        public constructor(specs: ArgDef[], rngSeed: string | undefined) {
+          super(specs, rngSeed);
+        }
+        public nextable(): NextableStatus {
+          return "soon";
+        }
+        public override async waitUntilReady(): Promise<boolean> {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          return true;
+        }
+        public next(): InputAndSource {
+          return {
+            tick: 0,
+            value: [{ tag: "ArgValueTypeWrapped", value: 1 }],
+            source: { type: "generator", generator: "RandomInputGenerator" },
+          };
+        }
+      }
+
+      class TestCigWithAsyncSubgen2 extends CompositeInputGenerator {
+        public addSubgen(subgen: AbstractInputGenerator): void {
+          this._subgens.push(subgen);
+          this._activeSubgens.push(true);
+        }
+      }
+
+      const longSubgen = new LongPendingAsyncSubgen(
+        fnDef.getArgDefs(),
+        "test-seed"
+      );
+      const cig = new TestCigWithAsyncSubgen2(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        [],
+        undefined,
+        createTestFuzzOptions({
+          suiteTimeout: 0,
+          maxTests: 0,
+          maxDupeInputs: 100000,
+        })
+      );
+
+      cig.addSubgen(longSubgen);
+
+      let isCancelled = false;
+      cig.cancelFn = () => isCancelled;
+
+      setTimeout(() => {
+        isCancelled = true;
+      }, 50);
+
+      const start = performance.now();
+      await expectAsync(cig.nextTransformed()).toBeRejectedWithError(
+        GeneratorExhaustedError
+      );
+      const elapsed = performance.now() - start;
+
+      expect(elapsed).toBeLessThan(500);
+    });
   });
 });

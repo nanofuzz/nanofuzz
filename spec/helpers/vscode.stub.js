@@ -14,7 +14,7 @@ module.exports = {
     getWorkspaceFolder: function () {
       return {
         uri: {
-          fsPath: () => process.cwd(),
+          fsPath: process.cwd(),
         },
       };
     },
@@ -59,6 +59,9 @@ module.exports = {
   },
   commands: {
     executeCommand: () => null,
+  },
+  extensions: {
+    getExtension: () => undefined,
   },
   TextEditorSelectionChangeEvent: {},
   TextEditorVisibleRangesChangeEvent: {},
@@ -118,6 +121,12 @@ module.exports = {
       this.callId = callId;
       this.name = name;
       this.input = input;
+    }
+  },
+  LanguageModelToolResultPart: class LanguageModelToolResultPart {
+    constructor(callId, content) {
+      this.callId = callId;
+      this.content = content;
     }
   },
   LanguageModelChatToolMode: {
@@ -190,8 +199,28 @@ const mockModels = [
   },
 ];
 
+const registeredTools = new Map();
+
 module.exports.lm = {
-  registerTool: (_name, _tool) => ({ dispose: () => {} }),
+  registerTool: (name, tool) => {
+    registeredTools.set(name, tool);
+    return {
+      dispose: () => {
+        registeredTools.delete(name);
+      },
+    };
+  },
+  invokeTool: async (name, options) => {
+    const tool = registeredTools.get(name);
+    if (tool && typeof tool.invoke === "function") {
+      return await tool.invoke(options);
+    }
+    return new module.exports.LanguageModelToolResult([
+      new module.exports.LanguageModelTextPart(
+        `Tool ${name} executed successfully.`
+      ),
+    ]);
+  },
   selectChatModels: async (selector) => {
     if (selector && selector.family) {
       return mockModels.filter((m) => m.family === selector.family);

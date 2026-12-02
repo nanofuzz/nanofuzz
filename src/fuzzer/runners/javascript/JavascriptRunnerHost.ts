@@ -15,6 +15,7 @@ import { Worker } from "node:worker_threads";
 import { serialize, deserialize } from "node:v8";
 import { RunnerInput, TypeHint, ValidatorResult } from "../AbstractRunner";
 import { isError } from "../../Util";
+import { isRecord } from "../../../Util";
 
 const realStdoutWrite = process.stdout.write.bind(process.stdout);
 let stdinBuffer = Buffer.alloc(0);
@@ -122,12 +123,20 @@ async function main() {
   startHeartbeat(250);
   try {
     if (initialFilename && initialFnName) {
-      try {
-        getTargetFunction(initialFilename, initialFnName);
-      } catch {
-        // Ignore if initial load fails; loop will handle per-request errors
-      }
+      getTargetFunction(initialFilename, initialFnName);
     }
+  } catch (err: unknown) {
+    stopHeartbeat();
+    sendMsg({
+      tag: "error",
+      name: isError(err) ? err.name : "ModuleLoadError",
+      message: isError(err) ? err.message : String(err),
+      stack: isError(err) ? err.stack : undefined,
+      source: "host",
+      seq: -1,
+    });
+    // Park until parent process reads error and kills the host (Option A)
+    await new Promise<void>(() => {});
   } finally {
     stopHeartbeat();
   }
@@ -158,6 +167,11 @@ async function main() {
     const length = header.readUInt32BE(0);
     const payloadBuf = await readBytes(length);
     const input: RunnerInput & { timeout?: number } = deserialize(payloadBuf);
+
+    // Propagate dynamic environment variables (e.g. NANOFUZZ_PROVENANCE)
+    if (input.env && typeof input.env === "object") {
+      Object.assign(process.env, input.env);
+    }
 
     resetCoverageCounters(Reflect.get(globalThis, "__coverage__"));
 
@@ -832,10 +846,6 @@ function getNodeModulePaths(dir: string): string[] {
 
 function isNumberArray(val: unknown[]): val is number[] {
   return val.every((x) => typeof x === "number");
-}
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null;
 }
 
 function isEntryPair(val: unknown): val is [unknown, unknown] {

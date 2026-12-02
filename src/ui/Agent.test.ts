@@ -77,6 +77,7 @@ describe("Agent", () => {
     const voidFn = fnMap.get("testStandardVoidReturnUndefined")!;
     expect(voidFn.isVoid).toBe(true);
     expect(voidFn.isExported).toBe(true);
+    expect(voidFn.priority).toBeGreaterThanOrEqual(50);
     expect(voidFn.args.length).toBe(1);
     expect(voidFn.args[0].name).toBe("_x");
     expect(voidFn.args[0].type).toBe("number");
@@ -87,6 +88,14 @@ describe("Agent", () => {
     const unexportedFn = fnMap.get("testUnexportedFunction");
     expect(unexportedFn).toBeDefined();
     expect(unexportedFn?.isExported).toBe(false);
+    expect(unexportedFn!.priority).toBeLessThan(voidFn.priority);
+
+    // Verify listTargets sorts functions by priority descending
+    for (let i = 1; i < result.functions.length; i++) {
+      expect(result.functions[i - 1].priority).toBeGreaterThanOrEqual(
+        result.functions[i].priority
+      );
+    }
 
     const changeInputFn = fnMap.get("testChangeInput");
     expect(changeInputFn).toBeDefined();
@@ -1127,10 +1136,10 @@ def py_double(x: int) -> int:
     expect(summary).toContain("AI (copilot)");
   });
 
-  it("runFuzz: enableCopilotAi with custom vendor and model", async () => {
-    Config.override("nanofuzz.ai.provider", "anthropic");
-    Config.override("nanofuzz.ai.model", "claude-3-opus");
-    Config.override("nanofuzz.ai.vendor", "anthropic");
+  it("runFuzz: enableCopilotAi piggybacks when provider is disabled and restores config", async () => {
+    Config.override("nanofuzz.ai.provider", "disabled");
+    Config.override("nanofuzz.ai.model", "");
+    Config.override("nanofuzz.ai.vendor", "");
 
     const result = await runFuzz({
       filePath: tsFixture,
@@ -1143,9 +1152,9 @@ def py_double(x: int) -> int:
     });
 
     expect(result.status).toBe("success");
-    expect(Config.get("nanofuzz.ai.provider", "disabled")).toBe("anthropic");
-    expect(Config.get("nanofuzz.ai.model", "")).toBe("claude-3-opus");
-    expect(Config.get("nanofuzz.ai.vendor", "")).toBe("anthropic");
+    expect(Config.get("nanofuzz.ai.provider", "disabled")).toBe("disabled");
+    expect(Config.get("nanofuzz.ai.model", "")).toBe("");
+    expect(Config.get("nanofuzz.ai.vendor", "")).toBe("");
   });
 
   it("resolveFilePath: relative and file URI", () => {

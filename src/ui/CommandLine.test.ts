@@ -1023,7 +1023,7 @@ describe("cli:", () => {
       }
     );
 
-    // Both injected tests and user generator are active -> Inject as first token, User (<fn>)
+    // Both injected tests and user generator are active -> Seed as first token, User (<fn>)
     const res1 = await runCli([
       targetFile,
       targetWithUserGen,
@@ -1036,10 +1036,10 @@ describe("cli:", () => {
     ]);
     expect(res1.status).toBe(0);
     expect(res1.stdout).toContain(
-      "Inputs: Inject, Random, Mutation, User (targetUserGenGenerator)"
+      "Inputs: Seed, Random, Mutation, User (targetUserGenGenerator)"
     );
 
-    // Injected tests active but user generator disabled via CLI -> Inject first, no User (<fn>)
+    // Injected tests active but user generator disabled via CLI -> Seed first, no User (<fn>)
     const res2 = await runCli([
       targetFile,
       targetWithUserGen,
@@ -1052,10 +1052,10 @@ describe("cli:", () => {
       "cli_seed_inject_disabled_user_gen",
     ]);
     expect(res2.status).toBe(0);
-    expect(res2.stdout).toContain("Inputs: Inject, Random, Mutation");
+    expect(res2.stdout).toContain("Inputs: Seed, Random, Mutation");
     expect(res2.stdout).not.toContain("User (");
 
-    // Injected tests active on a function without user generator -> Inject first
+    // Injected tests active on a function without user generator -> Seed first
     const res3 = await runCli([
       targetFile,
       targetNoUserGen,
@@ -1067,7 +1067,7 @@ describe("cli:", () => {
       "cli_seed_inject_no_user_gen",
     ]);
     expect(res3.status).toBe(0);
-    expect(res3.stdout).toContain("Inputs: Inject, Random, Mutation");
+    expect(res3.stdout).toContain("Inputs: Seed, Random, Mutation");
     expect(res3.stdout).not.toContain("User (");
   });
 
@@ -2004,7 +2004,7 @@ def ${targetFn}(n: int) -> int:
     }
   });
 
-  it("--output-results: verifies retention modes (all, failures, none)", async () => {
+  it("--output-results: verifies retention modes (all, interesting, failures, none)", async () => {
     const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
     const targetFn = "testStandardVoidLiteralArgs"; // passing target
 
@@ -2027,6 +2027,37 @@ def ${targetFn}(n: int) -> int:
       fs.readFileSync(outFileAll, "utf8")
     );
     expect(dataAll.results.length).toBe(5);
+
+    // 1b. Mode: interesting -> records only interesting results and failures
+    const outFileInteresting = path.join(
+      tmpDir,
+      "out_results_interesting.json5"
+    );
+    const resInteresting = await runCli([
+      targetFile,
+      targetFn,
+      "--output-file",
+      outFileInteresting,
+      "--output-results",
+      "interesting",
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_ret_interesting",
+    ]);
+    expect(resInteresting.status).toBe(0);
+    const dataInteresting = JSON5.parse<FuzzTestResults>(
+      fs.readFileSync(outFileInteresting, "utf8")
+    );
+    expect(dataInteresting.results.length).toBeGreaterThan(0);
+    expect(dataInteresting.results.length).toBeLessThan(5);
+    expect(
+      dataInteresting.results.every(
+        (r) =>
+          Boolean(r.interestingReasons && r.interestingReasons.length > 0) ||
+          r.category !== "ok"
+      )
+    ).toBeTrue();
 
     // 2. Mode: failures (default) -> passing target records 0 results
     const outFileFailures = path.join(tmpDir, "out_results_failures.json5");
@@ -2424,6 +2455,129 @@ export function calc(x: number): number {
     expect(data.stats.outcomes.total).toBe(7);
     // maxFailures was NOT in the file, so it used CLI default (1), NOT the extension default (0)
     expect(data.env.options.maxFailures).toBe(1);
+  });
+
+  it("--config-file: loads explicit configuration file when specified", async () => {
+    const tsFile = path.join(tmpDir, "custom_config_example.ts");
+    const customConfigFile = path.join(tmpDir, "custom_seeds.json5");
+    const outFile = path.join(tmpDir, "custom_config_out.json5");
+    fs.writeFileSync(
+      tsFile,
+      `
+export function myFunc(x: number): number {
+  return x + 10;
+}
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      customConfigFile,
+      JSON.stringify({
+        version: "0.4.0",
+        functions: {
+          myFunc: {
+            options: {
+              maxTests: 3,
+            },
+            validators: [],
+            isVoid: false,
+            tests: {
+              '{"value":[5]}': {
+                input: [
+                  { name: "x", offset: 0, value: 5, origin: { type: "user" } },
+                ],
+                output: [],
+                pinned: true,
+              },
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const res = await runCli([
+      tsFile,
+      "myFunc",
+      "--config-file",
+      customConfigFile,
+      "--output-file",
+      outFile,
+      "--seed",
+      "cli_seed_custom_config",
+    ]);
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("Inputs: Seed");
+    const data = JSON5.parse<FuzzTestResults>(fs.readFileSync(outFile, "utf8"));
+    expect(data.env.options.maxTests).toBe(3);
+  });
+
+  it("--no-seed-input-generator: disables pinned seed test injection even when present in config", async () => {
+    const tsFile = path.join(tmpDir, "seed_toggle_example.ts");
+    const jsonFile = path.join(tmpDir, "seed_toggle_example.ts.nano.json5");
+    const outFile = path.join(tmpDir, "seed_toggle_out.json5");
+    fs.writeFileSync(
+      tsFile,
+      `
+export function myFunc(x: number): number {
+  return x * 3;
+}
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      jsonFile,
+      JSON.stringify({
+        version: "0.4.0",
+        functions: {
+          myFunc: {
+            options: {},
+            validators: [],
+            isVoid: false,
+            tests: {
+              '{"value":[2]}': {
+                input: [
+                  { name: "x", offset: 0, value: 2, origin: { type: "user" } },
+                ],
+                output: [],
+                pinned: true,
+              },
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    // Run without --no-seed-input-generator: Seed is present
+    const resEnabled = await runCli([
+      tsFile,
+      "myFunc",
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_seeds_enabled",
+    ]);
+    expect(resEnabled.status).toBe(0);
+    expect(resEnabled.stdout).toContain("Inputs: Seed");
+
+    // Run with --no-seed-input-generator: Seed is omitted
+    const resDisabled = await runCli([
+      tsFile,
+      "myFunc",
+      "--no-seed-input-generator",
+      "--output-file",
+      outFile,
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_seeds_disabled",
+    ]);
+    expect(resDisabled.status).toBe(0);
+    expect(resDisabled.stdout).not.toContain("Inputs: Seed");
+    const data = JSON5.parse<FuzzTestResults>(fs.readFileSync(outFile, "utf8"));
+    expect(data.stats.counters.inputsInjected).toBe(0);
   });
 
   it("options in .nano.json5 take precedence over in-source @settings", async () => {
