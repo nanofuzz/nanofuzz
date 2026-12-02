@@ -5,15 +5,12 @@ component NanofuzzRuntime {
 
     def assume(cond: bool, msg: string) -> bool {
         if (!cond) {
-            System.puts("__NANOFUZZ_UNSATISFIED_ASSUMPTION__: ");
-            System.puts(msg);
-            System.puts("\n");
-            System.exit(42);
+            System.error("UnsatisfiedAssumption", msg);
         }
         return true;
     }
 
-    def assume(cond: bool) -> bool {
+    def assumeDefault(cond: bool) -> bool {
         return assume(cond, "assumption failed");
     }
 }

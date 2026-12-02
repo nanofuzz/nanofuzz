@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import * as JSONN from "../../../Jsonn";
 import * as Config from "../../../Config";
+import { findInAncestor } from "../../Util";
 import { CompilerStaleness } from "../Types";
 import { VirgilCompilerError, VirgilCompilerErrorDetails } from "./Types";
 
@@ -117,7 +118,12 @@ export class VirgilCompiler {
     fs.mkdirSync(outDir, { recursive: true });
     const outFile = path.join(outDir, "binary");
 
-    const args = [`-output=${outFile}`, this._moduleFile];
+    const runtimeV3 = VirgilCompiler.resolveVirgilRuntime();
+    const args = [
+      `-output=${outFile}`,
+      ...(runtimeV3 && fs.existsSync(runtimeV3) ? [runtimeV3] : []),
+      this._moduleFile,
+    ];
     const cli = `${v3c} ${args.join(" ")}`;
 
     const res = ChildProcess.spawnSync(v3c, args, {
@@ -146,7 +152,7 @@ export class VirgilCompiler {
       JSONN.stringify(compRec)
     );
 
-    return outFile;
+    return this._moduleFile;
   } // fn: compileSync
 
   public async compileAsync(
@@ -238,6 +244,49 @@ export class VirgilCompiler {
     }
     return undefined;
   } // fn: resolveVirgilLibFile
+
+  public static resolveVirgilRuntime(): string | undefined {
+    const candidates = [
+      path.resolve("./build/extension/nanofuzz_runtime/nanofuzz_runtime.v3"),
+      path.resolve("./packages/runtime/virgil/nanofuzz_runtime.v3"),
+      path.resolve(__dirname, "../../nanofuzz_runtime/nanofuzz_runtime.v3"),
+      path.resolve(
+        __dirname,
+        "../../../../packages/runtime/virgil/nanofuzz_runtime.v3"
+      ),
+    ];
+
+    const currModuleDir = path.dirname(
+      path.resolve(module.filename ?? __dirname)
+    );
+    const pkgRoot = findInAncestor(currModuleDir, "package.json");
+    if (pkgRoot) {
+      const rootDir = path.dirname(pkgRoot);
+      candidates.push(
+        path.join(
+          rootDir,
+          "build",
+          "extension",
+          "nanofuzz_runtime",
+          "nanofuzz_runtime.v3"
+        )
+      );
+      candidates.push(
+        path.join(
+          rootDir,
+          "packages",
+          "runtime",
+          "virgil",
+          "nanofuzz_runtime.v3"
+        )
+      );
+    }
+
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return path.resolve(c);
+    }
+    return undefined;
+  } // fn: resolveVirgilRuntime
 
   protected _getCompilationRecordFilename(moduleFile: string): string {
     const hash = crypto.createHash("sha256").update(moduleFile).digest("hex");

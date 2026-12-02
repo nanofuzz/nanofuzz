@@ -1,15 +1,65 @@
 // Test fixtures for Virgil NaNofuzz support
 
-def add(a: int, b: int) -> int {
-    return a + b;
+def greeting(name: string) -> string {
+    var prefix = "Hello ";
+    var res = string.new(prefix.length + name.length);
+    for (i = 0; i < prefix.length; i++) res[i] = prefix[i];
+    for (i = 0; i < name.length; i++) res[prefix.length + i] = name[i];
+    return res;
 }
 
-def isPositive(x: int) -> bool {
-    return x > 0;
+def greetingValidator(r: FuzzTestResult) -> bool {
+    var inStr = r.get_in_string(0);
+    var outStr = r.get_out_string();
+    if (outStr.length >= inStr.length) {
+        var start = outStr.length - inStr.length;
+        for (i = 0; i < inStr.length; i++) {
+            if (outStr[start + i] != inStr[i]) return false;
+        }
+        return true;
+    }
+    return false;
 }
 
-def clamp(x: int, minVal: int, maxVal: int) -> int {
-    if (x < minVal) return minVal;
-    if (x > maxVal) return maxVal;
-    return x;
+def throws(n: int) -> int {
+    if (n > 10) {
+        System.error("Error", "input greater than 10 not allowed\n");
+    }
+    return n;
+}
+
+def timeouts(n: int) -> int {
+    if (n > 0) {
+        while (true) {
+            // infinite loop
+        }
+    }
+    return n;
+}
+
+def withAssume(n: int) -> int {
+    NanofuzzRuntime.assume(n != 5, "n cannot be 5");
+    return n;
+}
+
+def transformed(n: int) -> int {
+    return n + 1;
+}
+
+def transformedTransformer(n: int) -> int {
+    NanofuzzRuntime.assume(n > 0 && n != 5, "Transformer skipped non-positive or n=5");
+    return n * 10;
+}
+
+def userGen(n: int, s: string) -> string {
+    var sep = ":";
+    var res = string.new(s.length + 1 + 10);
+    for (i = 0; i < s.length; i++) res[i] = s[i];
+    res[s.length] = ':';
+    return s;
+}
+
+def userGenGenerator(prng: () -> float) -> (int, string) {
+    var n = int.truncf(prng() * 100.0f);
+    return (n, "custom");
 }
