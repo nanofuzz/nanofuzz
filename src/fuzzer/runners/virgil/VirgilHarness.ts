@@ -91,8 +91,13 @@ export function buildVirgilHarness(
         }
       }
       hasExplicitIncludes = true;
-    } catch {
-      // ignore JSON parse error on environment variable
+    } catch (e: unknown) {
+      throw new Error(
+        `Failed to parse NANOFUZZ_COVERAGE_INCLUDE_FILES environment variable: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+        { cause: e }
+      );
     }
   }
 
