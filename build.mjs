@@ -57,6 +57,16 @@ copyfiles(
   () => console.log("copied .go runner template")
 );
 
+// Copy Virgil assets
+copyfiles(
+  [
+    "./src/fuzzer/runners/virgil/VirgilRunnerHost.template.v3",
+    "./build/extension",
+  ],
+  true,
+  () => console.log("copied .v3 runner template")
+);
+
 // Copy Python runtime package (nanofuzz_runtime)
 const pyRuntimeSrc = path.resolve(
   "./packages/runtime/python/src/nanofuzz_runtime"
@@ -253,12 +263,19 @@ if (fs.existsSync(goRuntimeDir)) {
 // Copy Virgil runtime package (nanofuzz_runtime)
 const virgilRuntimeDir = path.resolve("./packages/runtime/virgil");
 if (fs.existsSync(virgilRuntimeDir)) {
-  const destVirgilRuntime = path.resolve(
-    "./build/extension/nanofuzz_runtime_virgil"
-  );
+  const destVirgilRuntime = path.resolve("./build/extension/nanofuzz_runtime");
   fs.mkdirSync(destVirgilRuntime, { recursive: true });
   fs.cpSync(virgilRuntimeDir, destVirgilRuntime, { recursive: true });
-  console.log("copied nanofuzz_runtime_virgil");
+  console.log("copied runtime (virgil)");
+}
+
+// Copy Virgil msgpack package
+const virgilMsgpackDir = path.resolve("./packages/msgpack/virgil");
+if (fs.existsSync(virgilMsgpackDir)) {
+  const destVirgilMsgpack = path.resolve("./build/extension/msgpack");
+  fs.mkdirSync(destVirgilMsgpack, { recursive: true });
+  fs.cpSync(virgilMsgpackDir, destVirgilMsgpack, { recursive: true });
+  console.log("copied msgpack (virgil)");
 }
 
 // Copy Virgil tree-sitter WASM grammar

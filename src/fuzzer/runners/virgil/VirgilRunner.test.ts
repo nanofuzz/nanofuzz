@@ -5,7 +5,6 @@ import * as ProgramFactory from "../../analysis/ProgramFactory";
 import { RunnerFactory } from "../RunnerFactory";
 import { VirgilRunner } from "./VirgilRunner";
 import { VirgilHost } from "./VirgilHost";
-import { VirgilCompiler } from "../../compilers/virgil/VirgilCompiler";
 import { FuzzEnv } from "../../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import { FunctionDef } from "../../analysis/FunctionDef";
@@ -129,13 +128,7 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     await runner.onRunEnd();
   });
 
-  it("gated execution: executes target function if v3c is available", async () => {
-    const v3c = VirgilCompiler.resolveV3c();
-    if (!v3c) {
-      pending("v3c compiler not found in environment");
-      return;
-    }
-
+  it("executes target function with v3c compiler", async () => {
     const v3File = path.join(tempDir, "compute.v3");
     fs.writeFileSync(
       v3File,

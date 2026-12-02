@@ -1,0 +1,500 @@
+// MessagePack encoder/decoder for Virgil.
+//
+// Supported:
+// - nil, bool (true/false)
+// - int / uint (positive/negative fixint, uint8/16/32, int8/16/32, int64)
+// - float32, float64
+// - str (fixstr, str8, str16, str32)
+// - bin (bin8, bin16, bin32)
+// - array / list (fixarray, array16, array32)
+// - map / dict (fixmap, map16, map32)
+// - hierarchical nesting (nested lists and maps)
+//
+// Not supported:
+// - ext types (fixext1..16, ext8/16/32, timestamp)
+// - uint64 values exceeding int64 range
+
+class Msgpck {
+    def isNil() -> bool { return false; }
+    def asBool() -> bool { return false; }
+    def asInt() -> int { return 0; }
+    def asLong() -> long { return 0L; }
+    def asFloat() -> float { return 0.0f; }
+    def asDouble() -> double { return 0.0; }
+    def asString() -> string { return ""; }
+    def asBytes() -> Array<byte> { return Array<byte>.new(0); }
+    def asList() -> Array<Msgpck> { return Array<Msgpck>.new(0); }
+}
+
+class MsgpckNil extends Msgpck {
+    def isNil() -> bool { return true; }
+}
+
+class MsgpckBool(val: bool) extends Msgpck {
+    def asBool() -> bool { return val; }
+}
+
+class MsgpckInt(val: int) extends Msgpck {
+    def asInt() -> int { return val; }
+    def asLong() -> long { return long.view(val); }
+    def asFloat() -> float { return float.view(val); }
+    def asDouble() -> double { return double.view(val); }
+}
+
+class MsgpckLong(val: long) extends Msgpck {
+    def asInt() -> int { return int.view(val); }
+    def asLong() -> long { return val; }
+    def asDouble() -> double { return double.view(val); }
+}
+
+class MsgpckFloat(val: float) extends Msgpck {
+    def asFloat() -> float { return val; }
+}
+
+class MsgpckDouble(val: double) extends Msgpck {
+    def asDouble() -> double { return val; }
+}
+
+class MsgpckString(val: string) extends Msgpck {
+    def asString() -> string { return val; }
+}
+
+class MsgpckBytes(val: Array<byte>) extends Msgpck {
+    def asBytes() -> Array<byte> { return val; }
+}
+
+class MsgpckList(val: Array<Msgpck>) extends Msgpck {
+    def asList() -> Array<Msgpck> { return val; }
+}
+
+class MsgpckMap(keys: Array<string>, values: Array<Msgpck>) extends Msgpck {
+    private def str_eq(a: string, b: string) -> bool {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.length != b.length) return false;
+        for (i = 0; i < a.length; i++) {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
+
+    def get(key: string) -> Msgpck {
+        if (keys == null || values == null) return MsgpckNil.new();
+        for (i = 0; i < keys.length; i++) {
+            if (str_eq(keys[i], key)) return values[i];
+        }
+        return MsgpckNil.new();
+    }
+}
+
+class MsgpackBuffer {
+    var data: Array<byte>;
+    var length: int;
+
+    new(initial_capacity: int) {
+        if (initial_capacity < 32) initial_capacity = 32;
+        data = Array<byte>.new(initial_capacity);
+        length = 0;
+    }
+
+    def ensure(extra: int) {
+        if (length + extra > data.length) {
+            var new_cap = data.length * 2;
+            if (new_cap < length + extra) new_cap = length + extra + 32;
+            var new_data = Array<byte>.new(new_cap);
+            for (i = 0; i < length; i++) {
+                new_data[i] = data[i];
+            }
+            data = new_data;
+        }
+    }
+
+    def write_byte(b: byte) {
+        ensure(1);
+        data[length++] = b;
+    }
+
+    def write_bytes(src: Array<byte>) {
+        if (src == null) return;
+        ensure(src.length);
+        for (i = 0; i < src.length; i++) {
+            data[length++] = src[i];
+        }
+    }
+
+    def write_string_bytes(s: string) {
+        if (s == null) return;
+        ensure(s.length);
+        for (i = 0; i < s.length; i++) {
+            data[length++] = s[i];
+        }
+    }
+
+    def to_array() -> Array<byte> {
+        var res = Array<byte>.new(length);
+        for (i = 0; i < length; i++) {
+            res[i] = data[i];
+        }
+        return res;
+    }
+}
+
+component MsgpckCodec {
+    def encode(val: Msgpck, buf: MsgpackBuffer) {
+        if (val == null || val.isNil()) {
+            buf.write_byte(0xc0);
+            return;
+        }
+        if (MsgpckBool.?(val)) {
+            if (val.asBool()) buf.write_byte(0xc3);
+            else buf.write_byte(0xc2);
+            return;
+        }
+        if (MsgpckInt.?(val)) {
+            var n = val.asInt();
+            if (n >= 0 && n <= 127) {
+                buf.write_byte(byte.view(n));
+            } else if (n >= -32 && n < 0) {
+                buf.write_byte(byte.view(n));
+            } else if (n >= -128 && n <= 127) {
+                buf.write_byte(0xd0);
+                buf.write_byte(byte.view(n));
+            } else if (n >= -32768 && n <= 32767) {
+                buf.write_byte(0xd1);
+                buf.write_byte(byte.view(n >> 8));
+                buf.write_byte(byte.view(n));
+            } else {
+                buf.write_byte(0xd2);
+                buf.write_byte(byte.view(n >> 24));
+                buf.write_byte(byte.view(n >> 16));
+                buf.write_byte(byte.view(n >> 8));
+                buf.write_byte(byte.view(n));
+            }
+            return;
+        }
+        if (MsgpckLong.?(val)) {
+            var l = val.asLong();
+            if (l >= -2147483648L && l <= 2147483647L) {
+                encode(MsgpckInt.new(int.view(l)), buf);
+                return;
+            }
+            buf.write_byte(0xd3);
+            buf.write_byte(byte.view(l >> 56));
+            buf.write_byte(byte.view(l >> 48));
+            buf.write_byte(byte.view(l >> 40));
+            buf.write_byte(byte.view(l >> 32));
+            buf.write_byte(byte.view(l >> 24));
+            buf.write_byte(byte.view(l >> 16));
+            buf.write_byte(byte.view(l >> 8));
+            buf.write_byte(byte.view(l));
+            return;
+        }
+        if (MsgpckFloat.?(val)) {
+            var f = val.asFloat();
+            var u = u32.view(f);
+            buf.write_byte(0xca);
+            buf.write_byte(byte.view(u >> 24));
+            buf.write_byte(byte.view(u >> 16));
+            buf.write_byte(byte.view(u >> 8));
+            buf.write_byte(byte.view(u));
+            return;
+        }
+        if (MsgpckDouble.?(val)) {
+            var d = val.asDouble();
+            var u = u64.view(d);
+            buf.write_byte(0xcb);
+            buf.write_byte(byte.view(u >> 56));
+            buf.write_byte(byte.view(u >> 48));
+            buf.write_byte(byte.view(u >> 40));
+            buf.write_byte(byte.view(u >> 32));
+            buf.write_byte(byte.view(u >> 24));
+            buf.write_byte(byte.view(u >> 16));
+            buf.write_byte(byte.view(u >> 8));
+            buf.write_byte(byte.view(u));
+            return;
+        }
+        if (MsgpckString.?(val)) {
+            var s = val.asString();
+            var len = s.length;
+            if (len <= 31) {
+                buf.write_byte(byte.view(0xa0 | len));
+            } else if (len <= 255) {
+                buf.write_byte(0xd9);
+                buf.write_byte(byte.view(len));
+            } else if (len <= 65535) {
+                buf.write_byte(0xda);
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            } else {
+                buf.write_byte(0xdb);
+                buf.write_byte(byte.view(len >> 24));
+                buf.write_byte(byte.view(len >> 16));
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            }
+            buf.write_string_bytes(s);
+            return;
+        }
+        if (MsgpckBytes.?(val)) {
+            var b = val.asBytes();
+            var len = b.length;
+            if (len <= 255) {
+                buf.write_byte(0xc4);
+                buf.write_byte(byte.view(len));
+            } else if (len <= 65535) {
+                buf.write_byte(0xc5);
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            } else {
+                buf.write_byte(0xc6);
+                buf.write_byte(byte.view(len >> 24));
+                buf.write_byte(byte.view(len >> 16));
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            }
+            buf.write_bytes(b);
+            return;
+        }
+        if (MsgpckList.?(val)) {
+            var elems = val.asList();
+            var len = elems.length;
+            if (len <= 15) {
+                buf.write_byte(byte.view(0x90 | len));
+            } else if (len <= 65535) {
+                buf.write_byte(0xdc);
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            } else {
+                buf.write_byte(0xdd);
+                buf.write_byte(byte.view(len >> 24));
+                buf.write_byte(byte.view(len >> 16));
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            }
+            for (i = 0; i < len; i++) {
+                encode(elems[i], buf);
+            }
+            return;
+        }
+        if (MsgpckMap.?(val)) {
+            var m = MsgpckMap.!(val);
+            var len = m.keys.length;
+            if (len <= 15) {
+                buf.write_byte(byte.view(0x80 | len));
+            } else if (len <= 65535) {
+                buf.write_byte(0xde);
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            } else {
+                buf.write_byte(0xdf);
+                buf.write_byte(byte.view(len >> 24));
+                buf.write_byte(byte.view(len >> 16));
+                buf.write_byte(byte.view(len >> 8));
+                buf.write_byte(byte.view(len));
+            }
+            for (i = 0; i < len; i++) {
+                encode(MsgpckString.new(m.keys[i]), buf);
+                encode(m.values[i], buf);
+            }
+            return;
+        }
+        buf.write_byte(0xc0);
+    }
+
+    def decode(src: Array<byte>) -> Msgpck {
+        var r = MsgpckReader.new(src);
+        return r.read();
+    }
+}
+
+class MsgpckReader {
+    var src: Array<byte>;
+    var pos: int;
+
+    new(src: Array<byte>) {
+        this.src = src;
+        this.pos = 0;
+    }
+
+    def has_more() -> bool {
+        return src != null && pos < src.length;
+    }
+
+    def read_byte() -> byte {
+        if (src == null || pos >= src.length) return 0;
+        return src[pos++];
+    }
+
+    def read() -> Msgpck {
+        if (!has_more()) return MsgpckNil.new();
+        var tag = read_byte();
+
+        // positive fixint
+        if ((tag & 0x80) == 0) return MsgpckInt.new(int.view(tag));
+        // negative fixint
+        if ((tag & 0xe0) == 0xe0) return MsgpckInt.new(int.view(i8.view(tag)));
+
+        // fixmap (0x80..0x8f)
+        if ((tag & 0xf0) == 0x80) {
+            var count = int.view(tag & 0x0f);
+            return read_map_payload(count);
+        }
+        // fixarray (0x90..0x9f)
+        if ((tag & 0xf0) == 0x90) {
+            var count = int.view(tag & 0x0f);
+            return read_list_payload(count);
+        }
+        // fixstr (0xa0..0xbf)
+        if ((tag & 0xe0) == 0xa0) {
+            var len = int.view(tag & 0x1f);
+            return MsgpckString.new(read_str_payload(len));
+        }
+
+        if (tag == 0xc0) return MsgpckNil.new();
+        if (tag == 0xc2) return MsgpckBool.new(false);
+        if (tag == 0xc3) return MsgpckBool.new(true);
+
+        if (tag == 0xc4) { // bin 8
+            var len = int.view(read_byte());
+            return MsgpckBytes.new(read_bin_payload(len));
+        }
+        if (tag == 0xc5) { // bin 16
+            var len = (int.view(read_byte()) << 8) | int.view(read_byte());
+            return MsgpckBytes.new(read_bin_payload(len));
+        }
+        if (tag == 0xc6) { // bin 32
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            var b2 = int.view(read_byte());
+            var b3 = int.view(read_byte());
+            var len = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            return MsgpckBytes.new(read_bin_payload(len));
+        }
+
+        if (tag == 0xca) { // float 32
+            var b0 = u32.view(read_byte());
+            var b1 = u32.view(read_byte());
+            var b2 = u32.view(read_byte());
+            var b3 = u32.view(read_byte());
+            var u = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            return MsgpckFloat.new(float.view(u));
+        }
+        if (tag == 0xcb) { // float 64
+            var u = 0uL;
+            for (i = 0; i < 8; i++) {
+                u = (u << 8) | u64.view(u32.view(read_byte()) & 0xff);
+            }
+            return MsgpckDouble.new(double.view(u));
+        }
+
+        if (tag == 0xcc) { // uint 8
+            return MsgpckInt.new(int.view(read_byte()) & 0xff);
+        }
+        if (tag == 0xcd) { // uint 16
+            var len = (int.view(read_byte()) << 8) | int.view(read_byte());
+            return MsgpckInt.new(len);
+        }
+        if (tag == 0xce || tag == 0xd2) { // uint 32 / int 32
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            var b2 = int.view(read_byte());
+            var b3 = int.view(read_byte());
+            return MsgpckInt.new((b0 << 24) | (b1 << 16) | (b2 << 8) | b3);
+        }
+        if (tag == 0xd0) { // int 8
+            return MsgpckInt.new(int.view(i8.view(read_byte())));
+        }
+        if (tag == 0xd1) { // int 16
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            return MsgpckInt.new(int.view(i16.view((b0 << 8) | b1)));
+        }
+        if (tag == 0xd3) { // int 64
+            var l = 0L;
+            for (i = 0; i < 8; i++) {
+                l = (l << 8) | long.view(int.view(read_byte()) & 0xff);
+            }
+            return MsgpckLong.new(l);
+        }
+
+        if (tag == 0xd9) { // str 8
+            var len = int.view(read_byte());
+            return MsgpckString.new(read_str_payload(len));
+        }
+        if (tag == 0xda) { // str 16
+            var len = (int.view(read_byte()) << 8) | int.view(read_byte());
+            return MsgpckString.new(read_str_payload(len));
+        }
+        if (tag == 0xdb) { // str 32
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            var b2 = int.view(read_byte());
+            var b3 = int.view(read_byte());
+            var len = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            return MsgpckString.new(read_str_payload(len));
+        }
+
+        if (tag == 0xdc) { // array 16
+            var len = (int.view(read_byte()) << 8) | int.view(read_byte());
+            return read_list_payload(len);
+        }
+        if (tag == 0xdd) { // array 32
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            var b2 = int.view(read_byte());
+            var b3 = int.view(read_byte());
+            var len = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            return read_list_payload(len);
+        }
+
+        if (tag == 0xde) { // map 16
+            var len = (int.view(read_byte()) << 8) | int.view(read_byte());
+            return read_map_payload(len);
+        }
+        if (tag == 0xdf) { // map 32
+            var b0 = int.view(read_byte());
+            var b1 = int.view(read_byte());
+            var b2 = int.view(read_byte());
+            var b3 = int.view(read_byte());
+            var len = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            return read_map_payload(len);
+        }
+
+        return MsgpckNil.new();
+    }
+
+    def read_str_payload(len: int) -> string {
+        var s = string.new(len);
+        for (i = 0; i < len; i++) {
+            s[i] = read_byte();
+        }
+        return s;
+    }
+
+    def read_bin_payload(len: int) -> Array<byte> {
+        var bytes = Array<byte>.new(len);
+        for (i = 0; i < len; i++) {
+            bytes[i] = read_byte();
+        }
+        return bytes;
+    }
+
+    def read_list_payload(count: int) -> MsgpckList {
+        var elems = Array<Msgpck>.new(count);
+        for (i = 0; i < count; i++) {
+            elems[i] = read();
+        }
+        return MsgpckList.new(elems);
+    }
+
+    def read_map_payload(count: int) -> MsgpckMap {
+        var keys = Array<string>.new(count);
+        var values = Array<Msgpck>.new(count);
+        for (i = 0; i < count; i++) {
+            var k = read();
+            keys[i] = k.asString();
+            values[i] = read();
+        }
+        return MsgpckMap.new(keys, values);
+    }
+}

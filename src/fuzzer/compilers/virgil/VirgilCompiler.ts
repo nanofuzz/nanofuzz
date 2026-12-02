@@ -187,8 +187,10 @@ export class VirgilCompiler {
       candidate ??
       Config.get<string | undefined>("nanofuzz.virgil.v3cPath", undefined);
 
-    if (configured && configured !== "v3c" && isExecutable(configured)) {
-      return configured;
+    if (configured) {
+      if (configured !== "v3c") {
+        return isExecutable(configured) ? configured : undefined;
+      }
     }
 
     // Check VIRGIL_LOC/bin/v3c
@@ -214,6 +216,28 @@ export class VirgilCompiler {
 
     return undefined;
   } // fn: resolveV3c
+
+  public static resolveVirgilLibFile(
+    relativePath: string,
+    env: Record<string, string | undefined> = process.env
+  ): string | undefined {
+    const virgilLoc = env["VIRGIL_LOC"];
+    if (virgilLoc) {
+      const candidate = path.join(virgilLoc, "lib", relativePath);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    const v3c = VirgilCompiler.resolveV3c(undefined, env);
+    if (v3c) {
+      const candidate = path.resolve(
+        path.dirname(v3c),
+        "..",
+        "lib",
+        relativePath
+      );
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return undefined;
+  } // fn: resolveVirgilLibFile
 
   protected _getCompilationRecordFilename(moduleFile: string): string {
     const hash = crypto.createHash("sha256").update(moduleFile).digest("hex");
