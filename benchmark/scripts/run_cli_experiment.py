@@ -657,7 +657,7 @@ def lane_worker_loop(
 
             seed_str = f"{item['Sequence']}_{run_id}_{task_name}_{treatment_name}"
 
-            MAX_TRIAL_ATTEMPTS = 5
+            MAX_TRIAL_ATTEMPTS = 10
             processed_row = None
             last_err = None
 
