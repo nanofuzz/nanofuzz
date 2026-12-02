@@ -212,4 +212,80 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     expect(unpacked.env).toBeDefined();
     expect(unpacked.env?.NANOFUZZ_PROVENANCE).toBe(expectedProvenance);
   });
+
+  it("supervises crashed host: converts process exit with stderr into Panic error result", async () => {
+    const v3File = path.join(tempDir, "crash.v3");
+    fs.writeFileSync(v3File, "def crash() -> void {}\n");
+
+    const program = ProgramFactory.fromFile(v3File, "virgil");
+    const fnDef = program.functionsExported["crash"];
+    const env = createRunnerTestEnv(fnDef);
+
+    class CrashingHost extends VirgilHost {
+      public override get isActive(): boolean {
+        return false;
+      }
+      public override get exitCode(): number {
+        return 139; // SIGSEGV
+      }
+      public override get stderr(): string {
+        return "System.error: Array index out of bounds at crash.v3:1\n";
+      }
+      public override sendMessage(_buf: string | Buffer): void {}
+      public override async getResponseBuffer(): Promise<Buffer> {
+        throw new Error("Host pipe error: read ECONNRESET");
+      }
+      public override kill(): void {}
+    }
+
+    class TestableVirgilRunner extends VirgilRunner {
+      public setMockHost(host: VirgilHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableVirgilRunner(v3File, "crash", env);
+    const mockHost = new CrashingHost(process.execPath);
+    runner.setMockHost(mockHost);
+
+    const res = await runner.run([], 1000);
+    expect(res.results[0].tag).toBe("error");
+    if (res.results[0].tag === "error") {
+      expect(res.results[0].name).toBe("Panic");
+      expect(res.results[0].message).toContain("Array index out of bounds");
+      expect(res.results[0].source).toBe("put");
+    }
+  });
+
+  it("coverage scope: restricts measured files to NANOFUZZ_COVERAGE_INCLUDE_FILES when set", async () => {
+    const helperPath = path.join(tempDir, "helper.v3");
+    const appPath = path.join(tempDir, "app.v3");
+
+    fs.writeFileSync(helperPath, "def helper() -> int { return 1; }\n");
+    fs.writeFileSync(appPath, "def run() -> int { return 2; }\n");
+
+    try {
+      process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES = JSON.stringify([
+        helperPath,
+      ]);
+
+      const program = ProgramFactory.fromFile(appPath, "virgil");
+      const fnDef = program.functionsExported["run"];
+      const env = createRunnerTestEnv(fnDef);
+
+      const runner = new VirgilRunner(appPath, "run", env);
+      await runner.onRunStart();
+      const cov = runner.coverageInfo;
+      await runner.onRunEnd();
+
+      expect(cov).toBeDefined();
+      if (cov) {
+        const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
+        expect(fileKeys.some((f) => f.includes("helper.v3"))).toBeTrue();
+        expect(fileKeys.some((f) => f.includes("app.v3"))).toBeTrue();
+      }
+    } finally {
+      delete process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
+    }
+  });
 });

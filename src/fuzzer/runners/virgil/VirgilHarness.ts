@@ -70,42 +70,69 @@ export function buildVirgilHarness(
   };
 
   const localModules: string[] = [];
-  if (scopeConfig.target.includes("project")) {
-    const discovered = VirgilProgram.findLocalModules(normTarget);
-    for (const d of discovered) {
-      if (d !== normTarget && !localModules.includes(d)) {
-        localModules.push(d);
+  const externalFiles: string[] = [];
+
+  // Check for explicit coverage whitelist override via NANOFUZZ_COVERAGE_INCLUDE_FILES
+  const includeEnv = process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
+  let hasExplicitIncludes = false;
+  if (includeEnv) {
+    try {
+      const rawIncludes: string[] = JSON.parse(includeEnv);
+      const projectRoot = path.dirname(normTarget);
+      for (const inc of rawIncludes) {
+        const resolvedInc = path.isAbsolute(inc)
+          ? path.resolve(inc)
+          : path.resolve(projectRoot, inc);
+        if (fs.existsSync(resolvedInc)) {
+          const realInc = fs.realpathSync(resolvedInc);
+          if (realInc !== normTarget && !localModules.includes(realInc)) {
+            localModules.push(realInc);
+          }
+        }
       }
+      hasExplicitIncludes = true;
+    } catch {
+      // ignore JSON parse error on environment variable
     }
   }
 
-  const externalFiles: string[] = [];
-  if (scopeConfig.target.includes("directimports")) {
-    const directImports = VirgilProgram.findDirectImports(normTarget);
-    for (const imp of directImports) {
-      const candidates = [
-        path.join(path.dirname(normTarget), `${imp}.v3`),
-        path.join(path.dirname(normTarget), "vendor", imp, `${imp}.v3`),
-        path.join(path.dirname(normTarget), "deps", imp, `${imp}.v3`),
-        path.join(path.dirname(path.dirname(normTarget)), imp, `${imp}.v3`),
-        path.join(
-          path.dirname(path.dirname(normTarget)),
-          imp,
-          "src",
-          `${imp}.v3`
-        ),
-      ];
-      for (const cand of candidates) {
-        if (fs.existsSync(cand)) {
-          const realCand = fs.realpathSync(cand);
-          if (
-            !externalFiles.includes(realCand) &&
-            !localModules.includes(realCand) &&
-            realCand !== normTarget
-          ) {
-            externalFiles.push(realCand);
+  if (!hasExplicitIncludes) {
+    if (scopeConfig.target.includes("project")) {
+      const discovered = VirgilProgram.findLocalModules(normTarget);
+      for (const d of discovered) {
+        if (d !== normTarget && !localModules.includes(d)) {
+          localModules.push(d);
+        }
+      }
+    }
+
+    if (scopeConfig.target.includes("directimports")) {
+      const directImports = VirgilProgram.findDirectImports(normTarget);
+      for (const imp of directImports) {
+        const candidates = [
+          path.join(path.dirname(normTarget), `${imp}.v3`),
+          path.join(path.dirname(normTarget), "vendor", imp, `${imp}.v3`),
+          path.join(path.dirname(normTarget), "deps", imp, `${imp}.v3`),
+          path.join(path.dirname(path.dirname(normTarget)), imp, `${imp}.v3`),
+          path.join(
+            path.dirname(path.dirname(normTarget)),
+            imp,
+            "src",
+            `${imp}.v3`
+          ),
+        ];
+        for (const cand of candidates) {
+          if (fs.existsSync(cand)) {
+            const realCand = fs.realpathSync(cand);
+            if (
+              !externalFiles.includes(realCand) &&
+              !localModules.includes(realCand) &&
+              realCand !== normTarget
+            ) {
+              externalFiles.push(realCand);
+            }
+            break;
           }
-          break;
         }
       }
     }

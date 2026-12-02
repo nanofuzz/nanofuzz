@@ -109,9 +109,10 @@ export class VirgilRunner extends AbstractRunner {
     repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
+    let host: VirgilHost | undefined;
 
     try {
-      const host = await this._getHost();
+      host = await this._getHost();
 
       const input: RunnerInput = {
         seq: thisSeq,
@@ -165,7 +166,34 @@ export class VirgilRunner extends AbstractRunner {
         env: {},
       };
     } catch (e: unknown) {
+      const activeHost = host ?? this._host;
+      const hostStderr = activeHost ? activeHost.stderr : "";
+      const hostExitCode = activeHost ? activeHost.exitCode : null;
+      this.killHost();
+
       if (e instanceof Error) {
+        // If the process crashed/aborted with stderr or non-zero exit, capture as PUT panic
+        if (
+          hostStderr.trim().length > 0 ||
+          (hostExitCode !== null && hostExitCode !== 0)
+        ) {
+          return {
+            results: [
+              {
+                tag: "error",
+                name: "Panic",
+                message:
+                  hostStderr.trim() ||
+                  `Process exited with code ${hostExitCode}`,
+                stack: hostStderr.trim(),
+                source: "put",
+              },
+            ],
+            seq: thisSeq,
+            env: {},
+          };
+        }
+
         return {
           results: [
             {
