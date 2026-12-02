@@ -2,7 +2,7 @@
   "name": "nanofuzz",
   "displayName": "NaNofuzz",
   "publisher": "penrose",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "NaNofuzz is a fast and easy-to-use automatic test suite generator for TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, and Virgil that runs inside VS Code",
   "repository": {
     "type": "git",

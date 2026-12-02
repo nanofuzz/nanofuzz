@@ -1,4 +1,4 @@
-let version = "0.4.2"
+let version = "0.4.3"
 
 type fuzz_test_result = {
   inputs : Yojson.Safe.t list;
