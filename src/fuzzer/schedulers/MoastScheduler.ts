@@ -6,16 +6,16 @@ import { MoptScheduler, MoptSeedState } from "./MoptScheduler";
 import { InputSchedulerNextContext, InputSchedulerType } from "./Types";
 
 /**
- * MattScheduler: MOpt Adaptive sTarTup.
+ * MoastScheduler: MOpt Adaptive STartup.
  *
  * Avoids the problem with MOpt schedulers where, on short runs, the scheduler
  * may be non-adaptive as it accumulates observations during startup.
- * A Matt scheduler uses an adaptive Multi-Armed Bandit (MAB) during startup
+ * A Moast scheduler uses an adaptive Multi-Armed Bandit (MAB) during startup
  * so that short runs benefit from high-quality adaptive scheduling. Once
  * enough observations are collected by the MAB, its probabilities and
  * velocities are seeded to the MOpt algorithm, which is immediately adaptive.
  */
-export class MattScheduler extends AbstractInputScheduler {
+export class MoastScheduler extends AbstractInputScheduler {
   protected _mab: MabScheduler; // Underlying MAB scheduler instance
   protected _mopt?: MoptScheduler; // Seeded MOpt scheduler instance created at handoff
   protected _activeDelegate: AbstractInputScheduler; // Current active delegate scheduler
@@ -32,7 +32,7 @@ export class MattScheduler extends AbstractInputScheduler {
   protected _ringHead = 0; // Circular pointer into trailing progress and cost buffers
 
   /**
-   * Creates a new Matt (MOpt Adaptive sTarTup) scheduler.
+   * Creates a new Moast (MOpt Adaptive sTarTup) scheduler.
    *
    * @param `rngSeed` seed for pseudo random number generator
    */
@@ -47,7 +47,7 @@ export class MattScheduler extends AbstractInputScheduler {
    * Returns the scheduler type identifier.
    */
   public override get type(): InputSchedulerType {
-    return "matt";
+    return "moast";
   } // property: get type
 
   /**
@@ -58,7 +58,7 @@ export class MattScheduler extends AbstractInputScheduler {
   } // property: get subScheduler
 
   /**
-   * Matt scheduler requires execution feedback to calculate productivity and seed MOpt.
+   * Moast scheduler requires execution feedback to calculate productivity and seed MOpt.
    */
   public override get needsFeedback(): boolean {
     return true;
@@ -264,7 +264,7 @@ export class MattScheduler extends AbstractInputScheduler {
    */
   protected _loadConfig(): void {
     this._minPicks = Config.get<number>(
-      "nanofuzz.generators.scheduler.matt.minPicks",
+      "nanofuzz.generators.scheduler.moast.minPicks",
       3
     );
     this._periodT = Config.get<number>(
@@ -272,4 +272,4 @@ export class MattScheduler extends AbstractInputScheduler {
       50
     );
   } // fn: _loadConfig
-} // class: MattScheduler
+} // class: MoastScheduler

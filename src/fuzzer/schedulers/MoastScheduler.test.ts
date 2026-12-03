@@ -1,4 +1,4 @@
-import { MattScheduler } from "./MattScheduler";
+import { MoastScheduler } from "./MoastScheduler";
 import {
   MockInputGenerator,
   MockMeasure,
@@ -7,28 +7,28 @@ import {
 import { SchedulerFactory } from "./SchedulerFactory";
 import * as Config from "../../Config";
 
-describe("src/fuzzer/schedulers/MattScheduler:", () => {
+describe("src/fuzzer/schedulers/MoastScheduler:", () => {
   it("properties: name, humanName, type, needsFeedback", () => {
-    const scheduler = new MattScheduler("seed");
-    expect(scheduler.name).toBe("MattScheduler");
-    expect(scheduler.humanName).toBe("Matt");
-    expect(scheduler.type).toBe("matt");
+    const scheduler = new MoastScheduler("seed");
+    expect(scheduler.name).toBe("MoastScheduler");
+    expect(scheduler.humanName).toBe("Moast");
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mab");
     expect(scheduler.needsFeedback).toBeTrue();
   });
 
-  it("created by SchedulerFactory for type 'matt'", () => {
-    const scheduler = SchedulerFactory.create("matt", "factory-seed");
-    expect(scheduler instanceof MattScheduler).toBeTrue();
-    expect(scheduler.type).toBe("matt");
+  it("created by SchedulerFactory for type 'moast'", () => {
+    const scheduler = SchedulerFactory.create("moast", "factory-seed");
+    expect(scheduler instanceof MoastScheduler).toBeTrue();
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mab");
   });
 
   it("starts in mab phase and transitions to mopt when threshold is met", () => {
-    Config.override("nanofuzz.generators.scheduler.matt.minPicks", 2);
+    Config.override("nanofuzz.generators.scheduler.moast.minPicks", 2);
     Config.override("nanofuzz.generators.scheduler.mopt.period", 10);
 
-    const scheduler = new MattScheduler("matt-test-seed");
+    const scheduler = new MoastScheduler("moast-test-seed");
     const genA = new MockInputGenerator("GenA");
     genA.status = "now";
     const genB = new MockInputGenerator("GenB");
@@ -46,7 +46,7 @@ describe("src/fuzzer/schedulers/MattScheduler:", () => {
       measures,
     };
 
-    expect(scheduler.type).toBe("matt");
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mab");
 
     // Run inputs while feeding back observations for both generators
@@ -82,19 +82,19 @@ describe("src/fuzzer/schedulers/MattScheduler:", () => {
     // After totalInputs >= period (10) and both subgens have >= minPicks (2), next call transitions
     const nextSelected = scheduler.next({ ...ctx, tick: 15 });
     expect(nextSelected).toBeGreaterThanOrEqual(0);
-    expect(scheduler.type).toBe("matt");
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mopt");
 
     // Clean up config overrides
-    Config.override("nanofuzz.generators.scheduler.matt.minPicks", 3);
+    Config.override("nanofuzz.generators.scheduler.moast.minPicks", 3);
     Config.override("nanofuzz.generators.scheduler.mopt.period", 50);
   });
 
   it("does not transition if an active generator has not reached minPicks", () => {
-    Config.override("nanofuzz.generators.scheduler.matt.minPicks", 5);
+    Config.override("nanofuzz.generators.scheduler.moast.minPicks", 5);
     Config.override("nanofuzz.generators.scheduler.mopt.period", 10);
 
-    const scheduler = new MattScheduler("matt-seed-unbalanced");
+    const scheduler = new MoastScheduler("moast-seed-unbalanced");
     const genA = new MockInputGenerator("GenA");
     genA.status = "now";
     const genB = new MockInputGenerator("GenB");
@@ -125,18 +125,18 @@ describe("src/fuzzer/schedulers/MattScheduler:", () => {
     }
 
     scheduler.next({ ...ctx, tick: 13 });
-    expect(scheduler.type).toBe("matt");
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mab");
 
-    Config.override("nanofuzz.generators.scheduler.matt.minPicks", 3);
+    Config.override("nanofuzz.generators.scheduler.moast.minPicks", 3);
     Config.override("nanofuzz.generators.scheduler.mopt.period", 50);
   });
 
   it("resets state on onRunStart", () => {
-    const scheduler = new MattScheduler("seed");
+    const scheduler = new MoastScheduler("seed");
     scheduler["_phase"] = "mopt";
     scheduler.onRunStart();
-    expect(scheduler.type).toBe("matt");
+    expect(scheduler.type).toBe("moast");
     expect(scheduler.subScheduler).toBe("mab");
   });
 });

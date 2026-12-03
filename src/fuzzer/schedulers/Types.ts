@@ -10,7 +10,7 @@ export type InputSchedulerType =
   | "thompson"
   | "ewma"
   | "mopt"
-  | "matt";
+  | "moast";
 
 /**
  * Context passed to the scheduler when selecting the next subgenerator.
