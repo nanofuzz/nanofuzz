@@ -192,7 +192,7 @@ export class VirgilProgram extends AbstractProgram {
     }
 
     const name = typeRef.typeRefName;
-    if (name === "FuzzTestResult" || name === "prng" || name === "Msgpck") {
+    if (name === "FuzzTestResult") {
       typeRef.type = {
         type: ArgTag.OBJECT,
         dims: 0,
@@ -301,10 +301,8 @@ export class VirgilProgram extends AbstractProgram {
       const query = Parser.query(
         VirgilProgram.lang,
         `
-[
-  (class_decl name: (identifier) @type.name)
-  (component_decl name: (identifier) @type.name)
-]
+(class_decl (ident_param name: (identifier) @type.name))
+(component_decl name: (identifier) @type.name)
 `
       );
       const matches = query.matches(this._ast.rootNode);
@@ -607,20 +605,6 @@ export class VirgilProgram extends AbstractProgram {
         ...(primitiveResolved.options
           ? { options: primitiveResolved.options }
           : {}),
-        resolved: true,
-      };
-      return typeRef;
-    }
-
-    if (
-      baseText === "FuzzTestResult" ||
-      baseText === "prng" ||
-      baseText === "Msgpck"
-    ) {
-      typeRef.type = {
-        type: ArgTag.OBJECT,
-        dims: 0,
-        children: [],
         resolved: true,
       };
       return typeRef;
