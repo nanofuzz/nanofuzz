@@ -108,6 +108,56 @@ describe("src/fuzzer/schedulers/ThompsonScheduler:", () => {
     expect(scheduler.getSubgenMetrics(0).productivity).toBeGreaterThan(50);
   });
 
+  it("aggregates chunk feedback by ratio of total progress to total cost", () => {
+    const scheduler = new ThompsonScheduler("chunk-seed");
+    const genA = new MockInputGenerator("GenA");
+    const subgens = [genA];
+    const activeSubgens = [true];
+    const measures = [new MockMeasure(1)];
+
+    // Select candidate
+    const selected = scheduler.next({
+      tick: 1,
+      subgens,
+      activeSubgens,
+      measures,
+    });
+    expect(selected).toBe(0);
+
+    // Provide two inputs in the same chunk:
+    // Input 1: 0 progress, 10 cost
+    // Input 2: 100 progress, 90 cost
+    // Under per-sample division, reward would be 0 + (100/90) = 1.11
+    // Under chunk aggregation, reward is (0 + 100) / (10 + 90) = 1.00
+    const fb0: MockMeasurement = {
+      type: "measure",
+      name: "MockMeasure",
+      deltaVal: 0,
+    };
+    const fb100: MockMeasurement = {
+      type: "measure",
+      name: "MockMeasure",
+      deltaVal: 100,
+    };
+    scheduler.onInputFeedback([fb0], 10, measures);
+    scheduler.onInputFeedback([fb100], 90, measures);
+
+    // Calling next triggers chunk flush on boundary
+    scheduler.next({
+      tick: 2,
+      subgens,
+      activeSubgens,
+      measures,
+    });
+
+    const stats = scheduler["_stats"][0];
+    expect(stats.batches).toBe(1);
+    expect(stats.picks).toBe(2);
+    expect(stats.totalProgress).toBe(100);
+    expect(stats.totalCost).toBe(100);
+    expect(stats.sumRewards).toBeCloseTo(1.0, 4);
+  });
+
   it("handle prior variance configuration changes on onRunStart", () => {
     const scheduler = new ThompsonScheduler("seed");
     Config.override(
