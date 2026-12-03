@@ -219,7 +219,7 @@ function createProgram(): Commander.Command {
 
     .option(
       `--cig-scheduler <algo>`,
-      `Scheduler: mab, ucb1, thompson, ewma, mopt, random, round-robin`,
+      `Scheduler: mab, ucb1, thompson, ewma, mopt, matt, random, round-robin`,
       parseCigScheduler,
       "mab"
     )
@@ -1215,7 +1215,8 @@ function isInputSchedulerType(val: string): val is InputSchedulerType {
     val === "ucb1" ||
     val === "thompson" ||
     val === "ewma" ||
-    val === "mopt"
+    val === "mopt" ||
+    val === "matt"
   );
 }
 
@@ -1227,7 +1228,7 @@ function parseCigScheduler(
     return value;
   }
   throw new Commander.InvalidArgumentError(
-    `Invalid cig scheduler '${value}'. Allowed: mab, random, round-robin, ucb1, thompson, ewma, mopt`
+    `Invalid cig scheduler '${value}'. Allowed: mab, random, round-robin, ucb1, thompson, ewma, mopt, matt`
   );
 } // fn: parseCigScheduler
 

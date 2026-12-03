@@ -34,14 +34,17 @@ export class MoptScheduler extends AbstractInputScheduler {
   // Running stats for getSubgenMetrics
   protected _subgenProgress: number[] = [];
   protected _subgenCost: number[] = [];
+  protected _seedState?: MoptSeedState;
 
   /**
    * Create a new MOpt input generator scheduler
    *
    * @param `rngSeed` seed for pseudo random number generator
+   * @param `seedState` optional warm-start seed state
    */
-  public constructor(rngSeed: string | undefined) {
+  public constructor(rngSeed: string | undefined, seedState?: MoptSeedState) {
     super(rngSeed);
+    this._seedState = seedState;
     this._loadConfig();
   } // fn: constructor
 
@@ -244,26 +247,52 @@ export class MoptScheduler extends AbstractInputScheduler {
     }
 
     this._particles = [];
-    this._globalBestPos = Array(subgenCount).fill(1.0 / subgenCount);
-    this._globalBestFitness = -1;
+    if (this._seedState) {
+      this._globalBestPos = [...this._seedState.globalBestPos];
+      this._globalBestFitness = this._seedState.globalBestFitness;
+    } else {
+      this._globalBestPos = Array(subgenCount).fill(1.0 / subgenCount);
+      this._globalBestFitness = -1;
+    }
 
     for (let s = 0; s < this._swarmSize; s++) {
-      // Random initial distribution on simplex
-      const rawPos = Array.from({ length: subgenCount }, () =>
-        Math.max(this._minProb, this._prng())
-      );
-      const sum = rawPos.reduce((a, b) => a + b, 0);
-      const position = rawPos.map((v) => v / sum);
-      const velocity = Array(subgenCount).fill(0);
+      let position: number[];
+      let velocity: number[];
+
+      if (this._seedState) {
+        if (s === 0) {
+          position = [...this._seedState.globalBestPos];
+        } else {
+          const rawPos = this._seedState.globalBestPos.map((baseVal) => {
+            const perturbation = (this._prng() - 0.5) * 0.2;
+            return Math.max(this._minProb, baseVal + perturbation);
+          });
+          const sum = rawPos.reduce((a, b) => a + b, 0);
+          position = rawPos.map((v) => v / sum);
+        }
+        velocity = [...this._seedState.initialVelocity];
+      } else {
+        const rawPos = Array.from({ length: subgenCount }, () =>
+          Math.max(this._minProb, this._prng())
+        );
+        const sum = rawPos.reduce((a, b) => a + b, 0);
+        position = rawPos.map((v) => v / sum);
+        velocity = Array(subgenCount).fill(0);
+      }
 
       this._particles.push({
         position,
         velocity,
         personalBestPos: [...position],
-        personalBestFitness: -1,
+        personalBestFitness: this._seedState ? this._seedState.globalBestFitness : -1,
         periodProgress: 0,
         periodCost: 0,
       });
+    }
+
+    if (this._seedState) {
+      this._subgenProgress = [...this._seedState.subgenProgress];
+      this._subgenCost = [...this._seedState.subgenCost];
     }
 
     while (this._subgenProgress.length < subgenCount) {
@@ -284,3 +313,15 @@ interface Particle {
   periodProgress: number; // Accumulated measure progress in current period T
   periodCost: number; // Accumulated cost in current period T
 }
+
+/**
+ * Warm-start seed state for MOpt scheduler
+ */
+export interface MoptSeedState {
+  globalBestPos: number[];
+  globalBestFitness: number;
+  initialVelocity: number[];
+  subgenProgress: number[];
+  subgenCost: number[];
+}
+
