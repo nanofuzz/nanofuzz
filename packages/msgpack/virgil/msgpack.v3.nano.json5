@@ -1,220 +1,4566 @@
 {
-  version: "0.4.0",
-  options: {},
-  functions: {
-    decode: {
-      options: {},
-      tests: {
-        '{"value":[[160]]}': {
-          input: [
+  "version": "0.4.0",
+  "options": {},
+  "functions": {
+    "decode": {
+      "options": {},
+      "tests": {
+        "{\"value\":[[192]]}": {
+          "input": [
             {
-              name: "src",
-              offset: 0,
-              value: [160],
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: "",
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":[[161,97]]}': {
-          input: [
-            {
-              name: "src",
-              offset: 0,
-              value: [161, 97],
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: "a",
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":[[165,104,101,108,108,111]]}': {
-          input: [
-            {
-              name: "src",
-              offset: 0,
-              value: [165, 104, 101, 108, 108, 111],
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: "hello",
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":[[168,110,97,110,111,102,117,122,122]]}': {
-          input: [
-            {
-              name: "src",
-              offset: 0,
-              value: [168, 110, 97, 110, 111, 102, 117, 122, 122],
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: "nanofuzz",
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":[[172,104,101,108,108,111,32,119,111,114,108,100,33]]}': {
-          input: [
-            {
-              name: "src",
-              offset: 0,
-              value: [
-                172, 104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 33,
+              "name": "src",
+              "offset": 0,
+              "value": [
+                192
               ],
-              origin: { type: "user" },
-            },
+              "origin": {
+                "type": "user"
+              }
+            }
           ],
-          output: [],
-          expectedOutput: [
+          "output": [],
+          "expectedOutput": [
             {
-              name: "0",
-              offset: 0,
-              value: "hello world!",
-              origin: { type: "user" },
-            },
+              "name": "0",
+              "offset": 0,
+              "value": null,
+              "origin": {
+                "type": "user"
+              }
+            }
           ],
-          pinned: true,
+          "pinned": true
         },
-      },
-    },
-    encode: {
-      options: {},
-      tests: {
-        '{"value":[""]}': {
-          input: [
+        "{\"value\":[[194]]}": {
+          "input": [
             {
-              name: "s",
-              offset: 0,
-              value: "",
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: [160],
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":["a"]}': {
-          input: [
-            {
-              name: "s",
-              offset: 0,
-              value: "a",
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: [161, 97],
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":["hello"]}': {
-          input: [
-            {
-              name: "s",
-              offset: 0,
-              value: "hello",
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: [165, 104, 101, 108, 108, 111],
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":["nanofuzz"]}': {
-          input: [
-            {
-              name: "s",
-              offset: 0,
-              value: "nanofuzz",
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: [168, 110, 97, 110, 111, 102, 117, 122, 122],
-              origin: { type: "user" },
-            },
-          ],
-          pinned: true,
-        },
-        '{"value":["hello world!"]}': {
-          input: [
-            {
-              name: "s",
-              offset: 0,
-              value: "hello world!",
-              origin: { type: "user" },
-            },
-          ],
-          output: [],
-          expectedOutput: [
-            {
-              name: "0",
-              offset: 0,
-              value: [
-                172, 104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 33,
+              "name": "src",
+              "offset": 0,
+              "value": [
+                194
               ],
-              origin: { type: "user" },
-            },
+              "origin": {
+                "type": "user"
+              }
+            }
           ],
-          pinned: true,
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": false,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
         },
-      },
+        "{\"value\":[[195]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                195
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": true,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 0,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[1]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 1,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[42]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                42
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 42,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[127]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                127
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 127,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -1,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[240]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                240
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -16,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[224]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                224
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -32,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[204,128]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                204,
+                128
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 128,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[204,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                204,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 255,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[205,1,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                205,
+                1,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 256,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[205,255,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                205,
+                255,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 65535,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[206,0,1,0,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                206,
+                0,
+                1,
+                0,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 65536,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[208,223]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                208,
+                223
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -33,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[208,128]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                208,
+                128
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -128,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[209,255,127]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                209,
+                255,
+                127
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -129,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[209,128,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                209,
+                128,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -32768,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[210,255,255,127,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                210,
+                255,
+                255,
+                127,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -32769,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[210,128,0,0,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                210,
+                128,
+                0,
+                0,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -2147483648,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[211,0,0,0,1,42,164,233,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                211,
+                0,
+                0,
+                0,
+                1,
+                42,
+                164,
+                233,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 5000000000,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[211,255,255,255,254,213,91,23,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                211,
+                255,
+                255,
+                255,
+                254,
+                213,
+                91,
+                23,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": -5000000000,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[202,0,0,0,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                202,
+                0,
+                0,
+                0,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 0.0,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[202,63,192,0,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                202,
+                63,
+                192,
+                0,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 1.5,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[203,63,248,0,0,0,0,0,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                203,
+                63,
+                248,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": 1.5,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[160]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                160
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[161,97]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                161,
+                97
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "a",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[165,104,101,108,108,111]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                165,
+                104,
+                101,
+                108,
+                108,
+                111
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "hello",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[168,110,97,110,111,102,117,122,122]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                168,
+                110,
+                97,
+                110,
+                111,
+                102,
+                117,
+                122,
+                122
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "nanofuzz",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[191,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                191,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97,
+                97
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[217,32,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98,98]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                217,
+                32,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98,
+                98
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[217,100,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                217,
+                100,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99,
+                99
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[218,1,44,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                218,
+                1,
+                44,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[219,0,0,0,1,97]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                219,
+                0,
+                0,
+                0,
+                1,
+                97
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "a",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[196,0]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                196,
+                0
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": []
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[196,3,1,2,3]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                196,
+                3,
+                1,
+                2,
+                3
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  1,
+                  2,
+                  3
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[197,1,44,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                197,
+                1,
+                44,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5,
+                5
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5,
+                  5
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[198,0,0,0,1,7]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                198,
+                0,
+                0,
+                0,
+                1,
+                7
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  7
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[144]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                144
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[145,1]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                145,
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[146,1,2]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                146,
+                1,
+                2
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [
+                1,
+                2
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[220,0,20,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                220,
+                0,
+                20,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[221,0,0,0,1,1]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                221,
+                0,
+                0,
+                0,
+                1,
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[128]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                128
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {},
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[129,161,97,1]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                129,
+                161,
+                97,
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "a": 1
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[222,0,20,162,107,48,0,162,107,49,1,162,107,50,2,162,107,51,3,162,107,52,4,162,107,53,5,162,107,54,6,162,107,55,7,162,107,56,8,162,107,57,9,163,107,49,48,10,163,107,49,49,11,163,107,49,50,12,163,107,49,51,13,163,107,49,52,14,163,107,49,53,15,163,107,49,54,16,163,107,49,55,17,163,107,49,56,18,163,107,49,57,19]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                222,
+                0,
+                20,
+                162,
+                107,
+                48,
+                0,
+                162,
+                107,
+                49,
+                1,
+                162,
+                107,
+                50,
+                2,
+                162,
+                107,
+                51,
+                3,
+                162,
+                107,
+                52,
+                4,
+                162,
+                107,
+                53,
+                5,
+                162,
+                107,
+                54,
+                6,
+                162,
+                107,
+                55,
+                7,
+                162,
+                107,
+                56,
+                8,
+                162,
+                107,
+                57,
+                9,
+                163,
+                107,
+                49,
+                48,
+                10,
+                163,
+                107,
+                49,
+                49,
+                11,
+                163,
+                107,
+                49,
+                50,
+                12,
+                163,
+                107,
+                49,
+                51,
+                13,
+                163,
+                107,
+                49,
+                52,
+                14,
+                163,
+                107,
+                49,
+                53,
+                15,
+                163,
+                107,
+                49,
+                54,
+                16,
+                163,
+                107,
+                49,
+                55,
+                17,
+                163,
+                107,
+                49,
+                56,
+                18,
+                163,
+                107,
+                49,
+                57,
+                19
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "k0": 0,
+                "k1": 1,
+                "k2": 2,
+                "k3": 3,
+                "k4": 4,
+                "k5": 5,
+                "k6": 6,
+                "k7": 7,
+                "k8": 8,
+                "k9": 9,
+                "k10": 10,
+                "k11": 11,
+                "k12": 12,
+                "k13": 13,
+                "k14": 14,
+                "k15": 15,
+                "k16": 16,
+                "k17": 17,
+                "k18": 18,
+                "k19": 19
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[223,0,0,0,1,161,97,1]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                223,
+                0,
+                0,
+                0,
+                1,
+                161,
+                97,
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "a": 1
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": null,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[196,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                196,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": []
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[197,255,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                197,
+                255,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": []
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[217,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                217,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[218,255,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                218,
+                255,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": "",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[220,255,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                220,
+                255,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": [],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[222,255,255]]}": {
+          "input": [
+            {
+              "name": "src",
+              "offset": 0,
+              "value": [
+                222,
+                255,
+                255
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {},
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        }
+      }
     },
-  },
+    "encode": {
+      "options": {},
+      "tests": {
+        "{\"value\":[null]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": null,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  192
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[false]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": false,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  194
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[true]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": true,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  195
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[0]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 0,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[1]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 1,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  1
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[42]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 42,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  42
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[127]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 127,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  127
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-1]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -1,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  255
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-16]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -16,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  240
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-32]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -32,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  224
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[128]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 128,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  204,
+                  128
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[255]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 255,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  204,
+                  255
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[256]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 256,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  205,
+                  1,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[65535]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 65535,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  205,
+                  255,
+                  255
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[65536]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 65536,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  210,
+                  0,
+                  1,
+                  0,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-33]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -33,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  208,
+                  223
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-128]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -128,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  208,
+                  128
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-129]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -129,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  209,
+                  255,
+                  127
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-32768]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -32768,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  209,
+                  128,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-32769]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -32769,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  210,
+                  255,
+                  255,
+                  127,
+                  255
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-2147483648]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -2147483648,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  210,
+                  128,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[5000000000]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": 5000000000,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  211,
+                  0,
+                  0,
+                  0,
+                  1,
+                  42,
+                  164,
+                  233,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[-5000000000]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": -5000000000,
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  211,
+                  255,
+                  255,
+                  255,
+                  254,
+                  213,
+                  91,
+                  23,
+                  0
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  160
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"a\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "a",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  161,
+                  97
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"hello\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "hello",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  165,
+                  104,
+                  101,
+                  108,
+                  108,
+                  111
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"nanofuzz\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "nanofuzz",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  168,
+                  110,
+                  97,
+                  110,
+                  111,
+                  102,
+                  117,
+                  122,
+                  122
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  191,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97,
+                  97
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  217,
+                  32,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98,
+                  98
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  217,
+                  100,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99,
+                  99
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  218,
+                  1,
+                  44,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[]]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": [],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  144
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[1]]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": [
+                1
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  145,
+                  1
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[1,2]]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": [
+                1,
+                2
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  146,
+                  1,
+                  2
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19
+              ],
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  220,
+                  0,
+                  20,
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8,
+                  9,
+                  10,
+                  11,
+                  12,
+                  13,
+                  14,
+                  15,
+                  16,
+                  17,
+                  18,
+                  19
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[{}]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": {},
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  128
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[{\"a\":1}]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": {
+                "a": 1
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  129,
+                  161,
+                  97,
+                  1
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        },
+        "{\"value\":[{\"k0\":0,\"k1\":1,\"k2\":2,\"k3\":3,\"k4\":4,\"k5\":5,\"k6\":6,\"k7\":7,\"k8\":8,\"k9\":9,\"k10\":10,\"k11\":11,\"k12\":12,\"k13\":13,\"k14\":14,\"k15\":15,\"k16\":16,\"k17\":17,\"k18\":18,\"k19\":19}]}": {
+          "input": [
+            {
+              "name": "val",
+              "offset": 0,
+              "value": {
+                "k0": 0,
+                "k1": 1,
+                "k2": 2,
+                "k3": 3,
+                "k4": 4,
+                "k5": 5,
+                "k6": 6,
+                "k7": 7,
+                "k8": 8,
+                "k9": 9,
+                "k10": 10,
+                "k11": 11,
+                "k12": 12,
+                "k13": 13,
+                "k14": 14,
+                "k15": 15,
+                "k16": 16,
+                "k17": 17,
+                "k18": 18,
+                "k19": 19
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "output": [],
+          "expectedOutput": [
+            {
+              "name": "0",
+              "offset": 0,
+              "value": {
+                "____JSONN____61581952310____UINT8ARRAY____": [
+                  222,
+                  0,
+                  20,
+                  162,
+                  107,
+                  48,
+                  0,
+                  162,
+                  107,
+                  49,
+                  1,
+                  162,
+                  107,
+                  50,
+                  2,
+                  162,
+                  107,
+                  51,
+                  3,
+                  162,
+                  107,
+                  52,
+                  4,
+                  162,
+                  107,
+                  53,
+                  5,
+                  162,
+                  107,
+                  54,
+                  6,
+                  162,
+                  107,
+                  55,
+                  7,
+                  162,
+                  107,
+                  56,
+                  8,
+                  162,
+                  107,
+                  57,
+                  9,
+                  163,
+                  107,
+                  49,
+                  48,
+                  10,
+                  163,
+                  107,
+                  49,
+                  49,
+                  11,
+                  163,
+                  107,
+                  49,
+                  50,
+                  12,
+                  163,
+                  107,
+                  49,
+                  51,
+                  13,
+                  163,
+                  107,
+                  49,
+                  52,
+                  14,
+                  163,
+                  107,
+                  49,
+                  53,
+                  15,
+                  163,
+                  107,
+                  49,
+                  54,
+                  16,
+                  163,
+                  107,
+                  49,
+                  55,
+                  17,
+                  163,
+                  107,
+                  49,
+                  56,
+                  18,
+                  163,
+                  107,
+                  49,
+                  57,
+                  19
+                ]
+              },
+              "origin": {
+                "type": "user"
+              }
+            }
+          ],
+          "pinned": true
+        }
+      }
+    }
+  }
 }

@@ -13,7 +13,7 @@ import { findInAncestor } from "../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.2";
+const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.3";
 
 const _instrumentCache = new Map<
   string,
@@ -181,7 +181,7 @@ export function buildVirgilHarness(
   const runtimeV3Src = resolveVirgilRuntime();
   if (!runtimeV3Src) {
     throw new Error(
-      `Cannot find nanofuzz_runtime.v3: expected under build/extension/nanofuzz_runtime or packages/runtime/virgil`
+      `Cannot find nanofuzz_runtime.v3: expected under build/extension/nanofuzz_runtime`
     );
   }
   const runtimeDest = path.join(harnessDir, "nanofuzz_runtime.v3");
@@ -252,7 +252,9 @@ export function buildVirgilHarness(
   const harnessSrc = generateVirgilHarnessHost(
     fnName,
     targetCov.branchArms,
-    env
+    env,
+    staticCovMap,
+    allTrackedFiles
   );
   const harnessFile = path.join(harnessDir, "harness_host.v3");
   fs.writeFileSync(harnessFile, harnessSrc);
@@ -623,15 +625,11 @@ function resolveVirgilMsgpack(): string | undefined {
   if (pkgRoot) {
     const rootDir = path.dirname(pkgRoot);
     candidates.push(
-      path.join(rootDir, "build", "extension", "msgpack", "msgpack.v3"),
-      path.join(rootDir, "packages", "msgpack", "virgil", "msgpack.v3")
+      path.join(rootDir, "build", "extension", "msgpack", "msgpack.v3")
     );
   }
 
-  candidates.push(
-    path.resolve("./build/extension/msgpack/msgpack.v3"),
-    path.resolve("./packages/msgpack/virgil/msgpack.v3")
-  );
+  candidates.push(path.resolve("./build/extension/msgpack/msgpack.v3"));
 
   for (const c of candidates) {
     if (fs.existsSync(c)) {
@@ -660,20 +658,11 @@ function getHarnessTemplate(): string {
   if (projectRoot) {
     const rootDir = path.dirname(projectRoot);
     candidates.push(
-      path.join(
-        rootDir,
-        "src",
-        "fuzzer",
-        "runners",
-        "virgil",
-        "VirgilRunnerHost.template.v3"
-      ),
       path.join(rootDir, "build", "extension", "VirgilRunnerHost.template.v3")
     );
   }
 
   candidates.push(
-    path.resolve("./src/fuzzer/runners/virgil/VirgilRunnerHost.template.v3"),
     path.resolve("./build/extension/VirgilRunnerHost.template.v3")
   );
 
@@ -816,12 +805,16 @@ function getVirgilTypeCodec(typeAnnot: string): VirgilTypeCodec {
  * @param fnName Name of function under test
  * @param _branchArms Static branch arms mapping
  * @param env Fuzzing environment configuration
+ * @param staticCovMap Static file coverage mapping across monitored files
+ * @param allTrackedFiles Ordered array of all monitored files in the compilation scope
  * @returns Complete populated VirgilRunnerHost source code
  */
 function generateVirgilHarnessHost(
   fnName: string,
   _branchArms: Array<[number, number]>,
-  env?: FuzzEnv
+  env?: FuzzEnv,
+  staticCovMap?: Record<string, FileCoverageData>,
+  allTrackedFiles?: string[]
 ): string {
   const template = getHarnessTemplate();
   const fnDef = env?.function;
@@ -946,7 +939,93 @@ function generateVirgilHarnessHost(
     }
   }
 
+  let buildCovCode = "        return MsgpckNil.new();";
+  if (staticCovMap && allTrackedFiles && allTrackedFiles.length > 0) {
+    const fileBlocks: string[] = [];
+    fileBlocks.push(
+      `        var fileKeys = Array<string>.new(${allTrackedFiles.length});`
+    );
+    fileBlocks.push(
+      `        var fileVals = Array<Msgpck>.new(${allTrackedFiles.length});`
+    );
+
+    for (let fIdx = 0; fIdx < allTrackedFiles.length; fIdx++) {
+      const fPath = allTrackedFiles[fIdx];
+      const normKey = fPath.replace(/\\/g, "/");
+      const fCov = staticCovMap[normKey] ?? staticCovMap[fPath];
+      const sKeys = fCov ? Object.keys(fCov.statementMap) : [];
+      const fKeys = fCov ? Object.keys(fCov.fnMap) : [];
+      const bKeys = fCov ? Object.keys(fCov.branchMap) : [];
+
+      fileBlocks.push(`        fileKeys[${fIdx}] = "${normKey}";`);
+
+      // s
+      fileBlocks.push(
+        `        var sKeys_${fIdx}: Array<string> = [ ${sKeys.map((k) => `"${k}"`).join(", ")} ];`
+      );
+      fileBlocks.push(
+        `        var sVals_${fIdx} = Array<Msgpck>.new(${sKeys.length});`
+      );
+      fileBlocks.push(`        for (i = 0; i < ${sKeys.length}; i++) {`);
+      fileBlocks.push(
+        `            sVals_${fIdx}[i] = MsgpckInt.new(NanofuzzCoverage.get_stmt_hit(${fIdx}, i));`
+      );
+      fileBlocks.push(`        }`);
+
+      // f
+      fileBlocks.push(
+        `        var fKeys_${fIdx}: Array<string> = [ ${fKeys.map((k) => `"${k}"`).join(", ")} ];`
+      );
+      fileBlocks.push(
+        `        var fVals_${fIdx} = Array<Msgpck>.new(${fKeys.length});`
+      );
+      fileBlocks.push(`        for (i = 0; i < ${fKeys.length}; i++) {`);
+      fileBlocks.push(
+        `            fVals_${fIdx}[i] = MsgpckInt.new(NanofuzzCoverage.get_fn_hit(${fIdx}, i));`
+      );
+      fileBlocks.push(`        }`);
+
+      // b
+      fileBlocks.push(
+        `        var bKeys_${fIdx}: Array<string> = [ ${bKeys.map((k) => `"${k}"`).join(", ")} ];`
+      );
+      fileBlocks.push(
+        `        var bVals_${fIdx} = Array<Msgpck>.new(${bKeys.length});`
+      );
+      fileBlocks.push(`        for (i = 0; i < ${bKeys.length}; i++) {`);
+      fileBlocks.push(`            var arms = Array<Msgpck>.new(2);`);
+      fileBlocks.push(
+        `            arms[0] = MsgpckInt.new(NanofuzzCoverage.get_branch_hit(${fIdx}, i, 0));`
+      );
+      fileBlocks.push(
+        `            arms[1] = MsgpckInt.new(NanofuzzCoverage.get_branch_hit(${fIdx}, i, 1));`
+      );
+      fileBlocks.push(`            bVals_${fIdx}[i] = MsgpckList.new(arms);`);
+      fileBlocks.push(`        }`);
+
+      // file map
+      fileBlocks.push(`        var cKeys_${fIdx} = Array<string>.new(3);`);
+      fileBlocks.push(`        var cVals_${fIdx} = Array<Msgpck>.new(3);`);
+      fileBlocks.push(
+        `        cKeys_${fIdx}[0] = "s"; cVals_${fIdx}[0] = MsgpckMap.new(sKeys_${fIdx}, sVals_${fIdx});`
+      );
+      fileBlocks.push(
+        `        cKeys_${fIdx}[1] = "f"; cVals_${fIdx}[1] = MsgpckMap.new(fKeys_${fIdx}, fVals_${fIdx});`
+      );
+      fileBlocks.push(
+        `        cKeys_${fIdx}[2] = "b"; cVals_${fIdx}[2] = MsgpckMap.new(bKeys_${fIdx}, bVals_${fIdx});`
+      );
+      fileBlocks.push(
+        `        fileVals[${fIdx}] = MsgpckMap.new(cKeys_${fIdx}, cVals_${fIdx});`
+      );
+    }
+
+    fileBlocks.push(`        return MsgpckMap.new(fileKeys, fileVals);`);
+    buildCovCode = fileBlocks.join("\n");
+  }
+
   return template
     .replace("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
-    .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode);
+    .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
+    .replace("/* __NANOFUZZ_BUILD_COVERAGE__ */", buildCovCode);
 } // fn: generateVirgilHarnessHost

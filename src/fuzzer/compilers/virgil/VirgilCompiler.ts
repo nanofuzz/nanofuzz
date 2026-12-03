@@ -354,20 +354,12 @@ export class VirgilCompiler {
           "extension",
           "nanofuzz_runtime",
           "nanofuzz_runtime.v3"
-        ),
-        path.join(
-          rootDir,
-          "packages",
-          "runtime",
-          "virgil",
-          "nanofuzz_runtime.v3"
         )
       );
     }
 
     candidates.push(
-      path.resolve("./build/extension/nanofuzz_runtime/nanofuzz_runtime.v3"),
-      path.resolve("./packages/runtime/virgil/nanofuzz_runtime.v3")
+      path.resolve("./build/extension/nanofuzz_runtime/nanofuzz_runtime.v3")
     );
 
     for (const c of candidates) {

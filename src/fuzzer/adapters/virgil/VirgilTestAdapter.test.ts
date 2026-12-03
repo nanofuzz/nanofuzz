@@ -15,7 +15,7 @@ const testOptions: FuzzOptions = {
   fnTimeout: 500,
   suiteTimeout: 1000,
   useImplicit: true,
-  useHuman: false,
+  useHuman: true,
   useProperty: false,
   useTransformer: false,
   measures: {
@@ -63,7 +63,7 @@ describe("fuzzer/adapters/virgil/VirgilTestAdapter: ", () => {
     const adapter = TestAdapterFactory.fromSourceFilename(v3File, testSet);
     expect(adapter).toBeDefined();
     expect(adapter instanceof VirgilTestAdapter).toBeTrue();
-    expect(adapter.toolname).toBe("Virgil");
+    expect(adapter.toolname).toBe("UnitTests");
     expect(adapter.filename).toBe(path.join(tempDir, "math_nano_test.v3"));
   });
 
@@ -141,12 +141,66 @@ def do_nothing() -> void {}
     const adapter = new VirgilTestAdapter(testSet, v3File);
     const code = adapter.toString();
 
-    expect(code).toContain("def main() -> int {");
+    expect(code).toContain("def main(args: Array<string>) -> int {");
+    expect(code).toContain("return UnitTests.run(args);");
+    expect(code).toContain("def test_add_0(t: Tester) {");
     expect(code).toContain("add(2, 3)");
-    expect(code).toContain("res_0 != 5");
+    expect(code).toContain("t.assert_eq(5, res);");
+    expect(code).toContain("def test_greet_1(t: Tester) {");
     expect(code).toContain('greet("world")');
-    expect(code).toContain('res_1 != "hello world"');
+    expect(code).toContain('t.assert_string("hello world", res);');
+    expect(code).toContain("def test_do_nothing_2(t: Tester) {");
     expect(code).toContain("do_nothing();");
-    expect(code).toContain("return 0;");
+    expect(code).toContain('UnitTests.register("test_add_0", test_add_0);');
+    expect(code).toContain('UnitTests.register("test_greet_1", test_greet_1);');
+    expect(code).toContain(
+      'UnitTests.register("test_do_nothing_2", test_do_nothing_2);'
+    );
+  });
+
+  it("synthesizes property oracle tests with FuzzTestResult assertions", () => {
+    const v3File = path.join(tempDir, "prop.v3");
+    fs.writeFileSync(
+      v3File,
+      `def inc(x: int) -> int { return x + 1; }
+def incValidator(r: FuzzTestResult) -> bool { return true; }
+`
+    );
+
+    const propOptions: FuzzOptions = {
+      ...testOptions,
+      useHuman: false,
+      useProperty: true,
+      useImplicit: false,
+    };
+
+    const testSet: FuzzTests = {
+      version: "0.4.1",
+      functions: {
+        inc: {
+          options: propOptions,
+          validators: ["incValidator"],
+          isVoid: false,
+          tests: {
+            "0": {
+              pinned: true,
+              input: [
+                { name: "x", offset: 0, value: 10, origin: { type: "user" } },
+              ],
+              output: [
+                { name: "0", offset: 0, value: 11, origin: { type: "user" } },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const adapter = new VirgilTestAdapter(testSet, v3File);
+    const code = adapter.toString();
+
+    expect(code).toContain("test_inc_0_prop_incValidator");
+    expect(code).toContain("t.assert(incValidator(ftr)");
+    expect(code).toContain("UnitTests.register");
   });
 });

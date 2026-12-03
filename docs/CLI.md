@@ -1,6 +1,6 @@
 # @nanofuzz/cli
 
-Structure-aware property-based Fuzzing for **TypeScript**, **Python**, **Rust**, **Java**, **OCaml**, and **Go** directly from your terminal!
+Structure-aware property-based Fuzzing for **TypeScript**, **Python**, **Rust**, **Java**, **OCaml**, **Go**, and **Virgil** directly from your terminal!
 
 NaNofuzz tests functions (exported and unexported, synchronous and asynchronous) by combining coverage-guided mutation, grammar-based input generation, property validators, input transformers, and automated input shrinking to find edge cases, crashes, and minimal counterexamples.
 
@@ -25,6 +25,9 @@ npx @nanofuzz/cli src/main/java/com/example/MathUtil.java::add
 
 # Test a Go function
 npx @nanofuzz/cli math.go::Add
+
+# Test a Virgil function
+npx @nanofuzz/cli src/math.v3::add
 ```
 
 ### Install as a Dev Dependency
@@ -107,23 +110,28 @@ nanofuzz src/lib.rs::my_unsafe_fn --rust-sanitizer borrow
 | :---------------------- | :---------------------------------------------- |
 | `-h, --help`            | Display help and available command-line options |
 | `-V, --version`         | Output the version number                       |
-| `--clear-compile-cache` | Clear compiler cache before run                 |
+| `--debug [scope]`       | Enable debug logging (`*`, `runners`, `ai`)     |
+| `--clear-compile-cache` | Clear compile cache before run                  |
 
 ### Core Fuzzing Parameters
 
-| Option                    |   Default    | Description                                                  |
-| :------------------------ | :----------: | :----------------------------------------------------------- |
-| `<filename>::<function>`  | _(required)_ | Target module and function                                   |
-| `--max-failures <n>`      |     `1`      | Max failing inputs to find before stopping (`0` = no limit)  |
-| `--max-tests <n>`         |    `1000`    | Maximum number of tests to execute                           |
-| `--max-runtime <ms>`      |    `3000`    | Maximum suite runtime in ms (`0` = no limit)                 |
-| `--fn-timeout <ms>`       |    `200`     | Maximum execution time in ms allowed per single test run     |
-| `--seed <string>`         |              | PRNG seed for deterministic test generation                  |
-| `--no-shrink`             |              | Disable input shrinking (minimization) on failure            |
-| `--max-shrink-time <ms>`  |    `2000`    | Maximum time allowed for shrinking failing inputs            |
-| `--output-file <file>`    |              | Output file path for structured results (`.json5` or `.mpk`) |
-| `--output-results <mode>` |  `failures`  | Results to return in output file: `all`, `failures`, `none`  |
-| `--no-config-file`        |              | Ignore companion `.nano.json5` file on disk                  |
+| Option                        |   Default    | Description                                                                |
+| :---------------------------- | :----------: | :------------------------------------------------------------------------- |
+| `<filename>::<function>`      | _(required)_ | Target module and function                                                 |
+| `--max-failures <n>`          |     `1`      | Max failing inputs to find before stopping (`0` = no limit)                |
+| `--max-tests <n>`             |    `1000`    | Maximum number of tests to execute (`0` = no limit)                        |
+| `--max-runtime <ms>`          |    `3000`    | Maximum suite runtime in ms (`0` = no limit)                               |
+| `--max-dupe-inputs <n>`       |    `1000`    | Maximum consecutive duplicate input streak                                 |
+| `--fn-timeout <ms>`           |    `500`     | Maximum execution time in ms allowed per single test run                   |
+| `--host-startup-timeout <ms>` |   `20000`    | Runner startup timeout (ms)                                                |
+| `--seed <string>`             |              | PRNG seed for deterministic test generation                                |
+| `--no-shrink`                 |              | Disable input shrinking (minimization) on failure                          |
+| `--max-shrink-time <ms>`      |    `2000`    | Maximum time for shrinking failing inputs (ms) (`0` = no limit)            |
+| `--output-file <file>`        |              | Output file path for structured results (`.json5` or `.mpk`)               |
+| `--output-results <mode>`     |  `failures`  | Results to return in output file: `all`, `interesting`, `failures`, `none` |
+| `--config-file <file>`        |              | Path to companion `.json5` configuration file                              |
+| `--no-config-file`            |              | Ignore companion `.nano.json5` file on disk                                |
+| `--no-progress-bar`           |              | Disable progress bar                                                       |
 
 ### Concurrency and Engine
 
@@ -137,11 +145,13 @@ nanofuzz src/lib.rs::my_unsafe_fn --rust-sanitizer borrow
 
 | Option                     |     Default      | Description                                                                 |
 | :------------------------- | :--------------: | :-------------------------------------------------------------------------- |
+| `--no-transformer`         |                  | Disable companion input transformers (`<fn>Transformer`)                    |
 | `--no-heuristic-oracle`    |                  | Disable built-in heuristic assertions (NaN, null pointer, unhandled errors) |
 | `--no-property-oracle`     |                  | Disable user property validators (`<fn>Validator`)                          |
 | `--no-example-oracle`      |                  | Disable example oracle                                                      |
 | `--no-coverage-measure`    |                  | Disable code coverage tracking                                              |
 | `--coverage-scope <scope>` | `project static` | Coverage tracking scope (`project`, `directimports`, `static`)              |
+| `--no-failed-test-measure` |                  | Disable test failure measure                                                |
 
 ### Language & Sanitizer Options
 
@@ -156,8 +166,45 @@ nanofuzz src/lib.rs::my_unsafe_fn --rust-sanitizer borrow
 | `--no-random-input-generator`   |         | Disable pseudo-random input generator                                                              |
 | `--no-mutation-input-generator` |         | Disable coverage-guided mutation generator                                                         |
 | `--no-user-input-generator`     |         | Disable custom generator function (`<fn>Generator`)                                                |
-| `--no-ai-input-generator`       |         | Disable LLM-assisted input generator                                                               |
+| `--no-seed-input-generator`     |         | Disable seed input generator (saved tests)                                                         |
+| `--no-ai-input-generator`       |         | Disable AI input generator                                                                         |
+| `--model-provider <string>`     |         | AI provider (e.g. `openai`, `copilot`)                                                             |
+| `--model-name <string>`         |         | AI model name                                                                                      |
+| `--model-key <string>`          |         | AI model API key                                                                                   |
+| `--model-endpoint <url>`        |         | AI model endpoint base URL                                                                         |
+| `--model-timeout <ms>`          |         | AI model request timeout in ms                                                                     |
+| `--ai-policy <policy>`          | `eager` | AI input policy: `eager`, `seed`                                                                   |
+| `--ai-cache-mode <mode>`        |         | AI cache mode: `record`, `replay-*`, `passthrough`                                                 |
+| `--ai-cache-file <path>`        |         | AI cache file                                                                                      |
+| `--ai-cache-delay <spec>`       |         | Alter AI replay latency (e.g. `'500ms'`, `'0.5x ~20% [50..500ms]'`)                                |
+| `--no-ai-input-backfeed`        |         | Don't send prior inputs to AI input generator                                                      |
+| `--no-ai-coverage-guidance`     |         | Don't send uncovered code data to AI model                                                         |
 | `--cig-scheduler <algo>`        |  `mab`  | Generator scheduler algorithm (`mab`, `ucb1`, `thompson`, `ewma`, `mopt`, `random`, `round-robin`) |
+| `--cig-stats-checkpoints`       |         | Track generator selection statistics                                                               |
+
+### MCP Server Subcommand
+
+Start the NaNofuzz Model Context Protocol (MCP) server:
+
+```bash
+nanofuzz mcp [options]
+```
+
+| Option                      | Default | Description                                                      |
+| :-------------------------- | :-----: | :--------------------------------------------------------------- |
+| `-w, --workspace <path>`    |         | Root workspace directory for file resolution                     |
+| `--transport <stdio\|sse>`  | `stdio` | MCP transport protocol (`stdio`, `sse`)                          |
+| `--port <integer>`          | `3000`  | Port for SSE transport                                           |
+| `--model-provider <string>` |         | AI provider (e.g. `anthropic`, `openai`, `gemini`, `openrouter`) |
+| `--model-name <string>`     |         | AI model name                                                    |
+| `--model-key <string>`      |         | AI model API key                                                 |
+| `--model-endpoint <url>`    |         | AI model endpoint base URL                                       |
+| `--model-timeout <ms>`      |         | AI model request timeout in ms                                   |
+| `--workers <n\|auto>`       | `auto`  | Number of worker processes                                       |
+| `--no-config-file`          |         | Ignore companion `.nano.json5` config                            |
+| `--debug [scope]`           |         | Enable debug logging (`*`, `runners`, `ai`)                      |
+| `--log-file <path>`         |         | Redirect debug logs to a file                                    |
+| `--clear-compile-cache`     |         | Clear compiler cache before run                                  |
 
 ---
 
@@ -291,7 +338,7 @@ NaNofuzz resolves execution options in the following priority order:
 1. **CLI flags** (e.g. `--max-tests 50`, `--max-failures 2`) — explicit terminal arguments always take highest precedence.
 2. **Companion config file (`.nano.json5`)** — options explicitly saved in the function's companion file on disk.
 3. **In-source annotations** — language-native attributes (e.g. Python `@settings(max_examples=..., deadline=...)`).
-4. **CLI defaults** — standard defaults (`--max-failures 1`, `--max-tests 1000`, `--fn-timeout 200`, `--max-runtime 3000`).
+4. **CLI defaults** — standard defaults (`--max-failures 1`, `--max-tests 1000`, `--fn-timeout 500`, `--max-runtime 3000`).
 
 ---
 

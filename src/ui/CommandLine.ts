@@ -70,6 +70,7 @@ function createProgram(): Commander.Command {
   program
     .name("nanofuzz")
     .version(`NaNofuzz ${nanofuzzVersion}`)
+    .usage(`[options] <filename>::<function>`)
     .argument(`<filename>`, `Module to test (or <file>::<fn>)`)
     .argument(`[function]`, `Function to test`)
 
@@ -314,7 +315,7 @@ function createProgram(): Commander.Command {
 
     // ------------------------------ System Cleanup ----------------------------- //
 
-    .option(`--debug [scope]`, `Debug logging: *, runners, ai (default: *)`)
+    .option(`--debug [scope]`, `Enable debug logging (*, runners, ai)`)
     .option(`--clear-compile-cache`, `Clear compiler cache before run`)
     .addHelpText(
       "after",
@@ -369,7 +370,7 @@ function createMcpProgram(): Commander.Command {
       "auto"
     )
     .option("--no-config-file", "Ignore .nano.json5 config")
-    .option("--debug [scope]", "Debug logging: *, runners, ai (default: *)")
+    .option("--debug [scope]", "Enable debug logging (*, runners, ai)")
     .option("--log-file <path>", "Redirect debug logs to a file")
     .option("--clear-compile-cache", "Clear compiler cache before run");
 

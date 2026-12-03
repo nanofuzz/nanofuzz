@@ -99,4 +99,22 @@ component NanofuzzCoverage {
         for (i = 0; i < fn_hits.length; i++) fn_hits[i] = 0;
         for (i = 0; i < branch_hits.length; i++) branch_hits[i] = 0;
     }
+
+    def get_stmt_hit(file_id: int, stmt_id: int) -> int {
+        var idx = (file_id << 10) | (stmt_id & 0x3ff);
+        if (idx >= 0 && idx < stmt_hits.length) return stmt_hits[idx];
+        return 0;
+    }
+
+    def get_fn_hit(file_id: int, fn_id: int) -> int {
+        var idx = (file_id << 6) | (fn_id & 0x3f);
+        if (idx >= 0 && idx < fn_hits.length) return fn_hits[idx];
+        return 0;
+    }
+
+    def get_branch_hit(file_id: int, branch_id: int, arm_id: int) -> int {
+        var idx = (file_id << 10) | ((branch_id & 0x1ff) << 1) | (arm_id & 1);
+        if (idx >= 0 && idx < branch_hits.length) return branch_hits[idx];
+        return 0;
+    }
 }

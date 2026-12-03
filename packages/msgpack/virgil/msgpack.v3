@@ -1,19 +1,22 @@
-// MessagePack encoder/decoder for Virgil.
+// ============================================================================
+// MessagePack Specification Implementation for Virgil
 //
-// Supported:
-// - nil, bool (true/false)
-// - int / uint (positive/negative fixint, uint8/16/32, int8/16/32, int64)
-// - float32, float64
-// - str (fixstr, str8, str16, str32)
-// - bin (bin8, bin16, bin32)
-// - array / list (fixarray, array16, array32)
-// - map / dict (fixmap, map16, map32)
-// - hierarchical nesting (nested lists and maps)
-//
-// Not supported:
-// - ext types (fixext1..16, ext8/16/32, timestamp)
-// - uint64 values exceeding int64 range
+// Compliant with the MessagePack specification (https://msgpack.org):
+// - Nil format: 0xc0
+// - Boolean formats: false (0xc2), true (0xc3)
+// - Integer formats:
+//     positive fixint (0x00..0x7f)
+//     negative fixint (0xe0..0xff)
+//     uint 8 (0xcc), uint 16 (0xcd), uint 32 (0xce)
+//     int 8 (0xd0), int 16 (0xd1), int 32 (0xd2), int 64 (0xd3)
+// - Float formats: float 32 (0xca), float 64 (0xcb)
+// - String formats: fixstr (0xa0..0xbf), str 8 (0xd9), str 16 (0xda), str 32 (0xdb)
+// - Binary formats: bin 8 (0xc4), bin 16 (0xc5), bin 32 (0xc6)
+// - Array formats: fixarray (0x90..0x9f), array 16 (0xdc), array 32 (0xdd)
+// - Map formats: fixmap (0x80..0x8f), map 16 (0xde), map 32 (0xdf)
+// ============================================================================
 
+// Base class representing any MessagePack polymorphic value.
 class Msgpck {
     def isNil() -> bool { return false; }
     def asBool() -> bool { return false; }
@@ -26,51 +29,47 @@ class Msgpck {
     def asList() -> Array<Msgpck> { return Array<Msgpck>.new(0); }
 }
 
+// Represents the MessagePack nil format (0xc0).
 class MsgpckNil extends Msgpck {
     def isNil() -> bool { return true; }
 }
 
+// Represents the MessagePack boolean formats (0xc2 for false, 0xc3 for true).
 class MsgpckBool(val: bool) extends Msgpck {
     def asBool() -> bool { return val; }
 }
 
+// Represents 8-bit, 16-bit, and 32-bit signed and unsigned integers.
 class MsgpckInt(val: int) extends Msgpck {
     def asInt() -> int { return val; }
-    def asLong() -> long { return long.view(val); }
-    def asFloat() -> float { return float.view(val); }
-    def asDouble() -> double { return double.view(val); }
 }
 
+// Represents 64-bit signed and unsigned integers.
 class MsgpckLong(val: long) extends Msgpck {
-    def asInt() -> int { return int.view(val); }
     def asLong() -> long { return val; }
-    def asDouble() -> double { return double.view(val); }
 }
 
+// Represents single-precision floating point numbers (0xca, IEEE 754 float32).
 class MsgpckFloat(val: float) extends Msgpck {
     def asFloat() -> float { return val; }
 }
 
+// Represents double-precision floating point numbers (0xcb, IEEE 754 float64).
 class MsgpckDouble(val: double) extends Msgpck {
     def asDouble() -> double { return val; }
 }
 
+// Represents raw UTF-8 string data across fixstr, str8, str16, and str32.
 class MsgpckString(val: string) extends Msgpck {
     def asString() -> string { return val; }
-    def asBytes() -> Array<byte> {
-        if (val == null) return Array<byte>.new(0);
-        var res = Array<byte>.new(val.length);
-        for (i = 0; i < val.length; i++) {
-            res[i] = byte.view(val[i]);
-        }
-        return res;
-    }
 }
 
+// Represents arbitrary byte arrays across bin8, bin16, and bin32.
 class MsgpckBytes(val: Array<byte>) extends Msgpck {
     def asBytes() -> Array<byte> { return val; }
 }
 
+// Represents an ordered sequence of MessagePack elements across fixarray, array16, and array32.
 class MsgpckList(val: Array<Msgpck>) extends Msgpck {
     def asList() -> Array<Msgpck> { return val; }
     def asBytes() -> Array<byte> {
@@ -83,6 +82,7 @@ class MsgpckList(val: Array<Msgpck>) extends Msgpck {
     }
 }
 
+// Represents a mapping of string keys to MessagePack values across fixmap, map16, and map32.
 class MsgpckMap(keys: Array<string>, values: Array<Msgpck>) extends Msgpck {
     private def str_eq(a: string, b: string) -> bool {
         if (a == b) return true;
@@ -103,6 +103,7 @@ class MsgpckMap(keys: Array<string>, values: Array<Msgpck>) extends Msgpck {
     }
 }
 
+// Resizable byte buffer for constructing serialized MessagePack payloads.
 class MsgpackBuffer {
     var data: Array<byte>;
     var length: int;
@@ -155,7 +156,9 @@ class MsgpackBuffer {
     }
 }
 
+// Core MessagePack codec encoder and decoder.
 component MsgpckCodec {
+    // Encodes a Msgpck value into the provided buffer using the most compact wire format.
     def encode(val: Msgpck, buf: MsgpackBuffer) {
         if (val == null || val.isNil()) {
             buf.write_byte(0xc0);
@@ -172,10 +175,17 @@ component MsgpckCodec {
                 buf.write_byte(byte.view(n));
             } else if (n >= -32 && n < 0) {
                 buf.write_byte(byte.view(n));
-            } else if (n >= -128 && n <= 127) {
+            } else if (n >= -128 && n < -32) {
                 buf.write_byte(0xd0);
                 buf.write_byte(byte.view(n));
-            } else if (n >= -32768 && n <= 32767) {
+            } else if (n > 127 && n <= 255) {
+                buf.write_byte(0xcc);
+                buf.write_byte(byte.view(n));
+            } else if (n > 255 && n <= 65535) {
+                buf.write_byte(0xcd);
+                buf.write_byte(byte.view(n >> 8));
+                buf.write_byte(byte.view(n));
+            } else if (n >= -32768 && n < -128) {
                 buf.write_byte(0xd1);
                 buf.write_byte(byte.view(n >> 8));
                 buf.write_byte(byte.view(n));
@@ -519,50 +529,243 @@ class MsgpckReader {
     }
 }
 
-def encode(s: string) -> Array<byte> {
+// Top-level encoding convenience function. Encodes a Msgpck value into an Array<byte>.
+def encode(val: Msgpck) -> Array<byte> {
     var buf = MsgpackBuffer.new(32);
-    MsgpckCodec.encode(MsgpckString.new(s), buf);
+    MsgpckCodec.encode(val, buf);
     return buf.to_array();
 }
 
-def decode(src: Array<byte>) -> string {
-    var v = MsgpckCodec.decode(src);
-    if (v == null) return "";
-    return v.asString();
+// Top-level decoding convenience function. Decodes an Array<byte> into a Msgpck value.
+def decode(src: Array<byte>) -> Msgpck {
+    return MsgpckCodec.decode(src);
 }
 
+// ----------------------------------------------------------------------------
+//                       NaNofuzz Generators and Validators
+// ----------------------------------------------------------------------------
+
+// Validates that an encoded MessagePack byte array decodes and re-encodes identically.
 def encodeValidator(r: FuzzTestResult) -> bool {
-    var inStr = r.get_in_string(0);
     var outBytes = r.get_out_bytes();
-    var decoded = decode(outBytes);
-    if (decoded.length != inStr.length) return false;
-    for (i < inStr.length) {
-        if (decoded[i] != inStr[i]) return false;
+    var v = decode(outBytes);
+    if (v == null) return false;
+    var reEncoded = encode(v);
+    if (reEncoded.length != outBytes.length) return false;
+    for (i < outBytes.length) {
+        if (reEncoded[i] != outBytes[i]) return false;
     }
     return true;
 }
 
-def encodeGenerator(prng: () -> float) -> string {
-    if (prng() > 0.5f) {
-        return "nanofuzz";
+// Helper function to synthesize a string of specified length.
+def makeGenString(len: int) -> string {
+    var s = string.new(len);
+    for (i < len) {
+        s[i] = "a"[0];
     }
-    return "hello world!";
+    return s;
 }
 
+// Helper function to synthesize a byte array of specified length.
+def makeGenBytes(len: int) -> Array<byte> {
+    var b = Array<byte>.new(len);
+    for (i < len) {
+        b[i] = byte.view(i);
+    }
+    return b;
+}
+
+// Helper function to synthesize an array of Msgpck values.
+def makeGenList(len: int) -> Array<Msgpck> {
+    var a = Array<Msgpck>.new(len);
+    var item = MsgpckInt.new(1);
+    for (i < len) {
+        a[i] = item;
+    }
+    return a;
+}
+
+// Helper function to synthesize a MsgpckMap with the given number of entries.
+def makeGenMap(len: int) -> MsgpckMap {
+    var k = Array<string>.new(len);
+    var v = Array<Msgpck>.new(len);
+    var item = MsgpckInt.new(1);
+    for (i < len) {
+        k[i] = "k";
+        v[i] = item;
+    }
+    return MsgpckMap.new(k, v);
+}
+
+// NaNofuzz custom input generator for encode(val: Msgpck).
+// Generates polymorphic Msgpck objects spanning fixints, multi-byte integers,
+// floats, doubles, short/medium/long strings, byte arrays, lists, and maps.
+def encodeGenerator(prng: () -> float) -> Msgpck {
+    var p = prng();
+    if (p < 0.05f) return MsgpckNil.new();
+    if (p < 0.10f) return MsgpckBool.new(prng() > 0.5f);
+    if (p < 0.18f) return MsgpckInt.new(int.truncf(prng() * 128.0f));
+    if (p < 0.25f) return MsgpckInt.new(-1 - int.truncf(prng() * 32.0f));
+    if (p < 0.32f) return MsgpckInt.new(-33 - int.truncf(prng() * 95.0f));
+    if (p < 0.39f) return MsgpckInt.new(if (prng() > 0.5f, 128 + int.truncf(prng() * 30000.0f), -129 - int.truncf(prng() * 30000.0f)));
+    if (p < 0.46f) return MsgpckInt.new(if (prng() > 0.5f, 40000 + int.truncf(prng() * 2000000000.0f), -40000 - int.truncf(prng() * 2000000000.0f)));
+    if (p < 0.53f) return MsgpckLong.new(if (prng() > 0.5f, 5000000000L + long.view(int.truncf(prng() * 1000000000.0f)), -5000000000L - long.view(int.truncf(prng() * 1000000000.0f))));
+    if (p < 0.60f) return MsgpckFloat.new((prng() - 0.5f) * 1000.0f);
+    if (p < 0.67f) return MsgpckDouble.new(if (prng() > 0.5f, 3.141592653589793, -2.718281828459045));
+    if (p < 0.74f) {
+        var p2 = prng();
+        if (p2 < 0.30f) return MsgpckString.new(makeGenString(int.truncf(prng() * 31.0f)));
+        if (p2 < 0.60f) return MsgpckString.new(makeGenString(32 + int.truncf(prng() * 100.0f)));
+        if (p2 < 0.85f) return MsgpckString.new(makeGenString(256 + int.truncf(prng() * 50.0f)));
+        return MsgpckString.new(makeGenString(65536));
+    }
+    if (p < 0.81f) {
+        var p2 = prng();
+        if (p2 < 0.40f) return MsgpckBytes.new(makeGenBytes(int.truncf(prng() * 100.0f)));
+        if (p2 < 0.80f) return MsgpckBytes.new(makeGenBytes(256 + int.truncf(prng() * 50.0f)));
+        return MsgpckBytes.new(makeGenBytes(65536));
+    }
+    if (p < 0.90f) {
+        var p2 = prng();
+        if (p2 < 0.40f) return MsgpckList.new(makeGenList(int.truncf(prng() * 15.0f)));
+        if (p2 < 0.80f) return MsgpckList.new(makeGenList(16 + int.truncf(prng() * 14.0f)));
+        return MsgpckList.new(makeGenList(65536));
+    }
+    var p2 = prng();
+    if (p2 < 0.40f) return makeGenMap(int.truncf(prng() * 15.0f));
+    if (p2 < 0.80f) return makeGenMap(16 + int.truncf(prng() * 9.0f));
+    return makeGenMap(65536);
+}
+
+// NaNofuzz custom input generator for decode(src: Array<byte>).
+// Generates diverse byte sequences targeting all MessagePack wire format tags
+// including multi-byte integers, floats, strings, binary, containers, and boundary edge cases.
 def decodeGenerator(prng: () -> float) -> Array<byte> {
-    if (prng() > 0.5f) {
-        return encode("nanofuzz");
+    var p = prng();
+    if (p < 0.6f) {
+        var v = encodeGenerator(prng);
+        return encode(v);
     }
-    return encode("hello world!");
+    var tagChoice = int.truncf(prng() * 19.0f);
+    if (tagChoice == 0) {
+        var b = Array<byte>.new(2);
+        b[0] = 0xcc; b[1] = byte.view(int.truncf(prng() * 255.0f));
+        return b;
+    }
+    if (tagChoice == 1) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xcd; b[1] = 0x01; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 2) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xce; b[1] = 0x00; b[2] = 0x01; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 3) {
+        var b = Array<byte>.new(2);
+        b[0] = 0xd0; b[1] = byte.view(int.truncf(prng() * 255.0f));
+        return b;
+    }
+    if (tagChoice == 4) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xd1; b[1] = 0x80; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 5) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xd2; b[1] = 0x80; b[2] = 0x00; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 6) {
+        var b = Array<byte>.new(9);
+        b[0] = 0xd3; b[1] = 0x00; b[2] = 0x00; b[3] = 0x00; b[4] = 0x01;
+        return b;
+    }
+    if (tagChoice == 7) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xca; b[1] = 0x3f; b[2] = 0xc0; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 8) {
+        var b = Array<byte>.new(9);
+        b[0] = 0xcb; b[1] = 0x3f; b[2] = 0xf8; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 9) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xc4; b[1] = 0x01; b[2] = 0x2a;
+        return b;
+    }
+    if (tagChoice == 10) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xc5; b[1] = 0x00; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 11) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xc6; b[1] = 0x00; b[2] = 0x00; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 12) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xd9; b[1] = 0x01; b[2] = 0x61;
+        return b;
+    }
+    if (tagChoice == 13) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xda; b[1] = 0x00; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 14) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xdb; b[1] = 0x00; b[2] = 0x00; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 15) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xdc; b[1] = 0x00; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 16) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xdd; b[1] = 0x00; b[2] = 0x00; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    if (tagChoice == 17) {
+        var b = Array<byte>.new(3);
+        b[0] = 0xde; b[1] = 0x00; b[2] = 0x00;
+        return b;
+    }
+    if (tagChoice == 18) {
+        var b = Array<byte>.new(5);
+        b[0] = 0xdf; b[1] = 0x00; b[2] = 0x00; b[3] = 0x00; b[4] = 0x00;
+        return b;
+    }
+    var b = Array<byte>.new(1);
+    b[0] = 0xc4;
+    return b;
 }
 
+// NaNofuzz property validator for decode(src: Array<byte>).
+// Verifies that decoding any input byte stream produces a value that,
+// when re-encoded, round-trips stably through the codec.
 def decodeValidator(r: FuzzTestResult) -> bool {
-    var outVal = r.get_out_string();
-    var reEncoded = encode(outVal);
-    var reDecoded = decode(reEncoded);
-    if (reDecoded.length != outVal.length) return false;
-    for (i < outVal.length) {
-        if (reDecoded[i] != outVal[i]) return false;
+    var inBytes = r.get_in_bytes(0);
+    var v = decode(inBytes);
+    if (v == null) return false;
+    var b1 = MsgpackBuffer.new(32);
+    MsgpckCodec.encode(v, b1);
+    var enc1 = b1.to_array();
+    var v2 = decode(enc1);
+    if (v2 == null) return false;
+    var b2 = MsgpackBuffer.new(32);
+    MsgpckCodec.encode(v2, b2);
+    var enc2 = b2.to_array();
+    if (enc1.length != enc2.length) return false;
+    for (i < enc1.length) {
+        if (enc1[i] != enc2[i]) return false;
     }
     return true;
 }

@@ -10,6 +10,7 @@ import {
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
+import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -157,6 +158,46 @@ export class VirgilRunner extends AbstractRunner {
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload: VirgilHostResponse = JSONN.unpack(rawResBuf);
+
+      // Ingest dynamic coverage data
+      if (this._coverageEnabled && this._coverageInfo) {
+        const rawCovData =
+          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
+        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
+          this._lastRunCoverage = rawCovData;
+          for (const fileKey of Object.keys(rawCovData)) {
+            const fileCov = rawCovData[fileKey];
+            const normKey = normalizePathForKey(fileKey);
+            const target =
+              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
+            if (target) {
+              if (fileCov.s && target.s) {
+                for (const sk of Object.keys(fileCov.s)) {
+                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
+                }
+              }
+              if (fileCov.f && target.f) {
+                for (const fk of Object.keys(fileCov.f)) {
+                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
+                }
+              }
+              if (fileCov.b && target.b) {
+                for (const bk of Object.keys(fileCov.b)) {
+                  if (!target.b[bk]) {
+                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
+                  } else if (Array.isArray(fileCov.b[bk])) {
+                    for (let i = 0; i < fileCov.b[bk].length; i++) {
+                      target.b[bk][i] =
+                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          this._coverageCallback?.(rawCovData);
+        }
+      }
 
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;

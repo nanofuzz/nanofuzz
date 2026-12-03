@@ -46,6 +46,10 @@ component VirgilRunnerHost {
         return buf;
     }
 
+    def buildCoverageData() -> Msgpck {
+        /* __NANOFUZZ_BUILD_COVERAGE__ */
+    }
+
     def main() {
         sendReady();
 
@@ -72,12 +76,14 @@ component VirgilRunnerHost {
                 /* __NANOFUZZ_FN_CALL__ */
             }
 
-            var respKeys = Array<string>.new(2);
-            var respVals = Array<Msgpck>.new(2);
+            var respKeys = Array<string>.new(3);
+            var respVals = Array<Msgpck>.new(3);
             respKeys[0] = "results";
             respVals[0] = MsgpckList.new(resultsList);
             respKeys[1] = "seq";
             respVals[1] = MsgpckInt.new(seq);
+            respKeys[2] = "coverageData";
+            respVals[2] = buildCoverageData();
 
             var respBuf = MsgpackBuffer.new(256);
             MsgpckCodec.encode(MsgpckMap.new(respKeys, respVals), respBuf);
