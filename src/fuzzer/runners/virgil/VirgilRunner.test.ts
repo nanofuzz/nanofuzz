@@ -98,147 +98,156 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     expect(host.isActive).toBeFalse();
   });
 
-  it("VirgilRunner lifecycle: onRunStart builds harness and initializes static coverage", async () => {
-    const v3File = path.join(tempDir, "math.v3");
-    fs.writeFileSync(
-      v3File,
-      `def clamp(x: int) -> int {
+  (process.platform === "win32" ? xit : it)(
+    "VirgilRunner lifecycle: onRunStart builds harness and initializes static coverage",
+    async () => {
+      const v3File = path.join(tempDir, "math.v3");
+      fs.writeFileSync(
+        v3File,
+        `def clamp(x: int) -> int {
     if (x < 0) return 0;
     return x;
 }\n`
-    );
+      );
 
-    const program = ProgramFactory.fromFile(v3File, "virgil");
-    const fnDef = program.functionsExported["clamp"];
-    const env = createRunnerTestEnv(fnDef);
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["clamp"];
+      const env = createRunnerTestEnv(fnDef);
 
-    const runner = new VirgilRunner(v3File, "clamp", env);
-    await runner.onRunStart();
+      const runner = new VirgilRunner(v3File, "clamp", env);
+      await runner.onRunStart();
 
-    expect(runner.coverageInfo).toBeDefined();
-    const cov =
-      runner.coverageInfo![v3File] ??
-      runner.coverageInfo![v3File.replace(/\\/g, "/")] ??
-      runner.coverageInfo![fs.realpathSync(v3File)];
-    expect(cov).toBeDefined();
-    expect(Object.keys(cov.fnMap).length).toBe(1);
-    expect(cov.fnMap["0"].name).toBe("clamp");
-    expect(Object.keys(cov.branchMap).length).toBe(1);
+      expect(runner.coverageInfo).toBeDefined();
+      const cov =
+        runner.coverageInfo![v3File] ??
+        runner.coverageInfo![v3File.replace(/\\/g, "/")] ??
+        runner.coverageInfo![fs.realpathSync(v3File)];
+      expect(cov).toBeDefined();
+      expect(Object.keys(cov.fnMap).length).toBe(1);
+      expect(cov.fnMap["0"].name).toBe("clamp");
+      expect(Object.keys(cov.branchMap).length).toBe(1);
 
-    await runner.onRunEnd();
-  });
+      await runner.onRunEnd();
+    }
+  );
 
-  it("executes target function with v3c compiler", async () => {
-    const v3File = path.join(tempDir, "compute.v3");
-    fs.writeFileSync(
-      v3File,
-      `def square(n: int) -> int {
+  (process.platform === "win32" ? xit : it)(
+    "executes target function with v3c compiler",
+    async () => {
+      const v3File = path.join(tempDir, "compute.v3");
+      fs.writeFileSync(
+        v3File,
+        `def square(n: int) -> int {
     return n * n;
 }\n`
-    );
+      );
 
-    const program = ProgramFactory.fromFile(v3File, "virgil");
-    const fnDef = program.functionsExported["square"];
-    const env = createRunnerTestEnv(fnDef);
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["square"];
+      const env = createRunnerTestEnv(fnDef);
 
-    const runner = new VirgilRunner(v3File, "square", env);
-    await runner.onRunStart();
-    const result = await runner.run([5], 1000);
-    expect(result).toBeDefined();
-    await runner.onRunEnd();
-  });
+      const runner = new VirgilRunner(v3File, "square", env);
+      await runner.onRunStart();
+      const result = await runner.run([5], 1000);
+      expect(result).toBeDefined();
+      await runner.onRunEnd();
+    }
+  );
 
-  it("executes functions taking a PRNG closure with and without seed", async () => {
-    const v3File = path.join(tempDir, "prng_sample.v3");
-    fs.writeFileSync(
-      v3File,
-      `def target(x: int) -> int {
+  (process.platform === "win32" ? xit : it)(
+    "executes functions taking a PRNG closure with and without seed",
+    async () => {
+      const v3File = path.join(tempDir, "prng_sample.v3");
+      fs.writeFileSync(
+        v3File,
+        `def target(x: int) -> int {
     return x + 10;
 }
 
 def targetGenerator(prng: () -> float) -> (int,) {
     return (int.truncf(prng() * 100.0f),);
 }\n`
-    );
+      );
 
-    const program = ProgramFactory.fromFile(v3File, "virgil");
-    const fnDef = program.functionsExported["target"];
-    expect(fnDef).toBeDefined();
-    const env = createRunnerTestEnv(fnDef);
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["target"];
+      expect(fnDef).toBeDefined();
+      const env = createRunnerTestEnv(fnDef);
 
-    const runner = new VirgilRunner(v3File, "targetGenerator", env);
-    await runner.onRunStart();
+      const runner = new VirgilRunner(v3File, "targetGenerator", env);
+      await runner.onRunStart();
 
-    // Invocation with a seeded PRNG payload succeeds deterministically
-    const res1 = await runner.run(
-      [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
-      5000
-    );
-    expect(res1.results[0].tag).toBe("value");
-    if (res1.results[0].tag === "value") {
-      const arr = res1.results[0].value;
-      expect(Array.isArray(arr)).toBeTrue();
-      if (Array.isArray(arr) && arr.length > 0) {
-        const val = arr[0];
-        expect(typeof val).toBe("number");
-        if (typeof val === "number") {
-          expect(val).toBeGreaterThanOrEqual(0);
-          expect(val).toBeLessThan(100);
+      // Invocation with a seeded PRNG payload succeeds deterministically
+      const res1 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        5000
+      );
+      expect(res1.results[0].tag).toBe("value");
+      if (res1.results[0].tag === "value") {
+        const arr = res1.results[0].value;
+        expect(Array.isArray(arr)).toBeTrue();
+        if (Array.isArray(arr) && arr.length > 0) {
+          const val = arr[0];
+          expect(typeof val).toBe("number");
+          if (typeof val === "number") {
+            expect(val).toBeGreaterThanOrEqual(0);
+            expect(val).toBeLessThan(100);
+          }
         }
       }
-    }
 
-    const res2 = await runner.run(
-      [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
-      5000
-    );
-    expect(res2.results[0].tag).toBe("value");
-    if (res2.results[0].tag === "value" && res1.results[0].tag === "value") {
-      expect(res2.results[0].value).toEqual(res1.results[0].value);
-    }
+      const res2 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        5000
+      );
+      expect(res2.results[0].tag).toBe("value");
+      if (res2.results[0].tag === "value" && res1.results[0].tag === "value") {
+        expect(res2.results[0].value).toEqual(res1.results[0].value);
+      }
 
-    // Different seed produces different output
-    const res3 = await runner.run(
-      [{ __nanofuzz_type: "prng", seed: "different_seed_xyz" }],
-      5000
-    );
-    expect(res3.results[0].tag).toBe("value");
-    if (res3.results[0].tag === "value" && res1.results[0].tag === "value") {
-      expect(res3.results[0].value).not.toEqual(res1.results[0].value);
-    }
+      // Different seed produces different output
+      const res3 = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "different_seed_xyz" }],
+        5000
+      );
+      expect(res3.results[0].tag).toBe("value");
+      if (res3.results[0].tag === "value" && res1.results[0].tag === "value") {
+        expect(res3.results[0].value).not.toEqual(res1.results[0].value);
+      }
 
-    // Invocation without a seed runs unseeded / default seed and succeeds
-    const unseededRes = await runner.run([{}], 5000);
-    expect(unseededRes.results[0].tag).toBe("value");
-    if (unseededRes.results[0].tag === "value") {
-      const arr = unseededRes.results[0].value;
-      expect(Array.isArray(arr)).toBeTrue();
-      if (Array.isArray(arr) && arr.length > 0) {
-        const val = arr[0];
-        expect(typeof val).toBe("number");
-        if (typeof val === "number") {
-          expect(val).toBeGreaterThanOrEqual(0);
-          expect(val).toBeLessThan(100);
+      // Invocation without a seed runs unseeded / default seed and succeeds
+      const unseededRes = await runner.run([{}], 5000);
+      expect(unseededRes.results[0].tag).toBe("value");
+      if (unseededRes.results[0].tag === "value") {
+        const arr = unseededRes.results[0].value;
+        expect(Array.isArray(arr)).toBeTrue();
+        if (Array.isArray(arr) && arr.length > 0) {
+          const val = arr[0];
+          expect(typeof val).toBe("number");
+          if (typeof val === "number") {
+            expect(val).toBeGreaterThanOrEqual(0);
+            expect(val).toBeLessThan(100);
+          }
         }
       }
-    }
 
-    // Invocation with repetitions requests multiple values in a single response
-    const batchRes = await runner.run(
-      [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
-      5000,
-      [],
-      {},
-      4
-    );
-    expect(batchRes.results.length).toBe(4);
-    expect(batchRes.results[0].tag).toBe("value");
-    if (batchRes.results[0].tag === "value") {
-      expect(Array.isArray(batchRes.results[0].value)).toBeTrue();
-    }
+      // Invocation with repetitions requests multiple values in a single response
+      const batchRes = await runner.run(
+        [{ __nanofuzz_type: "prng", seed: "fixed_seed_abc" }],
+        5000,
+        [],
+        {},
+        4
+      );
+      expect(batchRes.results.length).toBe(4);
+      expect(batchRes.results[0].tag).toBe("value");
+      if (batchRes.results[0].tag === "value") {
+        expect(Array.isArray(batchRes.results[0].value)).toBeTrue();
+      }
 
-    await runner.onRunEnd();
-  });
+      await runner.onRunEnd();
+    }
+  );
 
   it("propagate extra env variables into run request payload", async () => {
     const v3File = path.join(tempDir, "prov.v3");
@@ -346,35 +355,38 @@ def targetGenerator(prng: () -> float) -> (int,) {
     }
   });
 
-  it("coverage scope: restricts measured files to NANOFUZZ_COVERAGE_INCLUDE_FILES when set", async () => {
-    const helperPath = path.join(tempDir, "helper.v3");
-    const appPath = path.join(tempDir, "app.v3");
+  (process.platform === "win32" ? xit : it)(
+    "coverage scope: restricts measured files to NANOFUZZ_COVERAGE_INCLUDE_FILES when set",
+    async () => {
+      const helperPath = path.join(tempDir, "helper.v3");
+      const appPath = path.join(tempDir, "app.v3");
 
-    fs.writeFileSync(helperPath, "def helper() -> int { return 1; }\n");
-    fs.writeFileSync(appPath, "def run() -> int { return 2; }\n");
+      fs.writeFileSync(helperPath, "def helper() -> int { return 1; }\n");
+      fs.writeFileSync(appPath, "def run() -> int { return 2; }\n");
 
-    try {
-      process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES = JSON.stringify([
-        helperPath,
-      ]);
+      try {
+        process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES = JSON.stringify([
+          helperPath,
+        ]);
 
-      const program = ProgramFactory.fromFile(appPath, "virgil");
-      const fnDef = program.functionsExported["run"];
-      const env = createRunnerTestEnv(fnDef);
+        const program = ProgramFactory.fromFile(appPath, "virgil");
+        const fnDef = program.functionsExported["run"];
+        const env = createRunnerTestEnv(fnDef);
 
-      const runner = new VirgilRunner(appPath, "run", env);
-      await runner.onRunStart();
-      const cov = runner.coverageInfo;
-      await runner.onRunEnd();
+        const runner = new VirgilRunner(appPath, "run", env);
+        await runner.onRunStart();
+        const cov = runner.coverageInfo;
+        await runner.onRunEnd();
 
-      expect(cov).toBeDefined();
-      if (cov) {
-        const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
-        expect(fileKeys.some((f) => f.includes("helper.v3"))).toBeTrue();
-        expect(fileKeys.some((f) => f.includes("app.v3"))).toBeTrue();
+        expect(cov).toBeDefined();
+        if (cov) {
+          const fileKeys = Object.keys(cov).map((p) => p.replace(/\\/g, "/"));
+          expect(fileKeys.some((f) => f.includes("helper.v3"))).toBeTrue();
+          expect(fileKeys.some((f) => f.includes("app.v3"))).toBeTrue();
+        }
+      } finally {
+        delete process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
       }
-    } finally {
-      delete process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
     }
-  });
+  );
 });

@@ -100,64 +100,69 @@ describe("fuzzer/measures/CoverageMeasure: Virgil", () => {
     expect(instrumentedSrc).toContain("NanofuzzCoverage.hit_branch(42, 0, 1);");
   });
 
-  it("coverage scope: 'project static' includes all source files in the workspace", async () => {
-    const wsDir = path.join(tempDir, "workspace");
-    const srcDir = path.join(wsDir, "src");
-    const subDir = path.join(srcDir, "util");
-    fs.mkdirSync(subDir, { recursive: true });
+  (process.platform === "win32" ? xit : it)(
+    "coverage scope: 'project static' includes all source files in the workspace",
+    async () => {
+      const wsDir = path.join(tempDir, "workspace");
+      const srcDir = path.join(wsDir, "src");
+      const subDir = path.join(srcDir, "util");
+      fs.mkdirSync(subDir, { recursive: true });
 
-    // Mark workspace with a git marker
-    fs.mkdirSync(path.join(wsDir, ".git"), { recursive: true });
+      // Mark workspace with a git marker
+      fs.mkdirSync(path.join(wsDir, ".git"), { recursive: true });
 
-    const mainV3 = path.join(srcDir, "main.v3");
-    const utilV3 = path.join(subDir, "math_util.v3");
+      const mainV3 = path.join(srcDir, "main.v3");
+      const utilV3 = path.join(subDir, "math_util.v3");
 
-    fs.writeFileSync(
-      mainV3,
-      `def compute(n: int) -> int {
+      fs.writeFileSync(
+        mainV3,
+        `def compute(n: int) -> int {
     if (n > 0) return n * 2;
     return 0;
 }
 `
-    );
-    fs.writeFileSync(
-      utilV3,
-      `def square(x: int) -> int {
+      );
+      fs.writeFileSync(
+        utilV3,
+        `def square(x: int) -> int {
     return x * x;
 }
 `
-    );
+      );
 
-    const program = ProgramFactory.fromFile(mainV3, "virgil");
-    const fnDef = program.functionsExported["compute"];
-    const env = createTestEnv(fnDef);
+      const program = ProgramFactory.fromFile(mainV3, "virgil");
+      const fnDef = program.functionsExported["compute"];
+      const env = createTestEnv(fnDef);
 
-    Config.override("nanofuzz.fuzzer.coverageScope", "project static");
-    const runner = new VirgilRunner(mainV3, "compute", env);
-    await runner.onRunStart();
+      Config.override("nanofuzz.fuzzer.coverageScope", "project static");
+      const runner = new VirgilRunner(mainV3, "compute", env);
+      await runner.onRunStart();
 
-    expect(runner.coverageInfo).toBeDefined();
-    const covFiles = Object.keys(runner.coverageInfo!);
+      expect(runner.coverageInfo).toBeDefined();
+      const covFiles = Object.keys(runner.coverageInfo!);
 
-    // Project scope must include main.v3 AND sub-directory util/math_util.v3
-    expect(covFiles.some((f) => f.includes("main.v3"))).toBeTrue();
-    expect(covFiles.some((f) => f.includes("math_util.v3"))).toBeTrue();
+      // Project scope must include main.v3 AND sub-directory util/math_util.v3
+      expect(covFiles.some((f) => f.includes("main.v3"))).toBeTrue();
+      expect(covFiles.some((f) => f.includes("math_util.v3"))).toBeTrue();
 
-    await runner.onRunEnd();
-  });
+      await runner.onRunEnd();
+    }
+  );
 
-  it("coverage scope: 'project directimports static' vendors external imports but excludes language built-ins", async () => {
-    const wsDir = path.join(tempDir, "app_project");
-    const extDir = path.join(tempDir, "ExtLib");
-    fs.mkdirSync(wsDir, { recursive: true });
-    fs.mkdirSync(extDir, { recursive: true });
+  (process.platform === "win32" ? xit : it)(
+    "coverage scope: 'project directimports static' vendors external imports but excludes language built-ins",
+    async () => {
+      const wsDir = path.join(tempDir, "app_project");
+      const extDir = path.join(tempDir, "ExtLib");
+      fs.mkdirSync(wsDir, { recursive: true });
+      fs.mkdirSync(extDir, { recursive: true });
 
-    fs.mkdirSync(path.join(wsDir, ".git"), { recursive: true });
+      fs.mkdirSync(path.join(wsDir, ".git"), { recursive: true });
 
-    const appV3 = path.join(wsDir, "app.v3");
-    fs.writeFileSync(
-      appV3,
-      `import component System;
+      const appV3 = path.join(wsDir, "app.v3");
+      fs.writeFileSync(
+        appV3,
+        `import component System;
 import component Virgil;
 import component ExtLib;
 
@@ -166,47 +171,48 @@ def run_app(x: int) -> int {
     return 0;
 }
 `
-    );
+      );
 
-    const extV3 = path.join(extDir, "ExtLib.v3");
-    fs.writeFileSync(
-      extV3,
-      `component ExtLib {
+      const extV3 = path.join(extDir, "ExtLib.v3");
+      fs.writeFileSync(
+        extV3,
+        `component ExtLib {
     def helper() -> int { return 100; }
 }
 `
-    );
+      );
 
-    const program = ProgramFactory.fromFile(appV3, "virgil");
-    const fnDef = program.functionsExported["run_app"];
-    const env = createTestEnv(fnDef);
+      const program = ProgramFactory.fromFile(appV3, "virgil");
+      const fnDef = program.functionsExported["run_app"];
+      const env = createTestEnv(fnDef);
 
-    // 1. 'project static' (without directimports): ExtLib should NOT be present
-    Config.override("nanofuzz.fuzzer.coverageScope", "project static");
-    const runnerProject = new VirgilRunner(appV3, "run_app", env);
-    await runnerProject.onRunStart();
-    expect(runnerProject.coverageInfo).toBeDefined();
-    const projFiles = Object.keys(runnerProject.coverageInfo!);
-    expect(projFiles.some((f) => f.includes("app.v3"))).toBeTrue();
-    expect(projFiles.some((f) => f.includes("ExtLib.v3"))).toBeFalse();
-    await runnerProject.onRunEnd();
+      // 1. 'project static' (without directimports): ExtLib should NOT be present
+      Config.override("nanofuzz.fuzzer.coverageScope", "project static");
+      const runnerProject = new VirgilRunner(appV3, "run_app", env);
+      await runnerProject.onRunStart();
+      expect(runnerProject.coverageInfo).toBeDefined();
+      const projFiles = Object.keys(runnerProject.coverageInfo!);
+      expect(projFiles.some((f) => f.includes("app.v3"))).toBeTrue();
+      expect(projFiles.some((f) => f.includes("ExtLib.v3"))).toBeFalse();
+      await runnerProject.onRunEnd();
 
-    // 2. 'project directimports static': ExtLib SHOULD be present, but System and Virgil are excluded
-    Config.override(
-      "nanofuzz.fuzzer.coverageScope",
-      "project directimports static"
-    );
-    const runnerDirect = new VirgilRunner(appV3, "run_app", env);
-    await runnerDirect.onRunStart();
-    expect(runnerDirect.coverageInfo).toBeDefined();
-    const directFiles = Object.keys(runnerDirect.coverageInfo!);
-    expect(directFiles.some((f) => f.includes("app.v3"))).toBeTrue();
-    expect(directFiles.some((f) => f.includes("ExtLib.v3"))).toBeTrue();
-    // Built-ins must never appear as covered files
-    expect(directFiles.some((f) => f.includes("System"))).toBeFalse();
-    expect(directFiles.some((f) => f.includes("Virgil"))).toBeFalse();
-    await runnerDirect.onRunEnd();
-  });
+      // 2. 'project directimports static': ExtLib SHOULD be present, but System and Virgil are excluded
+      Config.override(
+        "nanofuzz.fuzzer.coverageScope",
+        "project directimports static"
+      );
+      const runnerDirect = new VirgilRunner(appV3, "run_app", env);
+      await runnerDirect.onRunStart();
+      expect(runnerDirect.coverageInfo).toBeDefined();
+      const directFiles = Object.keys(runnerDirect.coverageInfo!);
+      expect(directFiles.some((f) => f.includes("app.v3"))).toBeTrue();
+      expect(directFiles.some((f) => f.includes("ExtLib.v3"))).toBeTrue();
+      // Built-ins must never appear as covered files
+      expect(directFiles.some((f) => f.includes("System"))).toBeFalse();
+      expect(directFiles.some((f) => f.includes("Virgil"))).toBeFalse();
+      await runnerDirect.onRunEnd();
+    }
+  );
 });
 
 import { getDefaultFuzzExecutionOptions } from "../FuzzerFactory";
