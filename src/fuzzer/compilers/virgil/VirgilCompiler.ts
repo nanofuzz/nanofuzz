@@ -297,6 +297,19 @@ export class VirgilCompiler {
       }
     }
 
+    // Check ~/.virgil/bin
+    const homeDir = os.homedir();
+    if (homeDir) {
+      const v3cHostInHome = path.join(homeDir, ".virgil", "bin", "v3c-host");
+      if (isExecutable(v3cHostInHome)) {
+        return v3cHostInHome;
+      }
+      const v3cInHome = path.join(homeDir, ".virgil", "bin", "v3c");
+      if (isExecutable(v3cInHome)) {
+        return v3cInHome;
+      }
+    }
+
     return undefined;
   } // fn: resolveV3c
 

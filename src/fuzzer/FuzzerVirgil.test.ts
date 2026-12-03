@@ -1,7 +1,7 @@
 import path from "node:path";
 import { FuzzerFactory } from "./FuzzerFactory";
 import { intOptions, initParser } from "./FuzzerTestHelper";
-import { FuzzPinnedTest, FuzzTestResult } from "./Types";
+import { FuzzPinnedTest, FuzzStopReason, FuzzTestResult } from "./Types";
 import { FuzzConfigStore } from "./FuzzConfigStore";
 
 describe("fuzzer: virgil targets", () => {
@@ -136,6 +136,145 @@ describe("fuzzer: virgil targets", () => {
 
     expect(fuzzResult.stats.outcomes.total).toBe(1);
     expect(fuzzResult.stats.outcomes.exceptions).toBe(0);
+  });
+
+  it("virgil transformer input transformation and skips", async () => {
+    const skips: FuzzTestResult[] = [];
+    const passed: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.v3",
+      "transformed",
+      {
+        ...intOptions,
+        maxTests: 25,
+        fnTimeout: 2000,
+        suiteTimeout: 10000,
+        useTransformer: true,
+      }
+    ).test([], { gen: true }, undefined, undefined, (r) => {
+      if (r.category === "skip") skips.push(r);
+      if (r.category === "ok") passed.push(r);
+    });
+
+    expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+    expect(fuzzResult.stats.outcomes.categories.skip).toBeGreaterThan(0);
+    expect(fuzzResult.stats.outcomes.categories.ok).toBeGreaterThan(0);
+
+    expect(skips.length).toBeGreaterThan(0);
+    skips.forEach((r) => {
+      expect(r.skipped).toBeTrue();
+    });
+
+    expect(passed.length).toBeGreaterThan(0);
+    passed.forEach((r) => {
+      const transformedInput = Number(r.input[0].value);
+      const actualOutput: unknown = r.output[0].value;
+      expect(actualOutput).toBe(transformedInput + 1);
+
+      if (transformedInput !== 0) {
+        expect(r.input[0].origin.type).toBe("transformer");
+        if (r.input[0].origin.type === "transformer") {
+          expect(r.input[0].origin.transformer).toBe("transformedTransformer");
+          expect(r.input[0].origin.basis.source.type).toBe("generator");
+        }
+      }
+    });
+
+    const covStats = await fuzzResult.stats.measures.CodeCoverageMeasure?.();
+    expect(covStats).toBeDefined();
+    if (covStats && covStats.files.length) {
+      const fileStats = covStats.files[0];
+      const coveredFnNames = Object.keys(fileStats.fileMap.f).map(
+        (idx) => fileStats.fileMap.fnMap[idx]?.name
+      );
+      expect(coveredFnNames).toContain("transformed");
+      expect(coveredFnNames).toContain("transformedTransformer");
+    }
+  });
+
+  it("injected inputs bypass Virgil input transformer", async () => {
+    const injectedInput: FuzzPinnedTest = {
+      input: [
+        {
+          name: "n",
+          offset: 0,
+          value: 5,
+          origin: { type: "user" },
+        },
+      ],
+      output: [],
+      pinned: true,
+    };
+
+    const results: FuzzTestResult[] = [];
+    await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.v3",
+      "transformed",
+      { ...intOptions, maxTests: 0, suiteTimeout: 10000, useTransformer: true }
+    ).test([injectedInput], {}, undefined, undefined, (r) => results.push(r));
+
+    expect(results.length).toBe(1);
+    const injectedResult = results[0];
+
+    // Verify injected input was NOT skipped by transformer
+    expect(injectedResult.skipped).toBeFalse();
+
+    // Verify input value was NOT transformed (remains 5)
+    expect<unknown>(injectedResult.input[0].value).toBe(5);
+
+    // Verify output is transformed(5) => 6
+    expect<unknown>(injectedResult.output[0].value).toBe(6);
+
+    // Verify origin was preserved as user input
+    expect(injectedResult.input[0].origin.type).toBe("user");
+  });
+
+  it("Virgil UserInputGenerator generation, origin tagging, and execution", async () => {
+    const results: FuzzTestResult[] = [];
+    const fuzzResult = await FuzzerFactory(
+      "./test_fixtures/Fuzzer.testfixtures.v3",
+      "userGen",
+      {
+        ...intOptions,
+        maxTests: 20,
+        fnTimeout: 2000,
+        suiteTimeout: 10000,
+        generators: {
+          RandomInputGenerator: { enabled: false },
+          MutationInputGenerator: { enabled: false },
+          AiInputGenerator: { enabled: false },
+          UserInputGenerator: { enabled: true },
+        },
+      }
+    ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+    expect(fuzzResult.stats.outcomes.total).toBe(20);
+    expect(fuzzResult.stats.outcomes.categories.ok).toBe(20);
+    expect(fuzzResult.stopReason).toBe(FuzzStopReason.MAXTESTS);
+    expect(fuzzResult.env.userGenerators.length).toBe(1);
+    expect(results.length).toBe(20);
+
+    results.forEach((r) => {
+      expect(r.input[0].origin.type).toBe("generator");
+      if (r.input[0].origin.type === "generator") {
+        expect(r.input[0].origin.generator).toBe("UserInputGenerator");
+      }
+      expect<unknown>(r.input[1].value).toBe("custom");
+      expect<unknown>(r.output[0].value).toBe("custom:");
+    });
+
+    const covStats = await fuzzResult.stats.measures.CodeCoverageMeasure?.();
+    expect(covStats).toBeDefined();
+    if (covStats && covStats.files.length) {
+      const fileStats = covStats.files[0];
+      const coveredFnNames = Object.keys(fileStats.fileMap.f).map(
+        (idx) => fileStats.fileMap.fnMap[idx]?.name
+      );
+      expect(coveredFnNames).toContain("userGen");
+      expect(
+        coveredFnNames.some((name) => name && name.includes("userGenGenerator"))
+      ).toBeTrue();
+    }
   });
 
   it("virgil messagepack decode with official seed outputs and validator", async () => {
@@ -295,8 +434,12 @@ describe("fuzzer: virgil targets", () => {
     const testSet = FuzzConfigStore.loadForModule(
       path.resolve("./packages/msgpack/virgil/msgpack.v3")
     );
-    const decodePinned = Object.values(testSet.functions["decode"]?.tests ?? {});
-    const encodePinned = Object.values(testSet.functions["encode"]?.tests ?? {});
+    const decodePinned = Object.values(
+      testSet.functions["decode"]?.tests ?? {}
+    );
+    const encodePinned = Object.values(
+      testSet.functions["encode"]?.tests ?? {}
+    );
 
     const fuzzerDecode = FuzzerFactory(
       "../../packages/msgpack/virgil/msgpack.v3",
@@ -348,7 +491,8 @@ describe("fuzzer: virgil targets", () => {
       let coreCovered = 0;
       for (const k of Object.keys(sm)) {
         const line = sm[k]?.start?.line ?? 0;
-        const isHit = fileDecode.fileMap.s[k] > 0 || fileEncode.fileMap.s[k] > 0;
+        const isHit =
+          fileDecode.fileMap.s[k] > 0 || fileEncode.fileMap.s[k] > 0;
         if (line <= 540) {
           coreTotal++;
           if (isHit) coreCovered++;

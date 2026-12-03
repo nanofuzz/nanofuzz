@@ -43,6 +43,7 @@ export class VirgilRunner extends AbstractRunner {
   protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
+  protected _compileError?: Error;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
   protected _lastRunCoverage?: CoverageMapData = undefined;
@@ -86,11 +87,12 @@ export class VirgilRunner extends AbstractRunner {
         this._env.options.measures.CoverageMeasure.enabled;
     }
 
-    const { binaryPath, harnessDir, staticCov, staticCovMap } =
+    const { binaryPath, harnessDir, staticCov, staticCovMap, compileError } =
       buildVirgilHarness(this._filename, this._fn, this._env);
 
     this._harnessBinary = binaryPath;
     this._harnessDir = harnessDir;
+    this._compileError = compileError;
 
     const realFile = fs.existsSync(this._filename)
       ? fs.realpathSync(this._filename)
@@ -308,13 +310,23 @@ export class VirgilRunner extends AbstractRunner {
     }
 
     if (!this._harnessBinary || !fs.existsSync(this._harnessBinary)) {
-      const { binaryPath, harnessDir } = buildVirgilHarness(
+      const { binaryPath, harnessDir, compileError } = buildVirgilHarness(
         this._filename,
         this._fn,
         this._env
       );
       this._harnessBinary = binaryPath;
       this._harnessDir = harnessDir;
+      this._compileError = compileError;
+    }
+
+    if (!fs.existsSync(this._harnessBinary)) {
+      if (this._compileError) {
+        throw this._compileError;
+      }
+      throw new Error(
+        `Virgil runner host binary not found: ${this._harnessBinary}`
+      );
     }
 
     const host = new VirgilHost(this._harnessBinary, [], this._harnessDir);

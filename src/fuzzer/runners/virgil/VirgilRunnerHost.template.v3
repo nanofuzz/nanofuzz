@@ -24,6 +24,10 @@ component VirgilRunnerHost {
         writeMsg(buf.to_array());
     }
 
+    def prng_sample() -> float {
+        return float.!(Random.random2(1000000, 0)) / 1000000.0f;
+    }
+
     def readMessage(fd: int) -> Array<byte> {
         var b0 = System.fileRead(fd);
         if (b0 < 0) return null;

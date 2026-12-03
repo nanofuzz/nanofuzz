@@ -4,16 +4,41 @@ import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import { FileCoverageData } from "istanbul-lib-coverage";
-import { VirgilCompiler } from "../../compilers/virgil/VirgilCompiler";
+import {
+  VirgilCompiler,
+  parseVirgilCompilerOutput,
+} from "../../compilers/virgil/VirgilCompiler";
+import { VirgilCompilerError } from "../../compilers/virgil/Types";
 import { VirgilProgram } from "../../analysis/virgil/VirgilProgram";
+import * as ProgramFactory from "../../analysis/ProgramFactory";
+import { CompanionManager } from "../../analysis/CompanionManager";
 import { FuzzEnv } from "../../Types";
+import { TypeRef } from "../../analysis/Types";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import { findInAncestor } from "../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.3";
+const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.4";
+
+/**
+ * Derives the Virgil type annotation string from a TypeRef.
+ */
+function getTypeRefAnnotation(ref: TypeRef): string {
+  let base = ref.baseTypeRef ?? ref.typeRefName ?? "void";
+  if (ref.typeRefName === "#tuple" && ref.type?.children) {
+    const inner = ref.type.children.map(getTypeRefAnnotation).join(", ");
+    base = `(${inner})`;
+  } else if (ref.name && ref.name.startsWith("(") && ref.name.endsWith(")")) {
+    base = ref.name;
+  }
+  const dims = ref.dims;
+  if (dims > 0) {
+    return `${"Array<".repeat(dims)}${base}${">".repeat(dims)}`;
+  }
+  return base;
+} // fn: getTypeRefAnnotation
 
 const _instrumentCache = new Map<
   string,
@@ -43,6 +68,7 @@ export function buildVirgilHarness(
   harnessDir: string;
   staticCov: FileCoverageData;
   staticCovMap: Record<string, FileCoverageData>;
+  compileError?: VirgilCompilerError;
 } {
   const normTarget = fs.existsSync(targetFile)
     ? fs.realpathSync(path.resolve(targetFile))
@@ -195,16 +221,19 @@ export function buildVirgilHarness(
   }
 
   // Write instrumented target file with NanofuzzTargetShim component for cross-file access
-  const fnDef = env?.function;
-  const argDefs = fnDef ? fnDef.getArgDefs() : [];
-  const typedParams = argDefs
-    .map((a, i) => `p_${i}: ${VirgilProgram.getTypeAnnotation(a)}`)
+  const prog = ProgramFactory.fromFile(normTarget, "virgil");
+  const targetFnRef =
+    prog.functions[fnName]?.getRef() ??
+    prog.functionsNotSupported[fnName]?.function ??
+    env?.function?.getRef();
+  const rawArgs = targetFnRef?.args ?? [];
+  const typedParams = rawArgs
+    .map((a, i) => `p_${i}: ${getTypeRefAnnotation(a)}`)
     .join(", ");
-  const shimCallArgs = argDefs.map((_, i) => `p_${i}`).join(", ");
-  const isVoid = fnDef?.isVoid() ?? false;
-  const returnArg = fnDef?.getReturnArg();
-  const retType = returnArg
-    ? VirgilProgram.getTypeAnnotation(returnArg)
+  const shimCallArgs = rawArgs.map((_, i) => `p_${i}`).join(", ");
+  const isVoid = targetFnRef?.isVoid ?? false;
+  const retType = targetFnRef?.returnType
+    ? getTypeRefAnnotation(targetFnRef.returnType)
     : "void";
   const validators = env?.validators ?? [];
 
@@ -254,11 +283,13 @@ export function buildVirgilHarness(
     targetCov.branchArms,
     env,
     staticCovMap,
-    allTrackedFiles
+    allTrackedFiles,
+    normTarget
   );
   const harnessFile = path.join(harnessDir, "harness_host.v3");
   fs.writeFileSync(harnessFile, harnessSrc);
 
+  let compileError: VirgilCompilerError | undefined;
   const v3c = VirgilCompiler.resolveV3c();
   if (v3c && !fs.existsSync(binaryPath)) {
     const randomLibSrc = VirgilCompiler.resolveVirgilLibFile("util/Random.v3");
@@ -272,12 +303,24 @@ export function buildVirgilHarness(
       harnessFile,
     ];
     const args = [`-output=${harnessDir}`, ...filesToCompile];
-    ChildProcess.spawnSync(v3c, args, {
+    const res = ChildProcess.spawnSync(v3c, args, {
       cwd: harnessDir,
       encoding: "utf8",
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
     });
+    if (res.status !== 0) {
+      const errorDetails = parseVirgilCompilerOutput(
+        res.stdout ?? "",
+        res.stderr ?? "",
+        harnessFile,
+        `${v3c} ${args.join(" ")}`
+      );
+      compileError = new VirgilCompilerError(
+        errorDetails.output?.[0] ?? "Virgil harness compilation failed",
+        errorDetails
+      );
+    }
   }
 
   return {
@@ -285,6 +328,7 @@ export function buildVirgilHarness(
     harnessDir,
     staticCov: targetCov.staticCov,
     staticCovMap,
+    compileError,
   };
 } // fn: buildVirgilHarness
 
@@ -776,7 +820,14 @@ const VIRGIL_TYPE_CODECS: Record<string, VirgilTypeCodec> = {
  * @returns VirgilTypeCodec with reader and wrapper expressions
  */
 function getVirgilTypeCodec(typeAnnot: string): VirgilTypeCodec {
-  const norm = typeAnnot.trim();
+  let norm = typeAnnot.trim();
+  while (norm.startsWith("(") && norm.endsWith(")")) {
+    const inner = norm.slice(1, -1).trim();
+    if (inner.includes(",")) {
+      break;
+    }
+    norm = inner;
+  }
   if (norm in VIRGIL_TYPE_CODECS) {
     return VIRGIL_TYPE_CODECS[norm];
   }
@@ -807,6 +858,7 @@ function getVirgilTypeCodec(typeAnnot: string): VirgilTypeCodec {
  * @param env Fuzzing environment configuration
  * @param staticCovMap Static file coverage mapping across monitored files
  * @param allTrackedFiles Ordered array of all monitored files in the compilation scope
+ * @param targetFile Normalized path to target Virgil source file
  * @returns Complete populated VirgilRunnerHost source code
  */
 function generateVirgilHarnessHost(
@@ -814,25 +866,50 @@ function generateVirgilHarnessHost(
   _branchArms: Array<[number, number]>,
   env?: FuzzEnv,
   staticCovMap?: Record<string, FileCoverageData>,
-  allTrackedFiles?: string[]
+  allTrackedFiles?: string[],
+  targetFile?: string
 ): string {
   const template = getHarnessTemplate();
-  const fnDef = env?.function;
+  let targetFnRef =
+    env?.function?.getName() === fnName ? env?.function?.getRef() : undefined;
+  if (!targetFnRef && targetFile) {
+    const prog = ProgramFactory.fromFile(targetFile, "virgil");
+    targetFnRef =
+      prog.functions[fnName]?.getRef() ??
+      prog.functionsNotSupported[fnName]?.function ??
+      env?.function?.getRef();
+  }
 
-  const argDefs = fnDef ? fnDef.getArgDefs() : [];
+  const isTransformer = CompanionManager.isTransformer(fnName, "virgil");
+  const isGenerator = CompanionManager.isUserGenerator(fnName, "virgil");
+
+  const rawArgs = targetFnRef?.args ?? [];
   const argConversions: string[] = [];
   const callArgs: string[] = [];
 
-  for (let i = 0; i < argDefs.length; i++) {
-    const arg = argDefs[i];
-    const typeAnnot = VirgilProgram.getTypeAnnotation(arg);
+  for (let i = 0; i < rawArgs.length; i++) {
+    const arg = rawArgs[i];
+    const typeAnnot = getTypeRefAnnotation(arg);
     const argVar = `arg_${i}`;
 
-    if (arg.getName() === "prng" || typeAnnot.includes("->")) {
+    if (arg.name === "prng" || typeAnnot.includes("->")) {
       argConversions.push(
-        `            var ${argVar}: () -> float = () -> float {\n` +
-          `                return float.view(Random.random2(2147483647, 0)) / 2147483647.0f;\n` +
-          `            };`
+        `            var seedArg_${i} = if (argsList.length > ${i}, argsList[${i}], MsgpckNil.new());\n` +
+          `            if (!seedArg_${i}.isNil()) {\n` +
+          `                var seedMap_${i} = MsgpckMap.!(seedArg_${i});\n` +
+          `                var seedStr_${i} = seedMap_${i}.get("seed").asString();\n` +
+          `                var seedVal_${i} = seedMap_${i}.get("seed").asInt();\n` +
+          `                if (seedStr_${i}.length > 0) {\n` +
+          `                    var h_${i} = 12345;\n` +
+          `                    for (si < seedStr_${i}.length) {\n` +
+          `                        h_${i} = (h_${i} * 31) + int.view(seedStr_${i}[si]);\n` +
+          `                    }\n` +
+          `                    Random.seed = h_${i};\n` +
+          `                } else if (seedVal_${i} != 0) {\n` +
+          `                    Random.seed = seedVal_${i};\n` +
+          `                }\n` +
+          `            }\n` +
+          `            var ${argVar}: () -> float = VirgilRunnerHost.prng_sample;`
       );
       callArgs.push(argVar);
       continue;
@@ -843,24 +920,22 @@ function generateVirgilHarnessHost(
     callArgs.push(argVar);
   }
 
-  const isVoid = fnDef?.isVoid() ?? false;
-  const returnArg = fnDef?.getReturnArg();
-  const retType = returnArg
-    ? VirgilProgram.getTypeAnnotation(returnArg)
-    : "void";
+  const isVoid = targetFnRef?.isVoid ?? false;
+  const retTypeRef = targetFnRef?.returnType;
+  const retType = retTypeRef ? getTypeRefAnnotation(retTypeRef) : "void";
 
   const validators = env?.validators ?? [];
   let fnCallCode: string;
 
   let validatorSection = "";
   if (validators.length > 0) {
-    const inStringsLines = argDefs.map((a, i) => {
-      const t = VirgilProgram.getTypeAnnotation(a);
+    const inStringsLines = rawArgs.map((a, i) => {
+      const t = getTypeRefAnnotation(a);
       if (t === "string") return `inStrings[${i}] = arg_${i};`;
       return `inStrings[${i}] = "";`;
     });
-    const inBytesLines = argDefs.map((a, i) => {
-      const t = VirgilProgram.getTypeAnnotation(a);
+    const inBytesLines = rawArgs.map((a, i) => {
+      const t = getTypeRefAnnotation(a);
       if (t.startsWith("Array<byte>")) return `inBytesList[${i}] = arg_${i};`;
       return `inBytesList[${i}] = Array<byte>.new(0);`;
     });
@@ -879,9 +954,9 @@ function generateVirgilHarnessHost(
     });
 
     validatorSection =
-      `                var inStrings = Array<string>.new(${argDefs.length});\n` +
+      `                var inStrings = Array<string>.new(${rawArgs.length});\n` +
       `                ${inStringsLines.join("\n                ")}\n` +
-      `                var inBytesList = Array<Array<byte>>.new(${argDefs.length});\n` +
+      `                var inBytesList = Array<Array<byte>>.new(${rawArgs.length});\n` +
       `                ${inBytesLines.join("\n                ")}\n` +
       `                var outStr = ${retType === "string" ? "singleOut" : '""'};\n` +
       `                var ftr = FuzzTestResult.new(inStrings, outStr, false, false);\n` +
@@ -913,6 +988,42 @@ function generateVirgilHarnessHost(
         `                var itemVals = Array<Msgpck>.new(2);\n` +
         `                itemKeys[0] = "tag"; itemVals[0] = MsgpckString.new("value");\n` +
         `                itemKeys[1] = "value"; itemVals[1] = MsgpckNil.new();\n` +
+        `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
+    }
+  } else if (isGenerator || isTransformer) {
+    // Both user generators and transformers return values that must be packaged as an array (MsgpckList)
+    const isMultiTuple =
+      retTypeRef?.type?.children && retTypeRef.type.children.length > 1;
+
+    if (isMultiTuple && retTypeRef?.type?.children) {
+      const children = retTypeRef.type.children;
+      const wrapElements = children.map((c, ci) => {
+        const cAnnot = getTypeRefAnnotation(c);
+        const cCodec = getVirgilTypeCodec(cAnnot);
+        return `listItems[${ci}] = ${cCodec.wrapExpr(`singleOut.${ci}`)};`;
+      });
+
+      fnCallCode =
+        `                var singleOut = NanofuzzTargetShim.invoke(${callArgs.join(", ")});\n` +
+        `                var listItems = Array<Msgpck>.new(${children.length});\n` +
+        `                ${wrapElements.join("\n                ")}\n` +
+        `                var itemKeys = Array<string>.new(2);\n` +
+        `                var itemVals = Array<Msgpck>.new(2);\n` +
+        `                itemKeys[0] = "tag"; itemVals[0] = MsgpckString.new("value");\n` +
+        `                itemKeys[1] = "value"; itemVals[1] = MsgpckList.new(listItems);\n` +
+        `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
+    } else {
+      const retCodec = getVirgilTypeCodec(retType);
+      const wrapResult = retCodec.wrapExpr("singleOut");
+
+      fnCallCode =
+        `                var singleOut = NanofuzzTargetShim.invoke(${callArgs.join(", ")});\n` +
+        `                var listItems = Array<Msgpck>.new(1);\n` +
+        `                listItems[0] = ${wrapResult};\n` +
+        `                var itemKeys = Array<string>.new(2);\n` +
+        `                var itemVals = Array<Msgpck>.new(2);\n` +
+        `                itemKeys[0] = "tag"; itemVals[0] = MsgpckString.new("value");\n` +
+        `                itemKeys[1] = "value"; itemVals[1] = MsgpckList.new(listItems);\n` +
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     }
   } else {

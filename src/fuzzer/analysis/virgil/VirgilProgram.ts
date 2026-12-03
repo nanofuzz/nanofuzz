@@ -202,6 +202,18 @@ export class VirgilProgram extends AbstractProgram {
       return typeRef;
     }
 
+    if (name.includes("->")) {
+      throw new Error(`Unsupported function/closure type '${name}'`);
+    }
+
+    if (
+      name === "Pointer" ||
+      name === "Address" ||
+      name.startsWith("Pointer<")
+    ) {
+      throw new Error(`Unsupported Virgil type '${name}'`);
+    }
+
     const primitiveResolved = resolveVirgilPrimitive(name);
     if (primitiveResolved) {
       typeRef.type = {
@@ -379,16 +391,23 @@ export class VirgilProgram extends AbstractProgram {
         }
       } catch (e: unknown) {
         const msg = getErrorMessageOrJson(e);
+        const parentDefMember = methodNode.parent;
+        const isPrivate =
+          parentDefMember && parentDefMember.text.trim().startsWith("private");
         unsupported[qualifiedName] = {
           reason: msg,
+          node: JSONN.stringify(methodNode.toString()),
           function: {
             module: this._filename,
             name: qualifiedName,
-            src: methodNode.text,
+            src: (parentDefMember?.type === "def_member"
+              ? parentDefMember
+              : methodNode
+            ).text,
             lang: VirgilProgram.lang,
             startOffset: methodNode.startIndex,
             endOffset: methodNode.endIndex,
-            isExported: false,
+            isExported: !isPrivate,
             isVoid: false,
             args: [],
           },
@@ -563,28 +582,10 @@ export class VirgilProgram extends AbstractProgram {
         for (let i = 0; i < parts.length; i++) {
           const childRef = this._createTypeRefFromTypeName(parts[i]);
           childRef.name = String(i);
-          this.resolveTypeRef(childRef);
           tupleTypeRef.type!.children.push(childRef);
         }
-        tupleTypeRef.type!.resolved = true;
       }
       return tupleTypeRef;
-    }
-
-    // Closures or function types: (T) -> R
-    if (baseText.includes("->")) {
-      throw new Error(
-        `Unsupported function/closure type '${baseText}' in parameter`
-      );
-    }
-
-    // Raw pointer and address types
-    if (
-      baseText === "Pointer" ||
-      baseText === "Address" ||
-      baseText.startsWith("Pointer<")
-    ) {
-      throw new Error(`Unsupported Virgil type '${baseText}' in parameter`);
     }
 
     const typeRef: TypeRef = {
@@ -597,7 +598,35 @@ export class VirgilProgram extends AbstractProgram {
       module: this._filename,
     };
 
-    return this.resolveTypeRef(typeRef);
+    const primitiveResolved = resolveVirgilPrimitive(baseText);
+    if (primitiveResolved) {
+      typeRef.type = {
+        type: primitiveResolved.tag,
+        dims: 0,
+        children: [],
+        ...(primitiveResolved.options
+          ? { options: primitiveResolved.options }
+          : {}),
+        resolved: true,
+      };
+      return typeRef;
+    }
+
+    if (
+      baseText === "FuzzTestResult" ||
+      baseText === "prng" ||
+      baseText === "Msgpck"
+    ) {
+      typeRef.type = {
+        type: ArgTag.OBJECT,
+        dims: 0,
+        children: [],
+        resolved: true,
+      };
+      return typeRef;
+    }
+
+    return typeRef;
   } // fn: _getTypeRefFromNode
 
   /**
