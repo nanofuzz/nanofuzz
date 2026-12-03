@@ -1762,6 +1762,12 @@ def generate_provenance_listing(run_dir: str, out_path: str, df: Optional[pd.Dat
 
 def generate_data_quarton_tex(df: pd.DataFrame, out_path: str, stats: dict):
     """Outputs LaTeX macro definitions with key experimental metrics into data-quarton.tex."""
+    parts_parent = os.path.dirname(os.path.abspath(out_path))
+    if os.path.basename(parts_parent) == "parts":
+        run_name = os.path.basename(os.path.dirname(parts_parent))
+    else:
+        run_name = os.path.basename(parts_parent)
+
     total_trials = len(df)
     completed_trials = len(
         df[df["Status"] == "COMPLETED"]) if not df.empty else 0
@@ -1891,6 +1897,8 @@ def generate_data_quarton_tex(df: pd.DataFrame, out_path: str, stats: dict):
         r"\def\qhostos{macOS 26.7.3}",
         r"\def\qhosthardware{Apple MacBook M5 Pro}",
         r"\def\qfandangoversion{v1.3.1-81-gd06277ca}",
+        f"\\def\\qoutputpath{{{run_name}}}",
+        f"\\def\\qbenchmarkrun{{{run_name}}}",
         r"\def\tscgoversion{7.0.2}",
         r"\def\tscgoclibugs{5}",
         r"\def\tscgoclilines{15}",

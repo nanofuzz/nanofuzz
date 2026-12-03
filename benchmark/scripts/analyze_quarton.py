@@ -1088,6 +1088,12 @@ def generate_provenance_listing(run_dir: str, out_path: str):
 
 
 def generate_data_quarton_tex(df: pd.DataFrame, out_path: str, stats: dict):
+    parts_parent = os.path.dirname(os.path.abspath(out_path))
+    if os.path.basename(parts_parent) == "parts":
+        run_name = os.path.basename(os.path.dirname(parts_parent))
+    else:
+        run_name = os.path.basename(parts_parent)
+
     m1_ctl_m = stats["hypothesis"]["All"]["BugsElicited"]["mean"]
     m1_ctl_sd = stats["hypothesis"]["All"]["BugsElicited"]["sd"]
     m1_ctl_sum = stats["hypothesis"]["All"]["BugsElicited"]["sum"]
@@ -1488,6 +1494,8 @@ def generate_data_quarton_tex(df: pd.DataFrame, out_path: str, stats: dict):
         r"\def\qhostos{macOS 26.7.3}",
         r"\def\qhosthardware{Apple MacBook M5 Pro}",
         r"\def\qfandangoversion{v1.3.1-81-gd06277ca}",
+        f"\\def\\qoutputpath{{{run_name}}}",
+        f"\\def\\qbenchmarkrun{{{run_name}}}",
         r"\def\tscgoversion{7.0.2}",
         r"\def\tscgoclibugs{5}",
         r"\def\tscgoclilines{15}",
