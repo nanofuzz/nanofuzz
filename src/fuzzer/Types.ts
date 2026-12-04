@@ -396,6 +396,10 @@ export type FuzzTestingMessage = {
   pct: number;
   stillInjecting: boolean;
   isCancelled: boolean;
+  coverage?: {
+    branchesCovered: number;
+    branchesTotal: number;
+  };
 };
 
 /**

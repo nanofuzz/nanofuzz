@@ -1,4 +1,4 @@
-import type { DashboardState } from "./DashboardState";
+import { FuzzBusyStatusMessage } from "../../fuzzer/Types";
 
 /**
  * Render function signature returning an array of formatted strings (e.g., terminal lines).
@@ -10,36 +10,38 @@ export type CardRenderer<TModel = never> = (
 
 /**
  * Modular dashboard card interface.
- * Enforces contract for data extraction and medium-appropriate rendering.
+ * Each card maintains its own internal state, consumes status updates,
+ * and renders appropriately for the output medium.
  */
 export interface DashboardCard {
   readonly id: string;
 
   /**
    * Returns true if this card has data available to render.
-   *
-   * @param state The shared dashboard state
    */
-  isAvailable(state: DashboardState): boolean;
+  isAvailable(): boolean;
 
   /**
-   * Extracts a serializable view model from the shared dashboard state.
+   * Ingests a status update message from the fuzzer.
    *
-   * @param state The shared dashboard state
+   * @param msg The busy status update from the fuzzer
    */
-  extract(state: DashboardState): unknown;
+  update(msg: FuzzBusyStatusMessage): void;
 
   /**
-   * Returns the appropriate render function for the card.
+   * Extracts a serializable view model for this card.
+   */
+  extract(): unknown;
+
+  /**
+   * Returns the render function for this card.
    */
   get renderer(): CardRenderer<never>;
 
   /**
-   * Renders the card for the given state and width.
-   * Encapsulates extract + renderer invocation with type-safety.
+   * Renders the card into an array of lines for the given width.
    *
-   * @param state The shared dashboard state
-   * @param width The target width
+   * @param width The target display width in characters
    */
-  render(state: DashboardState, width: number): string[];
+  render(width: number): string[];
 }

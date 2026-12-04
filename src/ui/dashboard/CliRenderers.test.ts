@@ -12,6 +12,7 @@ import {
   truncate,
   visibleWidth,
 } from "./CliRenderers";
+import { FuzzConfigStore } from "../../fuzzer/FuzzConfigStore";
 
 describe("ui/dashboard/CliRenderers", () => {
   it("renders header card with expected title and metrics", () => {
@@ -53,11 +54,17 @@ describe("ui/dashboard/CliRenderers", () => {
     expect(bottom.endsWith("┘")).toBeTrue();
 
     const fullLines = renderHeaderCardLines(card, 90);
-    expect(fullLines.length).toBe(3);
-    expect(fullLines[2]).toBe(bottom);
+    expect(fullLines.length).toBe(2);
 
     // HeaderCard instance renderer property
-    const headerInstance = new HeaderCard();
+    const headerInstance = new HeaderCard({
+      target: card.target,
+      toolName: card.toolName,
+      toolVersion: card.toolVersion,
+      engine: card.engine,
+      scheduler: card.scheduler,
+      options: FuzzConfigStore.getDefaultFuzzOptions(),
+    });
     expect(headerInstance.renderer).toBe(renderHeaderCardLines);
   });
 

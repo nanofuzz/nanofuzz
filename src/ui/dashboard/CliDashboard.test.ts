@@ -1,11 +1,11 @@
 import { FuzzConfigStore } from "../../fuzzer/FuzzConfigStore";
-import { CliDashboard } from "./CliDashboard";
-import { DashboardState } from "./DashboardState";
+import { CliDashboard, CliDashboardStream } from "./CliDashboard";
+import { HeaderCard } from "./cards/HeaderCard";
 
 describe("ui/dashboard/CliDashboard", () => {
   it("starts, renders, and stops with terminal buffer controls", () => {
     let output = "";
-    const mockStdout = {
+    const mockStdout: CliDashboardStream = {
       columns: 90,
       write: (data: string | Uint8Array) => {
         output += String(data);
@@ -13,10 +13,10 @@ describe("ui/dashboard/CliDashboard", () => {
       },
       on: () => mockStdout,
       removeListener: () => mockStdout,
-    } as unknown as NodeJS.WriteStream;
+    };
 
     const options = FuzzConfigStore.getDefaultFuzzOptions();
-    const state = new DashboardState({
+    const headerCard = new HeaderCard({
       target: "src/calc.ts::add",
       toolName: "NaNofuzz",
       toolVersion: "0.4.2",
@@ -25,7 +25,7 @@ describe("ui/dashboard/CliDashboard", () => {
       options,
     });
 
-    const dash = new CliDashboard(state, {
+    const dash = new CliDashboard([headerCard], {
       stdout: mockStdout,
       refreshIntervalMs: 50,
     });

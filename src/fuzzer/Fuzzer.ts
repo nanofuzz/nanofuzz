@@ -31,6 +31,7 @@ import {
   CurrentRunStats,
 } from "./Types";
 import { MeasureFactory } from "./measures/MeasureFactory";
+import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
@@ -57,6 +58,7 @@ export class Tester {
   protected _fnName: string; // function name
   protected _leaderboard = new Leaderboard<InputAndSource>(); // top test results, according to measures
   protected _measures; // set of measures for executions
+  protected _covMeasure?: CoverageMeasure;
   protected _allInputs: Map<string, unknown> = new Map(); // language-specific dupe check for input generation
   protected _state: "init" | "ready" | "running" | "paused" | "crashed" =
     "init"; // tester state
@@ -165,6 +167,9 @@ export class Tester {
       this._options.measures;
     this._measures = MeasureFactory(this._program.lang).filter((m) =>
       m.name in optMeasures ? optMeasures[m.name].enabled : false
+    );
+    this._covMeasure = this._measures.find(
+      (m): m is CoverageMeasure => m instanceof CoverageMeasure
     );
 
     // Initialize results
@@ -1079,6 +1084,7 @@ export class Tester {
           pct: typeof stopCondition === "number" ? stopCondition : 100,
           stillInjecting,
           isCancelled: Boolean(cancelFn && cancelFn()),
+          coverage: this._covMeasure?.getBranchCoverageSummary(),
         });
 
         const provenance =

@@ -47,6 +47,7 @@ import {
   RunnerResult,
 } from "./runners/AbstractRunner";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
+import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { CompilerStaleness } from "./compilers/Types";
 import { FuzzExecutor, FuzzWorkerContext } from "./FuzzExecutor";
 import { FuzzStats } from "./FuzzStats";
@@ -69,6 +70,7 @@ export class FuzzerV3 {
   protected _transformers: FunctionRef[] = [];
   protected _userGenerators: FunctionRef[] = [];
   protected _measures: AbstractMeasure[];
+  protected _covMeasure?: CoverageMeasure;
   protected _leaderboard = new Leaderboard<InputAndSource>();
   protected _allInputs: Map<string, unknown> = new Map();
   protected _state: "init" | "ready" | "running" | "paused" | "crashed" =
@@ -162,6 +164,9 @@ export class FuzzerV3 {
       this._options.measures;
     this._measures = MeasureFactory(this._program.lang).filter((m) =>
       m.name in optMeasures ? optMeasures[m.name].enabled : false
+    );
+    this._covMeasure = this._measures.find(
+      (m): m is CoverageMeasure => m instanceof CoverageMeasure
     );
 
     this._stats = new FuzzStats(
@@ -1168,6 +1173,7 @@ export class FuzzerV3 {
       pct,
       stillInjecting,
       isCancelled: Boolean(cancelFn && cancelFn()),
+      coverage: this._covMeasure?.getBranchCoverageSummary(),
     });
   } // fn: _notify
 

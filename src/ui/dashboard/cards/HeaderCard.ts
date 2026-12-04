@@ -1,94 +1,126 @@
-import type { DashboardState } from "../DashboardState";
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
-import {
-  padEndVisible,
-  renderBoxBottomWithDivider,
-  truncate,
-} from "../CliRenderers";
+import { padEndVisible, truncate } from "../CliRenderers";
 import { formatCompactCount, formatElapsedClock } from "../Util";
+import { CpuSampler } from "../../../fuzzer/Util";
+import {
+  CurrentRunStats,
+  FuzzBusyStatusMessage,
+  FuzzOptions,
+} from "../../../fuzzer/Types";
 
 /**
  * Header card implementing the DashboardCard contract.
+ * Self-contained: holds its own metrics, timers, and CPU sampler.
  */
 export class HeaderCard implements DashboardCard {
   public readonly id = "header";
 
-  /**
-   * Checks whether the header card is available to display.
-   *
-   * @param state The current dashboard state
-   * @returns true if the card has data to display
-   */
-  public isAvailable(state: DashboardState): boolean {
-    return isHeaderCardAvailable(state);
+  private _target: string;
+  private _toolName: string;
+  private _toolVersion: string;
+  private _engine: string;
+  private _scheduler: string;
+  private _options: FuzzOptions;
+  private _cpuSampler: CpuSampler;
+  private _stats?: CurrentRunStats;
+  private _pct = 0;
+  private _fallbackStartTime = performance.now();
+
+  public constructor(config: HeaderCardConfig) {
+    this._target = config.target;
+    this._toolName = config.toolName;
+    this._toolVersion = config.toolVersion;
+    this._engine = config.engine;
+    this._scheduler = config.scheduler;
+    this._options = config.options;
+    this._cpuSampler = config.cpuSampler ?? new CpuSampler();
+    this._fallbackStartTime = performance.now();
+  } // fn: constructor
+
+  public isAvailable(): boolean {
+    return Boolean(this._target);
   } // fn: isAvailable
 
-  /**
-   * Extracts the HeaderCard view-model from the shared dashboard state.
-   *
-   * @param state The current dashboard state
-   * @returns The structured HeaderCardModel
-   */
-  public extract(state: DashboardState): HeaderCardModel {
-    return extractHeaderCard(state);
+  public update(msg: FuzzBusyStatusMessage): void {
+    if ("stats" in msg && msg.stats) {
+      this._stats = msg.stats;
+    }
+    if ("pct" in msg && typeof msg.pct === "number") {
+      this._pct = msg.pct;
+    }
+  } // fn: update
+
+  public extract(): HeaderCardModel {
+    const elapsedSec = this._getElapsedSec();
+    const executed = this._getExecutedTests();
+    const rate = elapsedSec > 0 ? Math.round(executed / elapsedSec) : 0;
+    const stopTarget = this._formatStopTarget();
+
+    return {
+      target: this._target,
+      toolName: this._toolName,
+      toolVersion: this._toolVersion,
+      engine: this._engine.toUpperCase(),
+      scheduler: this._scheduler.toUpperCase(),
+      branding: `${this._toolName} v${this._toolVersion} [${this._engine.toUpperCase()}/${this._scheduler.toUpperCase()}]`,
+      elapsedText: formatElapsedClock(elapsedSec),
+      executedTests: executed,
+      execsPerSec: rate,
+      cpuPercent: this._cpuSampler.getCpu(),
+      stopTargetText: stopTarget,
+    };
   } // fn: extract
 
-  /**
-   * Returns the appropriate render function for the card.
-   */
   public get renderer(): CardRenderer<HeaderCardModel> {
     return renderHeaderCardLines;
   } // get: renderer
 
-  /**
-   * Renders the card for the given state and width.
-   *
-   * @param state The shared dashboard state
-   * @param width The target width
-   */
-  public render(state: DashboardState, width: number): string[] {
-    const model = this.extract(state);
+  public render(width: number): string[] {
+    const model = this.extract();
     return this.renderer(model, width);
   } // fn: render
+
+  private _getElapsedSec(): number {
+    const start =
+      this._stats?.timers.startTime && this._stats.timers.startTime > 0
+        ? this._stats.timers.startTime
+        : this._fallbackStartTime;
+    return Math.max(0, (performance.now() - start) / 1000);
+  } // fn: _getElapsedSec
+
+  private _getExecutedTests(): number {
+    if (!this._stats) return 0;
+    return (
+      (this._stats.counters.passedTests ?? 0) +
+      (this._stats.counters.failedTests ?? 0) +
+      (this._stats.counters.erroredTests ?? 0)
+    );
+  } // fn: _getExecutedTests
+
+  private _formatStopTarget(): string {
+    const pctText = `${this._pct.toFixed(1)}%`;
+    const options = this._options;
+
+    const isUnlimitedTests =
+      options.maxTests <= 0 || options.maxTests === Number.MAX_SAFE_INTEGER;
+
+    if (options.suiteTimeout > 0 && isUnlimitedTests) {
+      const sec = Math.round(options.suiteTimeout / 1000);
+      return `Stop at: ${sec}s (${pctText})`;
+    }
+    if (!isUnlimitedTests) {
+      return `Stop at: ${formatCompactCount(options.maxTests)} tests (${pctText})`;
+    }
+    if (options.suiteTimeout > 0) {
+      const sec = Math.round(options.suiteTimeout / 1000);
+      return `Stop at: ${sec}s (${pctText})`;
+    }
+    if (options.maxFailures > 0) {
+      return `Stop at: ${options.maxFailures} failures (${pctText})`;
+    }
+    return `Stop at: limit (${pctText})`;
+  } // fn: _formatStopTarget
 } // class: HeaderCard
-
-/**
- * Checks whether the header card is available to display.
- * The header card is always available once testing has started.
- *
- * @param state The current dashboard state
- * @returns true if the card has data to display
- */
-export function isHeaderCardAvailable(state: DashboardState): boolean {
-  return Boolean(state.target);
-} // fn: isHeaderCardAvailable
-
-/**
- * Extracts the HeaderCard view-model from the shared dashboard state.
- *
- * @param state The current dashboard state
- * @returns The structured HeaderCardModel
- */
-export function extractHeaderCard(state: DashboardState): HeaderCardModel {
-  const elapsedSec = state.elapsedSec;
-  const executed = state.executedTests;
-  const rate = elapsedSec > 0 ? Math.round(executed / elapsedSec) : 0;
-  const stopTarget = formatStopTarget(state);
-
-  return {
-    target: state.target,
-    toolName: state.toolName,
-    toolVersion: state.toolVersion,
-    engine: state.engine.toUpperCase(),
-    scheduler: state.scheduler.toUpperCase(),
-    branding: `${state.toolName} v${state.toolVersion} [${state.engine.toUpperCase()}/${state.scheduler.toUpperCase()}]`,
-    elapsedText: formatElapsedClock(elapsedSec),
-    executedTests: executed,
-    execsPerSec: rate,
-    cpuPercent: state.cpuPercent,
-    stopTargetText: stopTarget,
-  };
-} // fn: extractHeaderCard
 
 /**
  * Renders the Header card into terminal box-drawing lines.
@@ -151,47 +183,29 @@ export function renderHeaderCard(
  *
  * @param model The HeaderCard view model
  * @param width Target terminal width
- * @returns Formatted terminal lines including closing border
+ * @returns Formatted terminal lines (top border and content line)
  */
 export function renderHeaderCardLines(
   model: HeaderCardModel,
   width: number
 ): string[] {
-  const { lines, leftWidth, rightWidth } = renderHeaderCard(model, width);
-  lines.push(renderBoxBottomWithDivider(leftWidth, rightWidth));
+  const { lines } = renderHeaderCard(model, width);
   return lines;
 } // fn: renderHeaderCardLines
 
 // ---------------------------------------------------------------------------
-// Helper Functions
-// ---------------------------------------------------------------------------
-
-/**
- * Formats the active stop condition and current completion percentage into a concise string.
- *
- * @param state The current dashboard state
- * @returns Human-readable stop target description, e.g. "Stop at: 100k tests (42.5%)"
- */
-function formatStopTarget(state: DashboardState): string {
-  const pctText = `${state.pct.toFixed(1)}%`;
-  const options = state.options;
-
-  if (options.maxTests > 0) {
-    return `Stop at: ${formatCompactCount(options.maxTests)} tests (${pctText})`;
-  }
-  if (options.suiteTimeout > 0) {
-    const sec = Math.round(options.suiteTimeout / 1000);
-    return `Stop at: ${sec}s (${pctText})`;
-  }
-  if (options.maxFailures > 0) {
-    return `Stop at: ${options.maxFailures} failures (${pctText})`;
-  }
-  return `Stop at: limit (${pctText})`;
-} // fn: formatStopTarget
-
-// ---------------------------------------------------------------------------
 // Type Definitions
 // ---------------------------------------------------------------------------
+
+export type HeaderCardConfig = {
+  target: string;
+  toolName: string;
+  toolVersion: string;
+  engine: string;
+  scheduler: string;
+  options: FuzzOptions;
+  cpuSampler?: CpuSampler;
+};
 
 export type HeaderCardModel = {
   target: string;
