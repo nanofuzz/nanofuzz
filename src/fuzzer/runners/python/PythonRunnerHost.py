@@ -1,5 +1,22 @@
 # autopep8: off
 import sys
+
+# Temporarily isolate sys.path during host startup so host dependencies
+# (logging, asyncio, coverage, etc.) resolve from standard library / site-packages
+# rather than being shadowed by user project files (e.g. a user logging.py in PYTHONPATH).
+_bootstrap_orig_sys_path = list(sys.path)
+_base_p = sys.base_prefix.replace("\\", "/").rstrip("/").lower()
+_pref_p = sys.prefix.replace("\\", "/").rstrip("/").lower()
+_script_dir = sys.path[0] if sys.path else ""
+
+_stdlib_paths = []
+for _p in sys.path[1:]:
+    _norm_p = _p.replace("\\", "/").rstrip("/").lower()
+    if _p and (_norm_p.startswith(_base_p) or _norm_p.startswith(_pref_p)):
+        _stdlib_paths.append(_p)
+
+sys.path = ([_script_dir] if _script_dir else []) + _stdlib_paths
+
 from typing import Any, Literal, List, Tuple, Union, TypedDict, NotRequired, Optional, cast
 import signal
 
@@ -93,6 +110,11 @@ finally:
     # Remove _VENDOR_DIR from sys.path so PUT (Program Under Test) cannot import from it
     sys.path = [p for p in sys.path if os.path.realpath(
         p) != os.path.realpath(_VENDOR_DIR)]
+
+# Restore original user sys.path (including PYTHONPATH entries) now that host dependencies are loaded
+_clean_user_paths = [p for p in _bootstrap_orig_sys_path if os.path.realpath(
+    p) != os.path.realpath(_VENDOR_DIR)]
+sys.path = _clean_user_paths
 
 _NANOFUZZ_VENDOR_MODULE_NAMES = set(sys.modules.keys()) - _sys_modules_before
 
@@ -308,43 +330,67 @@ def call_with_timeout(fn: Any, args: List[Any], timeout_ms: int) -> Any:
         timer.cancel()
 
 
-def loadPythonFn(filename: str, modulename: str, fn: str) -> Tuple[Union[RunnerErrorResult, None], Any]:
-    rootDir = os.path.dirname(filename)
-    curr = os.path.abspath(rootDir)
-    while curr:
-        if curr not in sys.path:
-            sys.path.insert(0, curr)
-        parent = os.path.dirname(curr)
-        if parent == curr:
-            break
-        curr = parent
+def is_module_of_package(filename: str, modulename: str) -> bool:
+    """
+    Returns True if `filename`'s module name, `modulename`, has a package in it
+    (e.g., `mypkg.target`), rather than being the file's name alone (e.g.,
+    `target` for `target.py`). See PythonModule.ts.
+    """
+    return modulename != os.path.splitext(os.path.basename(filename))[0]
 
-    spec = importlib.util.spec_from_file_location(modulename, filename)
+
+class PutLoadHostError(Exception):
+    """The host cannot load the PUT's module (as opposed to the PUT failing)"""
+
+
+def load_module_from_file(filename: str, modulename: str) -> Any:
+    """
+    Loads `filename` directly from the file, as module `modulename`, or under
+    another name if that one is taken (e.g., `logging` for a `logging.py`)
+    """
+    load_modulename = (
+        f"_nanofuzz_put_{modulename}"
+        if (hasattr(sys, "stdlib_module_names") and modulename in sys.stdlib_module_names) or modulename in sys.modules
+        else modulename
+    )
+    spec = importlib.util.spec_from_file_location(load_modulename, filename)
     if spec is None:
+        raise PutLoadHostError(f"Could not import python module: {filename}")
+    if spec.loader is None:
+        raise PutLoadHostError(f"Could not load python module: {filename}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[load_modulename] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def loadPythonFn(filename: str, modulename: str, fn: str) -> Tuple[Union[RunnerErrorResult, None], Any]:
+    try:
+        with redirect_stdout(io.StringIO()):
+            with isolate_put_environment():
+                if is_module_of_package(filename, modulename):
+                    module = importlib.import_module(modulename)
+                else:
+                    module = load_module_from_file(filename, modulename)
+        target = getattr(module, fn)
+        if not callable(target):
+            return (RunnerErrorResult(
+                tag="error",
+                name="PythonRunnerHostError",
+                message=f"'{fn}' is not callable in {filename}",
+                source="host",
+                seq=-1
+            ), None)
+        return (None, target)
+    except PutLoadHostError as e:
         return (RunnerErrorResult(
             tag="error",
             name="PythonRunnerHostError",
-            message=f"Could not import python module: {filename}",
+            message=str(e),
             source="host",
             seq=-1
         ), None)
-    module = importlib.util.module_from_spec(spec)
-
-    try:
-        sys.modules[modulename] = module
-        with redirect_stdout(io.StringIO()) as f:
-            if spec.loader is None:
-                return (RunnerErrorResult(
-                    tag="error",
-                    name="PythonRunnerHostError",
-                    message=f"Could not load python module: {filename}",
-                    source="host",
-                    seq=-1
-                ), None)
-            with isolate_put_environment():
-                spec.loader.exec_module(module)
-        return (None, getattr(module, fn))
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         return (RunnerErrorResult(
             tag="error",
             name="PythonPutLoadError",
@@ -627,7 +673,8 @@ def is_under(root: str, path: str) -> bool:
 def program_files(
     filename: str,
     coverage_scope: str = "project",
-    direct_packages: Optional[List[str]] = None
+    direct_packages: Optional[List[str]] = None,
+    source_root: Optional[str] = None,
 ) -> List[str]:
     """
     Returns the files the program under test is made of based on three groups:
@@ -643,7 +690,20 @@ def program_files(
         raise ValueError(
             f"Invalid coverage_scope '{coverage_scope}'. Allowed values: {VALID_COVERAGE_SCOPES}"
         )
-    root = os.path.dirname(filename)
+    root = os.path.realpath(source_root) if source_root else os.path.dirname(filename)
+
+    # Explicit file whitelist override (e.g. CLI or benchmark harness targeting a specific PUT file)
+    include_env = os.environ.get("NANOFUZZ_COVERAGE_INCLUDE_FILES")
+    if include_env:
+        raw_includes = json.loads(include_env)
+        target_files = [
+            os.path.realpath(f) if os.path.isabs(f) else os.path.realpath(os.path.join(root, f))
+            for f in raw_includes
+        ]
+        existing_targets = [f for f in target_files if os.path.exists(f)]
+        if existing_targets:
+            return sorted(existing_targets)
+
     stdlib_path = os.path.normcase(
         os.path.realpath(sysconfig.get_path("stdlib")))
 
@@ -677,7 +737,7 @@ def program_files(
             continue
 
         # Group A: Local project files
-        if is_under(root, modfile):
+        if not is_site_pkg and is_under(root, modfile):
             files.add(modfile)
             continue
 
@@ -700,20 +760,17 @@ def program_files(
     return sorted(files)
 
 
-def transform_arg(val: Any, hint: Any) -> Any:
+def transform_arg(val: Any, hint: Any, arg_index: int = 0) -> Any:
     if isinstance(val, dict) and val.get("__nanofuzz_type") == "prng":
         raw_seed = val.get("seed")
-        seed = raw_seed if isinstance(raw_seed, (int, float, str, bytes, bytearray)) else (
-            str(raw_seed) if raw_seed is not None else None)
-        return random.Random(seed).random if seed is not None else random.random
+        if raw_seed is not None and (not isinstance(raw_seed, str) or len(raw_seed) > 0):
+            seed = raw_seed if isinstance(
+                raw_seed, (int, float, str, bytes, bytearray)) else str(raw_seed)
+            return random.Random(seed).random
+        return random.random
 
     if val is None:
         return None
-
-    if hint == "prng":
-        seed = val if isinstance(val, (int, float, str, bytes, bytearray)) else (
-            str(val) if val is not None else None)
-        return random.Random(seed).random if seed is not None else random.random
 
     if hint == "uuid":
         if isinstance(val, str):
@@ -887,6 +944,11 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
 
     timeout_ms = input.get("timeout", 0)
 
+    # Propagate dynamic environment variables (e.g. NANOFUZZ_PROVENANCE)
+    extra_env = input.get("env")
+    if extra_env and isinstance(extra_env, dict):
+        os.environ.update(extra_env)
+
     if coverage_enabled:
         cov.get_data().erase()
         if not _tracer_running:
@@ -898,35 +960,42 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             _tracer_running = False
 
     error = None
+    error_name = "PythonPutError"
     skip = None
     is_timeout = False
     value = None
 
     args = list(input["args"])
     type_hints = input.get("typeHints", [])
-    for i in range(len(args)):
-        hint = type_hints[i] if i < len(type_hints) else None
-        args[i] = transform_arg(args[i], hint)
-
     try:
-        with redirect_stdout(io.StringIO()) as f:
-            with isolate_put_environment():
-                # If fn is a Hypothesis-wrapped test, bypass Hypothesis
-                # and call the original underlying function
-                if hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test'):
-                    # Unwrap Hypothesis test function
-                    value = call_with_timeout(
-                        fn.hypothesis.inner_test, args, timeout_ms)
-                else:
-                    # Not Hypothesis; call directly
-                    value = call_with_timeout(fn, args, timeout_ms)
-    except PutTimeoutException:
-        is_timeout = True
+        for i in range(len(args)):
+            hint = type_hints[i] if i < len(type_hints) else None
+            args[i] = transform_arg(args[i], hint, i)
     except Exception as e:
-        if e.__class__.__name__ == "UnsatisfiedAssumption":
-            skip = e
-        else:
-            error = e
+        error = e
+        error_name = "ArgumentError"
+
+    if error is None:
+        try:
+            with redirect_stdout(io.StringIO()) as f:
+                with isolate_put_environment():
+                    # If fn is a Hypothesis-wrapped test, bypass Hypothesis
+                    # and call the original underlying function
+                    if hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test'):
+                        # Unwrap Hypothesis test function
+                        value = call_with_timeout(
+                            fn.hypothesis.inner_test, args, timeout_ms)
+                    else:
+                        # Not Hypothesis; call directly
+                        value = call_with_timeout(fn, args, timeout_ms)
+        except PutTimeoutException:
+            is_timeout = True
+        except Exception as e:
+            if e.__class__.__name__ == "UnsatisfiedAssumption":
+                skip = e
+            else:
+                error = e
+                error_name = "PythonPutError"
 
     validator_results = {}
     req_validators = input.get("validators")
@@ -1047,7 +1116,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
     if error is not None:
         res_err: RunnerErrorResult = {
             "tag": "error",
-            "name": "PythonPutError",
+            "name": error_name,
             "message": str(error),
             "source": "put",
             "stack": "".join(traceback.format_exception(error)),
@@ -1078,8 +1147,32 @@ def put_result(result: RunnerResult) -> None:
 
 
 def send_msg(data: Union[RunnerResult, str, dict[str, Any]]) -> None:
-    msg = cast(bytes, msgpack.packb(
-        data, default=default_serializer, use_bin_type=True))
+    try:
+        msg = cast(bytes, msgpack.packb(
+            data, default=default_serializer, use_bin_type=True))
+    except Exception as e:
+        seq = -1
+        if isinstance(data, dict):
+            seq = data.get("seq", -1)
+        err_res: RunnerErrorResult = {
+            "tag": "error",
+            "name": type(e).__name__,
+            "message": f"Serialization failure: {str(e)}",
+            "source": "host",
+            "stack": traceback.format_exc(),
+            "seq": seq,
+        }
+        try:
+            msg = cast(bytes, msgpack.packb(
+                err_res, default=default_serializer, use_bin_type=True))
+        except Exception:
+            msg = cast(bytes, msgpack.packb({
+                "tag": "error",
+                "name": "SerializationError",
+                "message": "Critical serialization failure",
+                "source": "host",
+                "seq": seq,
+            }, default=default_serializer, use_bin_type=True))
     logging.debug(f"[{pid}]  - Writing {len(msg)} bytes")
     real_stdout.write(struct.pack('>I', len(msg)))  # payload size
     real_stdout.write(msg)  # payload
@@ -1089,7 +1182,7 @@ def send_msg(data: Union[RunnerResult, str, dict[str, Any]]) -> None:
 if __name__ == "__main__":
     if len(sys.argv) < 4:
         print(
-            "Usage: python PythonRunnerHost.py <filename.py> <module_name> <function_name> [coverage_scope] [direct_packages]")
+            "Usage: python PythonRunnerHost.py <filename.py> <module_name> <function_name> [coverage_scope] [direct_packages] [collect_static] [source_root]")
         sys.exit(2)
 
     # Arguments for loading the function
@@ -1117,6 +1210,14 @@ if __name__ == "__main__":
             direct_packages = []
 
         collect_static_arg = sys.argv[6] if len(sys.argv) > 6 else ""
+        if len(sys.argv) > 7:
+            source_root = sys.argv[7]
+        elif not is_module_of_package(filename, modulename):
+            source_root = os.path.dirname(filename)
+        else:
+            raise ValueError(
+                f"Missing source_root for '{modulename}', a module of a package"
+            )
         is_respawn = collect_static_arg.lower() == "respawn"
         collect_static = (
             collect_static_arg.lower() == "true"
@@ -1124,23 +1225,22 @@ if __name__ == "__main__":
             else ("static" in coverage_scope and not is_respawn)
         )
 
-        pgm_files = program_files(filename, coverage_scope, direct_packages)
+        pgm_files = program_files(
+            filename, coverage_scope, direct_packages, source_root)
 
         # One in-memory coverage instance for the whole run.
         cov = coverage.Coverage(include=pgm_files, branch=True, data_file=None)
+
+        # The PUT's (Program Under Test) source root goes first on sys.path
+        # (see PythonModule.ts)
+        if sys.path[0] != source_root:
+            sys.path.insert(0, source_root)
 
         if is_respawn:
             # Respawn: do NOT run init_cov tracer, and skip static_coverage_all AST analysis
             logging.debug(
                 f"[{pid}] Loading function '{fnname}' in {filename} (respawn)")
             [loadError, fn] = loadPythonFn(filename, modulename, fnname)
-            if (loadError is not None):
-                logging.debug(f"[{pid}]  - Unable to load")
-            else:
-                logging.debug(f"[{pid}]  - Loaded function")
-
-            covInfo = {}
-            initialCoverage = {}
         elif collect_static:
             # Start temporary coverage tracer before loading module so static coverage is captured.
             init_cov = coverage.Coverage(branch=True, data_file=None)
@@ -1150,15 +1250,30 @@ if __name__ == "__main__":
             # or a callable function
             logging.debug(f"[{pid}] Loading function '{fnname}' in {filename}")
             [loadError, fn] = loadPythonFn(filename, modulename, fnname)
-            if (loadError is not None):
-                logging.debug(f"[{pid}]  - Unable to load")
-            else:
-                logging.debug(f"[{pid}]  - Loaded function")
-
             init_cov.stop()
+        else:
+            # Load function without enabling coverage tracer at startup
+            logging.debug(f"[{pid}] Loading function '{fnname}' in {filename}")
+            [loadError, fn] = loadPythonFn(filename, modulename, fnname)
 
+        if loadError is not None:
+            logging.debug(f"[{pid}]  - Unable to load: {loadError}")
+            _startup_hb.stop()
+            send_msg(loadError)
+            try:
+                sys.stdin.buffer.read()
+            except Exception:
+                pass
+            sys.exit(0)
+
+        logging.debug(f"[{pid}]  - Loaded function")
+
+        if is_respawn:
+            covInfo = {}
+            initialCoverage = {}
+        elif collect_static:
             pgm_files = program_files(
-                filename, coverage_scope, direct_packages)
+                filename, coverage_scope, direct_packages, source_root)
             cov = coverage.Coverage(
                 include=pgm_files, branch=True, data_file=None)
 
@@ -1178,17 +1293,9 @@ if __name__ == "__main__":
                     info["arcs"] = arcs
                 initialCoverage[file] = info
         else:
-            # Load function without enabling coverage tracer at startup
-            logging.debug(f"[{pid}] Loading function '{fnname}' in {filename}")
-            [loadError, fn] = loadPythonFn(filename, modulename, fnname)
-            if (loadError is not None):
-                logging.debug(f"[{pid}]  - Unable to load")
-            else:
-                logging.debug(f"[{pid}]  - Loaded function")
-
             # Re-query program_files now that imports are loaded
             pgm_files = program_files(
-                filename, coverage_scope, direct_packages)
+                filename, coverage_scope, direct_packages, source_root)
             cov = coverage.Coverage(
                 include=pgm_files, branch=True, data_file=None)
 
@@ -1215,6 +1322,22 @@ if __name__ == "__main__":
         cov.stop()
         cov.get_data().erase()
         logging.debug(f"[{pid}] Pre-warmed coverage tracer")
+    except Exception as e:
+        _startup_hb.stop()
+        err_res: RunnerErrorResult = {
+            "tag": "error",
+            "name": "PythonRunnerHostError",
+            "message": str(e),
+            "source": "host",
+            "stack": traceback.format_exc(),
+            "seq": -1
+        }
+        send_msg(err_res)
+        try:
+            sys.stdin.buffer.read()
+        except Exception:
+            pass
+        sys.exit(0)
     finally:
         _startup_hb.stop()
 
@@ -1230,9 +1353,5 @@ if __name__ == "__main__":
     # Start the run loop
     while True:
         logging.debug(f"[{pid}] Top of main loop")
-        if (loadError == None):
-            put_result(run_put(get_inputs(), filename, fnname, fn,
-                       cov, covInfo, pgm_files))  # Call the put
-        else:
-            get_inputs()
-            put_result(loadError)  # Return the load error
+        put_result(run_put(get_inputs(), filename, fnname, fn,
+                   cov, covInfo, pgm_files))  # Call the put

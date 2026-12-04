@@ -496,10 +496,27 @@ export class CoverageMeasure extends AbstractMeasure {
     // 3. Format per-file stats and summary totals
     const coverageSummary = finalMap.getCoverageSummary();
     const files: CodeCoverageFileStats[] = finalMap.files().map((filePath) => {
-      const fileSummary = finalMap.fileCoverageFor(filePath).toSummary();
-      const fileMap = createFileCoverage(
-        structuredClone(finalMap.fileCoverageFor(filePath).data)
-      );
+      const fileCov = finalMap.fileCoverageFor(filePath);
+      const fileSummary = fileCov.toSummary();
+      const raw = fileCov.data;
+      const data: FileCoverageData =
+        typeof raw === "object" && raw !== null && "data" in raw && isFileCoverageData(raw.data)
+          ? raw.data
+          : isFileCoverageData(raw)
+            ? raw
+            : createFileCoverage(filePath).data;
+
+      // Shallow copy the maps so deleting unhit entries doesn't mutate shared template,
+      // while all Range objects ({start, end, line, col}) are preserved BY REFERENCE without structuredClone!
+      const fileMap = createFileCoverage({
+        path: filePath,
+        statementMap: Object.assign({}, data.statementMap),
+        fnMap: Object.assign({}, data.fnMap),
+        branchMap: Object.assign({}, data.branchMap),
+        s: Object.assign({}, data.s),
+        f: Object.assign({}, data.f),
+        b: Object.assign({}, data.b),
+      });
 
       // Omit functions and branches with no hits
       for (const k of Object.keys(fileMap.f)) {
@@ -1146,11 +1163,15 @@ export class CoverageMeasure extends AbstractMeasure {
 
   protected _snapshot(): CoverageMapData {
     if (this._coverageData) {
-      return structuredClone(this._coverageData);
+      const snapshot: CoverageMapData = {};
+      for (const [k, v] of Object.entries(this._coverageData)) {
+        snapshot[k] = CoverageMeasure.file_snapshot(v);
+      }
+      return snapshot;
     }
     const snapshot: CoverageMapData = {};
     for (const entry of this._files.values()) {
-      snapshot[entry.path] = structuredClone(entry.template);
+      snapshot[entry.path] = this._createEmptyFileCoverage(entry);
     }
     return snapshot;
   } // fn: _snapshot
@@ -1416,6 +1437,10 @@ export function isRecordOfFileCoverageData(
 ): val is Record<string, FileCoverageData> {
   return typeof val === "object" && val !== null;
 } // fn: isRecordOfFileCoverageData
+
+function isFileCoverageData(obj: unknown): obj is FileCoverageData {
+  return typeof obj === "object" && obj !== null && "statementMap" in obj;
+} // fn: isFileCoverageData
 
 /**
  * Summary of uncovered and partially covered lines across files.

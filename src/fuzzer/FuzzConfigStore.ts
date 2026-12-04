@@ -92,7 +92,7 @@ export class FuzzConfigStore {
     return {
       argDefaults: ArgDef.getDefaultOptions(),
       maxTests: Config.get("nanofuzz.fuzzer.maxTests", 1000),
-      fnTimeout: Config.get("nanofuzz.fuzzer.fnTimeout", 100),
+      fnTimeout: Config.get("nanofuzz.fuzzer.fnTimeout", 500),
       suiteTimeout: Config.get("nanofuzz.fuzzer.suiteTimeout", 3000),
       maxDupeInputs: Config.get("nanofuzz.fuzzer.maxDupeInputs", 500),
       maxFailures: Config.get("nanofuzz.fuzzer.maxFailures", 0),
@@ -474,11 +474,18 @@ export class FuzzConfigStore {
    * Loads and upgrades the FuzzTests configuration for an entire source module.
    *
    * @param sourcePath Path to the source file
+   * @param explicitConfigFile Optional explicit path to configuration file
    * @returns FuzzTests structure
    */
-  public static loadForModule(sourcePath: string): FuzzTests {
-    FuzzConfigStore.migrateLegacyNanoFile(sourcePath);
-    const jsonFile = FuzzConfigStore.getNanoFilename(sourcePath);
+  public static loadForModule(
+    sourcePath: string,
+    explicitConfigFile?: string
+  ): FuzzTests {
+    if (!explicitConfigFile) {
+      FuzzConfigStore.migrateLegacyNanoFile(sourcePath);
+    }
+    const jsonFile =
+      explicitConfigFile ?? FuzzConfigStore.getNanoFilename(sourcePath);
 
     if (!fs.existsSync(jsonFile)) {
       return FuzzConfigStore.createEmptyFuzzTests();
@@ -499,27 +506,38 @@ export class FuzzConfigStore {
    * @param sourcePath Path to the source file
    * @param fnName Name of the function
    * @param defaultOptions Optional default options to use if function is not yet configured
+   * @param normalizeOptions Whether to normalize options with defaults (default: true)
+   * @param explicitConfigFile Optional explicit path to configuration file
    * @returns FuzzTestsFunction configuration
    */
   public static loadForFunction(
     sourcePath: string,
     fnName: string,
-    defaultOptions?: Partial<FuzzOptions>
+    defaultOptions?: Partial<FuzzOptions>,
+    normalizeOptions: boolean = true,
+    explicitConfigFile?: string
   ): FuzzTestsFunction {
-    const moduleSet = FuzzConfigStore.loadForModule(sourcePath);
+    const moduleSet = FuzzConfigStore.loadForModule(
+      sourcePath,
+      explicitConfigFile
+    );
 
-    if (fnName in moduleSet.functions) {
+    if (Object.hasOwn(moduleSet.functions, fnName)) {
       const fnSet = moduleSet.functions[fnName];
-      if (fnSet.options) {
+      if (fnSet.options && normalizeOptions) {
         fnSet.options = FuzzConfigStore.normalizeFuzzOptions(fnSet.options);
       }
       return fnSet;
     }
 
     return FuzzConfigStore.createDefaultFunctionConfig(fnName, {
-      options: defaultOptions
-        ? FuzzConfigStore.normalizeFuzzOptions(defaultOptions)
-        : FuzzConfigStore.getDefaultFuzzOptions(),
+      options: normalizeOptions
+        ? defaultOptions
+          ? FuzzConfigStore.normalizeFuzzOptions(defaultOptions)
+          : FuzzConfigStore.getDefaultFuzzOptions()
+        : defaultOptions
+          ? cast<FuzzOptions>(defaultOptions)
+          : cast<FuzzOptions>({}),
     });
   } // fn: loadForFunction
 
@@ -699,7 +717,7 @@ export class FuzzConfigStore {
                 max: Number(thisOverride.string.maxStrLen),
               },
               strCharset:
-                thisOverride.string.strCharset === ""
+                (thisOverride.string.strCharset ?? "") === ""
                   ? argDefaults.strCharset
                   : decodeEscapeSequences(thisOverride.string.strCharset),
               strRegex: thisOverride.string.strRegex,

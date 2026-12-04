@@ -227,7 +227,7 @@ export function isFuzzResultTab(obj: unknown): obj is FuzzResultTab {
 /**
  * Fuzzer Options that specify the fuzzing behavior
  */
-export type FuzzOutputResults = "all" | "failures" | "none";
+export type FuzzOutputResults = "all" | "interesting" | "failures" | "none";
 
 /**
  * Engine version for execution: "auto", "v1", "v2", or "v3"
@@ -423,6 +423,7 @@ export type FuzzTestingCompleteMessage = {
   type: "testing-complete";
   cancelled: boolean;
   pct: number;
+  stats?: CurrentRunStats;
 };
 
 /**
@@ -456,24 +457,6 @@ export type FuzzStatusObserver = {
  * Callback called for each test result produced during fuzzing
  */
 export type FuzzResultCallback = (result: FuzzTestResult) => void;
-
-/**
- * Exception class for TypeScript compiler errors
- */
-export type TypescriptCompilerErrorDetails = {
-  inputFile: string;
-  outputFile: string;
-  output?: string[];
-  tscConfigFilename?: string;
-  tscCli: string;
-};
-export class TypescriptCompilerError extends Error {
-  public details: TypescriptCompilerErrorDetails;
-  constructor(message: string, details: TypescriptCompilerErrorDetails) {
-    super(message);
-    this.details = details;
-  }
-}
 
 export { GeneratorExhaustedError } from "./generators/Types";
 

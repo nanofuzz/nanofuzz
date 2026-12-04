@@ -9,13 +9,15 @@ import {
   FunctionRef,
   ProgramLanguage,
 } from "../fuzzer/analysis/Types";
+import { CompanionManager } from "../fuzzer/analysis/CompanionManager";
 import {
-  getTransformers,
-  getUserGenerators,
-  getValidators,
-} from "../fuzzer/analysis/Util";
+  CompilerError,
+  RustCompilerError,
+  JavaCompilerError,
+} from "../fuzzer/compilers/Types";
 import { getIoKey } from "../fuzzer/Util";
 import * as fs from "fs";
+import * as path from "path";
 import { htmlEscape } from "escape-goat";
 import * as telemetry from "../telemetry/Telemetry";
 import {
@@ -339,6 +341,47 @@ export class FuzzPanel {
   } // fn: constructor
 
   /**
+   * Displays pre-computed fuzz test results in this panel.
+   */
+  public async displayResults(
+    results: fuzzer.FuzzTestResults,
+    focusCategory?: fuzzer.FuzzResultCategory | "runInfo"
+  ): Promise<void> {
+    this._results = results;
+    this._errorMessage = undefined;
+    this._errorStack = undefined;
+    this._state = FuzzPanelState.done;
+    this._retestingReason = false;
+
+    if (focusCategory === "runInfo") {
+      this._lastTab = "runInfo";
+    } else if (focusCategory) {
+      this._focusInput = [focusCategory, 0];
+    } else {
+      const firstFailure = results.results?.find(
+        (result) =>
+          result.category === "badValue" ||
+          result.category === "exception" ||
+          result.category === "timeout" ||
+          result.category === "failure" ||
+          result.category === "disagree"
+      );
+      if (firstFailure) {
+        this._focusInput = [firstFailure.category, 0];
+      }
+    }
+
+    this._updateFuzzTests();
+    this._coverageStats = results.stats.measures.CodeCoverageMeasure
+      ? await results.stats.measures.CodeCoverageMeasure()
+      : undefined;
+    this._postToView({ command: "busy.ending" });
+    this._updateHtml();
+    this._focusInput = undefined;
+    this._panel.reveal();
+  } // fn: displayResults()
+
+  /**
    * Returns the state of the FuzzPanel for serialization.
    *
    * @returns the state of the FuzzPanel
@@ -390,15 +433,23 @@ export class FuzzPanel {
       this._errorStack = error.stack ? htmlEscape(error.stack) : undefined;
 
       // Compiler-specific detailed messages
-      if (error instanceof fuzzer.TypescriptCompilerError) {
+      if (error instanceof CompilerError) {
         this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>Source file</strong></p><small><pre style="margin-top:0;">${htmlEscape(error.details.inputFile)}</pre></small>`;
         if (error.details.output && error.details.output.length) {
-          this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>Compiler output</strong></p><small><pre style="margin-top:0;">${error.details.output.map((e) => htmlEscape(e)).join("")}</pre></small>`;
+          this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>Compiler output</strong></p><small><pre style="margin-top:0;">${error.details.output.map((e: string) => htmlEscape(e)).join("")}</pre></small>`;
         }
-        if (error.details.tscConfigFilename) {
-          this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>tscconfig.json</strong></p><small><pre style="margin-top:0;">${error.details.tscConfigFilename}</pre></small>`;
+        if (error.details.configFilename) {
+          const configLabel =
+            error instanceof RustCompilerError
+              ? "Cargo.toml"
+              : error instanceof JavaCompilerError
+                ? path.basename(error.details.configFilename)
+                : "tsconfig.json";
+          this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>${configLabel}</strong></p><small><pre style="margin-top:0;">${htmlEscape(error.details.configFilename)}</pre></small>`;
         }
-        this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>Command line</strong></p><small><pre style="margin-top:0;">${htmlEscape(error.details.tscCli)}</pre></small>`;
+        if (error.details.cli) {
+          this._errorMessage += `<p style="margin-bottom:0.25em;"><strong>Command line</strong></p><small><pre style="margin-top:0;">${htmlEscape(error.details.cli)}</pre></small>`;
+        }
       }
     } else {
       this._errorMessage = "Unknown error";
@@ -494,6 +545,9 @@ export class FuzzPanel {
             await this._doAddTransformerCmd();
             this._doGetValidatorsAndTransformers();
             break;
+          case "transformer.show":
+            await this._doShowTransformerCmd();
+            break;
           case "userGenerator.add":
             await this._doAddUserGeneratorCmd();
             this._doGetValidatorsAndTransformers();
@@ -501,9 +555,9 @@ export class FuzzPanel {
           case "userGenerator.show":
             await this._doShowUserGeneratorCmd();
             break;
+          case "transformer.getList":
           case "userGenerator.getList":
           case "validator.getList":
-          case "transformer.getList":
             this._doGetValidatorsAndTransformers();
             break;
           case "open.source": {
@@ -895,12 +949,16 @@ export class FuzzPanel {
     }
 
     // If a transformer already exists, navigate to it rather than creating a new one
-    const existingTransformers = getTransformers(program, fn);
+    const existingTransformers = CompanionManager.getTransformers(program, fn);
     if (existingTransformers.length > 0) {
       this._fuzzEnv.transformers = existingTransformers;
-      const fnDef = program.functions[existingTransformers[0].name];
+      const targetTrans = existingTransformers[0];
+      const fnDef = program.functions[targetTrans.name];
       if (fnDef) {
         this._navigateToSource(fnDef.getModule(), fnDef.getStartOffset());
+        return;
+      } else if (targetTrans.startOffset !== undefined) {
+        this._navigateToSource(targetTrans.module, targetTrans.startOffset);
         return;
       }
     } else if (this._fuzzEnv.transformers.length > 0) {
@@ -975,6 +1033,47 @@ export class FuzzPanel {
   } // fn: _doAddTransformerCmd()
 
   /**
+   * Navigate to the input transformer in the source code
+   */
+  private async _doShowTransformerCmd() {
+    const fn = this._fuzzEnv.function;
+    const module = this._fuzzEnv.function.getModule();
+    let program: AbstractProgram;
+
+    try {
+      program = ProgramFactory.fromFile(module);
+    } catch (e: unknown) {
+      this._setErrorFromException(e);
+      vscode.window.showErrorMessage(
+        `Unable to show the input transformer. Source file cannot be parsed. ${this._fuzzEnv.function.getModule()}`
+      );
+      return;
+    }
+
+    const existingTransformers = CompanionManager.getTransformers(program, fn);
+    if (existingTransformers.length > 0) {
+      this._fuzzEnv.transformers = existingTransformers;
+      const targetTrans = existingTransformers[0];
+      const fnDef = program.functions[targetTrans.name];
+      if (fnDef) {
+        this._navigateToSource(fnDef.getModule(), fnDef.getStartOffset());
+        return;
+      } else if (targetTrans.startOffset !== undefined) {
+        this._navigateToSource(targetTrans.module, targetTrans.startOffset);
+        return;
+      }
+    } else if (this._fuzzEnv.transformers.length > 0) {
+      const transformer = this._fuzzEnv.transformers[0];
+      this._navigateToSource(transformer.module, transformer.startOffset);
+      return;
+    }
+
+    vscode.window.showInformationMessage(
+      `No input transformer found for '${fn.getName()}'. Click + to create one.`
+    );
+  } // fn: _doShowTransformerCmd()
+
+  /**
    * Add a user-provided input generator code skeleton to the source code
    */
   private async _doAddUserGeneratorCmd() {
@@ -1044,7 +1143,7 @@ export class FuzzPanel {
       // Change focus to the generated user generator
       try {
         const pgm = ProgramFactory.fromFile(module);
-        const userGens = getUserGenerators(pgm, fn);
+        const userGens = CompanionManager.getUserGenerators(pgm, fn);
         const targetGen =
           userGens.find((g) => g.name === userGenName) ?? userGens[0];
         if (targetGen && targetGen.startOffset !== undefined) {
@@ -1091,7 +1190,10 @@ export class FuzzPanel {
       return;
     }
 
-    const existingUserGenerators = getUserGenerators(program, fn);
+    const existingUserGenerators = CompanionManager.getUserGenerators(
+      program,
+      fn
+    );
     if (existingUserGenerators.length > 0) {
       this._fuzzEnv.userGenerators = existingUserGenerators;
       const targetGen = existingUserGenerators[0];
@@ -1141,13 +1243,13 @@ export class FuzzPanel {
     const oldValidatorNames = JSONN.stringify(
       this._fuzzEnv.validators.map((e) => e.name)
     );
-    const newValidators = getValidators(program, fn);
+    const newValidators = CompanionManager.getValidators(program, fn);
     const newValidatorNames = JSONN.stringify(newValidators.map((e) => e.name));
 
     // Only send the validators message if there has been a change
     if (oldValidatorNames !== newValidatorNames) {
       // Update the Fuzzer Environment
-      this._fuzzEnv.validators = getValidators(program, fn);
+      this._fuzzEnv.validators = CompanionManager.getValidators(program, fn);
 
       // Notify webview about the change
       const message: FuzzPanelMessageToWebView = {
@@ -1161,7 +1263,7 @@ export class FuzzPanel {
     const oldTransformerNames = JSONN.stringify(
       this._fuzzEnv.transformers.map((e) => e.name)
     );
-    const newTransformers = getTransformers(program, fn);
+    const newTransformers = CompanionManager.getTransformers(program, fn);
     const newTransformerNames = JSONN.stringify(
       newTransformers.map((e) => e.name)
     );
@@ -1183,7 +1285,7 @@ export class FuzzPanel {
     const oldUserGeneratorNames = JSONN.stringify(
       this._fuzzEnv.userGenerators.map((e) => e.name)
     );
-    const newUserGenerators = getUserGenerators(program, fn);
+    const newUserGenerators = CompanionManager.getUserGenerators(program, fn);
     const newUserGeneratorNames = JSONN.stringify(
       newUserGenerators.map((e) => e.name)
     );
@@ -2047,6 +2149,24 @@ export async function handleFuzzWithValidatorCommand(
 } // fn: handleFuzzWithValidatorCommand()
 
 /**
+ * Opens a panel and optionally displays results that have already been computed.
+ */
+export async function showResultsInFuzzPanel(
+  srcFile: string,
+  fnName: string,
+  results?: fuzzer.FuzzTestResults,
+  focusCategory?: fuzzer.FuzzResultCategory | "runInfo"
+): Promise<FuzzPanel> {
+  const extUri = FuzzPanel.context?.extensionUri ?? vscode.Uri.file(__dirname);
+  const fuzzOptions = results?.env?.options ?? getDefaultFuzzOptions();
+  const panel = FuzzPanel.render(extUri, srcFile, fnName, fuzzOptions);
+  if (results) {
+    await panel.displayResults(results, focusCategory);
+  }
+  return panel;
+} // fn: showResultsInFuzzPanel()
+
+/**
  * Finds the function under test (FUT) for a given validator function.
  *
  * @param validator The validator function
@@ -2367,7 +2487,16 @@ export const toolName = Config.get("nanofuzz.name", "NaNofuzz");
 /**
  * Languages supported by this module
  */
-export const languages = ["typescript", "typescriptreact", "python"];
+export const languages = [
+  "typescript",
+  "typescriptreact",
+  "python",
+  "rust",
+  "ocaml",
+  "oxcaml",
+  "java",
+  "go",
+];
 
 /**
  * The Fuzzer State Version we currently support.
@@ -2400,6 +2529,7 @@ export type FuzzPanelMessageFromWebView =
         | "validator.add"
         | "validator.getList"
         | "transformer.add"
+        | "transformer.show"
         | "transformer.getList"
         | "userGenerator.add"
         | "userGenerator.show"

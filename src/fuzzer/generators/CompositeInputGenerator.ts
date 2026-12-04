@@ -72,7 +72,26 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   protected _pretransformedInputs: Set<string> = new Set(); // Pre-transformer candidate hashes
   protected _fnTimeout!: number; // Timeout for function/transformer execution
   protected _lastInputSubgenIndex = 0; // Subgen index for last generated input
+  protected _cancelFn?: () => boolean; // Call/run-scoped cancellation or budget expiration check
   public static readonly INJECTED = "injected";
+
+  /**
+   * Sets the call/run-scoped cancellation or budget expiration check.
+   */
+  public set cancelFn(fn: (() => boolean) | undefined) {
+    this._cancelFn = fn;
+  } // setter: cancelFn
+
+  /**
+   * Sets the active worker count and propagates to subgenerators.
+   */
+  public set workerCount(count: number) {
+    for (const subgen of this._subgens) {
+      if ("workerCount" in subgen) {
+        Reflect.set(subgen, "workerCount", count);
+      }
+    }
+  } // setter: workerCount
 
   /**
    * Creates a new composite input generator, which subsumes multiple concrete input
@@ -195,11 +214,9 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   public async waitForNextInput(timeoutMs?: number): Promise<boolean> {
     const startTime = performance.now();
     while (this.nextable() === "soon") {
-      if (timeoutMs !== undefined && timeoutMs > 0) {
-        const elapsed = performance.now() - startTime;
-        if (elapsed >= timeoutMs) {
-          break;
-        }
+      if (this._cancelFn?.()) {
+        this.suppressGenerators();
+        break;
       }
       const pendingSubgens = this._subgens.filter(
         (g, i) => this._activeSubgens[i] && g.nextable() === "soon"
@@ -218,15 +235,35 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           g.waitUntilReady()
         );
 
-        if (remaining !== undefined) {
-          let timerId: NodeJS.Timeout;
-          const timeoutPromise = new Promise<void>((resolve) => {
-            timerId = setTimeout(resolve, remaining);
-          });
-          await Promise.race([...promises, timeoutPromise]);
-          clearTimeout(timerId!);
-        } else {
-          await Promise.race(promises);
+        let cancelInterval: NodeJS.Timeout | undefined;
+        let timerId: NodeJS.Timeout | undefined;
+        const timeoutPromise =
+          remaining !== undefined
+            ? new Promise<void>((resolve) => {
+                timerId = setTimeout(resolve, remaining);
+              })
+            : undefined;
+
+        try {
+          await Promise.race([
+            ...promises,
+            new Promise<void>((resolve) => {
+              cancelInterval = setInterval(() => {
+                if (this._cancelFn?.()) {
+                  resolve();
+                }
+              }, 50);
+            }),
+            ...(timeoutPromise ? [timeoutPromise] : []),
+          ]);
+        } finally {
+          if (cancelInterval !== undefined) clearInterval(cancelInterval);
+          if (timerId !== undefined) clearTimeout(timerId);
+        }
+
+        if (this._cancelFn?.()) {
+          this.suppressGenerators();
+          break;
         }
       } else {
         break;
@@ -281,12 +318,17 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     }
 
     while (this._permitSubgens || this._hasPrioritySubgen()) {
+      if (!this._hasPrioritySubgen() && this._cancelFn?.()) {
+        this.suppressGenerators();
+        throw new GeneratorExhaustedError();
+      }
+
       if (this.nextable() !== "now" && this.nextable() !== "now!") {
         throw new GeneratorExhaustedError();
       }
       const { candidate, genCost } = this._generateCandidate();
 
-      // Injected inputs from HumanInputGenerator bpass the dupe check
+      // Injected inputs from SeedInputGenerator bypass the dupe check
       if (candidate.injected) {
         return this._acceptCandidate(candidate);
       }
@@ -317,6 +359,11 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     }
 
     while (this._permitSubgens || this._hasPrioritySubgen()) {
+      if (!this._hasPrioritySubgen() && this._cancelFn?.()) {
+        this.suppressGenerators();
+        throw new GeneratorExhaustedError();
+      }
+
       if (this.nextable() === "soon") {
         const ready = await this.waitForNextInput();
         if (!ready) {
@@ -334,7 +381,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         selectedSubgen,
       } = this._generateCandidate();
 
-      // Injected inputs from HumanInputGenerator are always processed and never dupe-skipped or transformed
+      // Injected inputs from SeedInputGenerator are always processed and never dupe-skipped or transformed
       if (untransformedCandidate.injected) {
         return this._acceptCandidate(untransformedCandidate);
       }
@@ -801,10 +848,9 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
    */
   public override onRunStart(
     gen: boolean,
-    injectedInputs: (FuzzPinnedTest | Omit<InputAndSource, "tick">)[] = [],
-    transformRunner?: AbstractRunner,
-    fnTimeout: number = 0,
-    maxDupeInputs: number = 0,
+    injectedInputs: (FuzzPinnedTest | Omit<InputAndSource, "tick">)[],
+    transformRunner: AbstractRunner | undefined,
+    fuzzOptions: FuzzOptions,
     userGenRunner?: AbstractRunner
   ): void {
     this._dupesSequential = 0;
@@ -818,8 +864,8 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       this._transformerName = newTransformerName;
     }
     this._transformRunner = transformRunner;
-    this._fnTimeout = fnTimeout;
-    this._maxDupeInputs = maxDupeInputs;
+    this._fnTimeout = fuzzOptions.fnTimeout;
+    this._maxDupeInputs = fuzzOptions.maxDupeInputs;
 
     this._loadConfig();
     this._scheduler.onRunStart();
@@ -829,8 +875,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         gen && this._activeSubgens[subgen],
         injectedInputs,
         transformRunner,
-        fnTimeout,
-        maxDupeInputs,
+        fuzzOptions,
         userGenRunner
       );
     }

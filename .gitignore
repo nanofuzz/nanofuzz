@@ -22,8 +22,9 @@ pids
 lib-cov
 
 # Coverage directory used by tools like istanbul
-coverage
+/coverage
 *.lcov
+!packages/runtime/go/coverage/
 
 # nyc test coverage
 .nyc_output
@@ -129,3 +130,26 @@ __pycache__/
 
 # CPU profiler output
 *.cpuprofile
+
+# OCaml switch
+_opam/
+
+# OCaml / Dune build output
+_build/
+*.install
+.merlin
+*.cmi
+*.cmo
+*.cmx
+*.cma
+*.cmxa
+*.cmxs
+*.o
+*.a
+
+
+# Benchmark and local scripts
+run_pbt_benchmark.py
+run_pbt_comparison.py
+run_transformer_benchmark.py
+slow.py

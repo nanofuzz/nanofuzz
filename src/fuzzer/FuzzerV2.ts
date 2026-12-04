@@ -28,16 +28,17 @@ import {
   InputAndSource,
   TransformedInputAndSource,
 } from "./Types";
-import {
-  getTransformers,
-  getUserGenerators,
-  getValidators,
-  isOptionValid,
-} from "./analysis/Util";
+import { isOptionValid } from "./analysis/Util";
+import { CompanionManager } from "./analysis/CompanionManager";
 import { MeasureFactory } from "./measures/MeasureFactory";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
-import { getIoKey, isError, isSameJudgments } from "./Util";
+import {
+  getIoKey,
+  isError,
+  isSameJudgments,
+  resolveFullProvenance,
+} from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
@@ -72,6 +73,8 @@ export class FuzzerV2 {
   protected _lastCompiler?: ReturnType<
     (typeof CompilerFactory)["fromSourcefile"]
   >;
+  protected _trackProvenance = false;
+  protected _leaderboardProvenance: Map<number, string> = new Map();
 
   // Cooperative Shrink State
   protected _interruptedQueue: TransformedInputAndSource[] = [];
@@ -111,8 +114,8 @@ export class FuzzerV2 {
     }
 
     const fnList = this._program.functions;
-    if (!(this._fnName in fnList)) {
-      if (this._fnName in this._program.functionsNotSupported) {
+    if (!Object.hasOwn(fnList, this._fnName)) {
+      if (Object.hasOwn(this._program.functionsNotSupported, this._fnName)) {
         const reason = this._program.functionsNotSupported[this._fnName].reason;
         throw new Error(
           `Function ${this._fnName} in ${this._module} is not supported for reason: ${reason}`
@@ -124,9 +127,18 @@ export class FuzzerV2 {
     }
     this._function = fnList[this._fnName];
 
-    this._validators = getValidators(this._program, this._function);
-    this._transformers = getTransformers(this._program, this._function);
-    this._userGenerators = getUserGenerators(this._program, this._function);
+    this._validators = CompanionManager.getValidators(
+      this._program,
+      this._function
+    );
+    this._transformers = CompanionManager.getTransformers(
+      this._program,
+      this._function
+    );
+    this._userGenerators = CompanionManager.getUserGenerators(
+      this._program,
+      this._function
+    );
 
     if (!isOptionValid(normalizedOptions)) {
       throw new Error(
@@ -388,6 +400,23 @@ export class FuzzerV2 {
     }
 
     try {
+      this._compositeInputGenerator.cancelFn = () => {
+        if (cancelFn()) return true;
+        if (this._options.suiteTimeout > 0 && this._stats!.startGenTime > 0) {
+          if (
+            performance.now() - this._stats!.startGenTime >=
+            this._options.suiteTimeout
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      this._trackProvenance = Boolean(
+        process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
+      );
+
       while (true) {
         stillInjecting =
           this._stats.currentRun.counters.inputsInjected < injectTests.length;
@@ -444,6 +473,11 @@ export class FuzzerV2 {
                       (performance.now() - this._stats!.startGenTime)
                   )
                 : undefined;
+
+            if (remainingTimeout !== undefined && remainingTimeout <= 0) {
+              continue;
+            }
+
             const waitTimer = setTimeout(() => {
               update({
                 type: "waiting-for-generator",
@@ -517,6 +551,14 @@ export class FuzzerV2 {
           typeof currentStopCondition === "number" ? currentStopCondition : 100;
         this._notify(candidate, currentPct, update, cancelFn, stillInjecting);
 
+        const provenance =
+          this._trackProvenance && candidate
+            ? resolveFullProvenance(
+                candidate.source,
+                this._leaderboardProvenance
+              )
+            : undefined;
+
         // Execute single test pipeline: Run -> Oracles -> Measures -> Feedback
         const execution = await this._executor!.execute(
           candidate,
@@ -525,7 +567,8 @@ export class FuzzerV2 {
           () => {
             return () => !stillInjecting && cancelFn();
           },
-          initMeasTime
+          initMeasTime,
+          provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
         );
 
         if (!execution) {
@@ -535,6 +578,15 @@ export class FuzzerV2 {
         }
 
         const { result, valTime, measureTime } = execution;
+
+        if (
+          this._trackProvenance &&
+          result.interestingReasons &&
+          result.interestingReasons.length > 0 &&
+          provenance
+        ) {
+          this._leaderboardProvenance.set(candidate.tick, provenance);
+        }
 
         // Record stats and outcomes
         this._stats.record(
@@ -604,15 +656,16 @@ export class FuzzerV2 {
     }
 
     const instrumentTime = performance.now();
-    const targetMod = this._lastCompiler
-      ? Instrumenter.prepareInstrumentedTree(
-          mod,
-          this._lastCompiler.getCompiledDependencies(),
-          this._measures,
-          this._lastCompiler.options.tmpDir,
-          update
-        )
-      : mod;
+    const targetMod =
+      this._lastCompiler instanceof CompilerFactory.TypescriptCompiler
+        ? Instrumenter.prepareInstrumentedTree(
+            mod,
+            this._lastCompiler.getCompiledDependencies(),
+            this._measures,
+            this._lastCompiler.options.tmpDir,
+            update
+          )
+        : mod;
     if (this._stats) {
       this._stats.results.stats.timers.instrument =
         performance.now() - instrumentTime;
@@ -653,8 +706,7 @@ export class FuzzerV2 {
       Boolean(mode.gen),
       injectTests,
       transformRunner,
-      this._options.fnTimeout,
-      this._options.maxDupeInputs,
+      this._options,
       userGenRunner
     );
 
@@ -841,8 +893,11 @@ export class FuzzerV2 {
       type: "testing-complete",
       cancelled: cancelFn(),
       pct: 100,
+      stats: this._stats!.currentRun,
     });
 
+    this._leaderboardProvenance.clear();
+    this._trackProvenance = false;
     this._state = "paused";
     return results;
   } // fn: _finalizeRun

@@ -72,7 +72,8 @@ export abstract class AbstractRunner {
   public abstract run(
     inputs: unknown[],
     timeout?: number,
-    validators?: string[]
+    validators?: string[],
+    env?: Record<string, string>
   ): Promise<RunnerResult>;
 
   /**
@@ -217,7 +218,7 @@ export type RunnerResult = {
         message: string;
         stack?: string;
         source?: "put" | "host"; // if the error originated within the put
-        coverageData?: Record<string, number[]>; // lines executed by this call
+        coverageData?: Record<string, number[]>;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
         staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
@@ -225,7 +226,7 @@ export type RunnerResult = {
     | {
         tag: "skip";
         message: string;
-        coverageData?: Record<string, number[]>; // lines executed by this call
+        coverageData?: Record<string, number[]>;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
         staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
@@ -233,7 +234,7 @@ export type RunnerResult = {
     | {
         tag: "value";
         value: unknown;
-        coverageData?: Record<string, number[]>; // lines executed by this call
+        coverageData?: Record<string, number[]>;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
         staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
@@ -249,8 +250,6 @@ export type TypeHint =
   | "float"
   | "int"
   | "default"
-  | "prng"
-  | { kind: "prng"; seed?: string }
   | { kind: "array"; element: TypeHint }
   | { kind: "set"; element: TypeHint; frozenset?: boolean }
   | { kind: "tuple"; elements: TypeHint[] }
@@ -266,6 +265,7 @@ export type RunnerInput = {
   fnName?: string;
   filename?: string;
   validators?: string[];
+  env?: Record<string, string>;
   collect?: {
     coverageData?: true;
     debugData?: true;

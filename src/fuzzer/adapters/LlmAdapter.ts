@@ -2,6 +2,7 @@ import vscode from "vscode";
 import seedrandom from "seedrandom";
 import * as Config from "../../Config";
 import * as JSONN from "../../Jsonn";
+import { isRecord } from "../../Util";
 import * as nodellm from "@node-llm/core";
 import * as telemetry from "../../telemetry/Telemetry";
 import * as zod from "zod/v4";
@@ -18,11 +19,6 @@ import {
 // Default system prompt if none is provided
 const DEFAULT_SYSTEM_PROMPT =
   "You are an experienced software engineer who writes efficient tests that thoroughly evaluate the correctness of programs. You are aware of the important differences between a programming language's various equality operators.";
-
-// Helper function to check if a value is a Record object
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
 
 // Cleans internal JSON schema fields ($schema, $defs, additionalProperties: boolean) that Gemini API rejects
 function cleanJsonSchema(
@@ -347,27 +343,81 @@ export class LlmAdapter {
               );
             }
 
-            const selector: vscode.LanguageModelChatSelector = {};
-            if (cfg.vendor) {
-              selector.vendor = cfg.vendor;
-            }
-            if (modelName) {
-              selector.family = modelName;
-            }
-
-            let models = await vscode.lm.selectChatModels(
-              Object.keys(selector).length > 0 ? selector : undefined
-            );
-            if (!models || models.length === 0) {
-              models = await vscode.lm.selectChatModels();
-            }
-            if (!models || models.length === 0) {
+            const allModels = await vscode.lm.selectChatModels();
+            if (!allModels || allModels.length === 0) {
               throw new Error(
                 "No Language Models available in VS Code. Ensure a model provider is installed and active in VS Code."
               );
             }
 
-            const model = models[0];
+            // Match strictly against requested vendor and model without silent fallbacks
+            let matched: vscode.LanguageModelChat | undefined;
+            if (modelName) {
+              const mNorm = modelName.toLowerCase().replace(/[^a-z0-9]/g, "");
+              const vNorm = (cfg.vendor || "")
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "");
+
+              matched = allModels.find((m) => {
+                const f = (m.family || "")
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, "");
+                const n = (m.name || "")
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, "");
+                const id = (m.id || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+                const v = (m.vendor || "")
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, "");
+
+                const vendorMatches =
+                  !vNorm ||
+                  v === vNorm ||
+                  v.includes(vNorm) ||
+                  vNorm.includes(v);
+                const modelMatches =
+                  id === mNorm ||
+                  f === mNorm ||
+                  n === mNorm ||
+                  id.includes(mNorm) ||
+                  f.includes(mNorm) ||
+                  n.includes(mNorm);
+                return vendorMatches && modelMatches;
+              });
+
+              if (!matched) {
+                matched = allModels.find((m) => {
+                  const f = (m.family || "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, "");
+                  const n = (m.name || "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, "");
+                  const id = (m.id || "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, "");
+                  return (
+                    id === mNorm ||
+                    f === mNorm ||
+                    n === mNorm ||
+                    id.includes(mNorm) ||
+                    f.includes(mNorm) ||
+                    n.includes(mNorm)
+                  );
+                });
+              }
+            }
+
+            if (!matched) {
+              const available = allModels
+                .map((m) => `${m.vendor}:${m.id}`)
+                .join(", ");
+              throw new Error(
+                `Requested model '${modelName}' (vendor: '${cfg.vendor}') not found in VS Code. Available models: [${available}]. Refusing to substitute an arbitrary fallback.`
+              );
+            }
+
+            const model = matched;
             if (LlmAdapter.isDebugConfigured()) {
               console.log(
                 `[NaNofuzz Copilot AI] Sending query (${model.vendor}/${model.name || model.id || "copilot"}):\n${promptArr.join("\n")}`
@@ -411,8 +461,13 @@ export class LlmAdapter {
               ),
               abandonPromise,
             ]);
-            if (response.stream) {
-              for await (const part of response.stream) {
+            const streamProp = Reflect.get(response, "stream");
+            const streamSource =
+              typeof streamProp === "function"
+                ? Reflect.apply(streamProp, response, [])
+                : streamProp;
+            if (isAsyncIterable(streamSource)) {
+              for await (const part of streamSource) {
                 if (LlmAdapter._abandoned) {
                   throw new LlmAbandonedError();
                 }
@@ -424,19 +479,42 @@ export class LlmAdapter {
                 } else if (part instanceof vscode.LanguageModelTextPart) {
                   text += part.value;
                 } else if (isRecord(part)) {
-                  const partValue = part.value;
-                  if (typeof partValue === "string") {
-                    text += partValue;
+                  if (
+                    "input" in part &&
+                    part.input !== undefined &&
+                    part.input !== null
+                  ) {
+                    text =
+                      typeof part.input === "string"
+                        ? part.input
+                        : JSON.stringify(part.input);
+                  } else if (typeof part.value === "string") {
+                    text += part.value;
                   }
                 }
               }
             }
             if (!text && response.text) {
-              for await (const chunk of response.text) {
-                if (LlmAdapter._abandoned) {
-                  throw new LlmAbandonedError();
+              const textProp = Reflect.get(response, "text");
+              if (typeof textProp === "string") {
+                text += textProp;
+              } else {
+                const textSource =
+                  typeof textProp === "function"
+                    ? await Reflect.apply(textProp, response, [])
+                    : textProp;
+                if (typeof textSource === "string") {
+                  text += textSource;
+                } else if (isAsyncIterable(textSource)) {
+                  for await (const chunk of textSource) {
+                    if (LlmAdapter._abandoned) {
+                      throw new LlmAbandonedError();
+                    }
+                    if (typeof chunk === "string") {
+                      text += chunk;
+                    }
+                  }
                 }
-                text += chunk;
               }
             }
 
@@ -624,10 +702,12 @@ export class LlmAdapter {
     cacheFile: string;
     cacheDelay: string;
   } {
+    const provider = LlmAdapter._getConfigValue<string>("provider", "disabled");
     return {
-      provider: LlmAdapter._getConfigValue("provider", "disabled"),
+      provider,
       modelName: LlmAdapter._getConfigValue("model", ""),
-      vendor: LlmAdapter._getConfigValue("vendor", ""),
+      vendor:
+        provider === "copilot" ? LlmAdapter._getConfigValue("vendor", "") : "",
       apiKey: LlmAdapter._getConfigValue("apiKey", ""),
       endpoint: LlmAdapter._getConfigValue("endpoint", ""),
       requestTimeout: LlmAdapter._getConfigValue<number>(
@@ -790,6 +870,19 @@ export function isAbandonedError(err: unknown): boolean {
   }
   return false;
 } // fn: isAbandonedError
+
+/**
+ * Checks whether an unknown value implements `Symbol.asyncIterator` or `Symbol.iterator`.
+ */
+function isAsyncIterable(val: unknown): val is AsyncIterable<unknown> {
+  if (val === null || val === undefined || typeof val !== "object") {
+    return false;
+  }
+  return (
+    typeof Reflect.get(val, Symbol.asyncIterator) === "function" ||
+    typeof Reflect.get(val, Symbol.iterator) === "function"
+  );
+} // fn: isAsyncIterable
 
 /**
  * Extended request options for Copilot Language Model requests
