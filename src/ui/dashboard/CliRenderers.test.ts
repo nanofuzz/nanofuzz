@@ -1,0 +1,72 @@
+import {
+  HeaderCard,
+  HeaderCardModel,
+  renderHeaderCard,
+  renderHeaderCardLines,
+} from "./cards/HeaderCard";
+import {
+  padEndVisible,
+  renderBoxBottom,
+  renderBoxBottomWithDivider,
+  stripAnsi,
+  truncate,
+  visibleWidth,
+} from "./CliRenderers";
+
+describe("ui/dashboard/CliRenderers", () => {
+  it("renders header card with expected title and metrics", () => {
+    const card: HeaderCardModel = {
+      target: "src/parsers/url.ts::parseUrl",
+      toolName: "NaNofuzz",
+      toolVersion: "0.4.2",
+      engine: "V3",
+      scheduler: "MAB",
+      branding: "NaNofuzz v0.4.2 [V3/MAB]",
+      elapsedText: "00:04:12",
+      executedTests: 98410,
+      execsPerSec: 412,
+      cpuPercent: 84,
+      stopTargetText: "Stop at: 100k tests (98.4%)",
+    };
+
+    const { lines, leftWidth, rightWidth } = renderHeaderCard(card, 90);
+    expect(lines.length).toBe(2);
+
+    // Line 1: Top border with titles
+    expect(lines[0]).toContain("Target: src/parsers/url.ts::parseUrl");
+    expect(lines[0]).toContain("NaNofuzz v0.4.2 [V3/MAB]");
+    expect(lines[0].startsWith("┌─")).toBeTrue();
+    expect(lines[0].endsWith("┐")).toBeTrue();
+
+    // Line 2: Metrics
+    expect(lines[1]).toContain("Elapsed: 00:04:12");
+    expect(lines[1]).toContain("Exec'd: 98,410 (412/sec)");
+    expect(lines[1]).toContain("CPU: 84%");
+    expect(lines[1]).toContain("Stop at: 100k tests (98.4%)");
+    expect(lines[1].startsWith("│ ")).toBeTrue();
+    expect(lines[1].endsWith(" │")).toBeTrue();
+
+    // Bottom border with divider
+    const bottom = renderBoxBottomWithDivider(leftWidth, rightWidth);
+    expect(bottom.startsWith("└")).toBeTrue();
+    expect(bottom).toContain("┴");
+    expect(bottom.endsWith("┘")).toBeTrue();
+
+    const fullLines = renderHeaderCardLines(card, 90);
+    expect(fullLines.length).toBe(3);
+    expect(fullLines[2]).toBe(bottom);
+
+    // HeaderCard instance renderer property
+    const headerInstance = new HeaderCard();
+    expect(headerInstance.renderer).toBe(renderHeaderCardLines);
+  });
+
+  it("handles string width, padding, truncation, and ANSI stripping correctly", () => {
+    expect(stripAnsi("\x1B[32mhello\x1B[0m")).toBe("hello");
+    expect(visibleWidth("\x1B[1mtest\x1B[0m")).toBe(4);
+    expect(visibleWidth("plain text")).toBe(10);
+    expect(padEndVisible("abc", 5)).toBe("abc  ");
+    expect(truncate("hello world", 8)).toBe("hello...");
+    expect(renderBoxBottom(10)).toBe("└────────┘");
+  });
+});

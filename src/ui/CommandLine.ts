@@ -40,6 +40,8 @@ import { InputSchedulerType } from "../fuzzer/schedulers/Types";
 import { FuzzConfigStore } from "../fuzzer/FuzzConfigStore";
 import { ConsoleIsolator } from "./ConsoleIsolator";
 import { runMcpServer, McpServerOptions } from "./McpServer";
+import { CliDashboard } from "./dashboard/CliDashboard";
+import { DashboardState } from "./dashboard/DashboardState";
 import pkg from "../../package.json";
 
 const nanofuzzVersion = process.env.NANOFUZZ_VERSION ?? pkg.version;
@@ -136,6 +138,7 @@ function createProgram(): Commander.Command {
       "failures"
     )
     .option(`--no-progress-bar`, `Disable progress bar`)
+    .option(`--dashboard`, `Show real-time fuzzing dashboard`)
     .option(`--config-file <filename>`, `Path to .json5 config file`)
     .option(`--no-config-file`, `Ignore .nano.json5 config`)
     .option(
@@ -478,7 +481,8 @@ export async function runCliInProcess(
       ? path.resolve(options["outputFile"])
       : undefined;
 
-    const showProgressBar = options["progressBar"] !== false;
+    const useDashboard = Boolean(options["dashboard"]);
+    const showProgressBar = options["progressBar"] !== false && !useDashboard;
 
     // Setup update message handler & the progress bar
     const cpuSampler = new CpuSampler();
@@ -487,6 +491,7 @@ export async function runCliInProcess(
     let flushHeader = () => {};
     let lastWasMilestone = true;
     let lastStats: CurrentRunStats | undefined;
+    let dashboard: CliDashboard | undefined;
     let multiBar: MultiBar | undefined;
     let progressBar: SingleBar | undefined;
     let resultsBar: SingleBar | undefined;
@@ -495,6 +500,10 @@ export async function runCliInProcess(
     let lastFailErrorCount = 0;
 
     restoreCursor = () => {
+      if (dashboard) {
+        dashboard.stop();
+        dashboard = undefined;
+      }
       isolator.asCli(() => {
         if (process.stderr.isTTY) process.stderr.write("\x1B[0m\x1B[?25h");
         if (process.stdout.isTTY) process.stdout.write("\x1B[0m\x1B[?25h");
@@ -503,6 +512,10 @@ export async function runCliInProcess(
     process.on("exit", restoreCursor);
 
     const stopBars = () => {
+      if (dashboard) {
+        dashboard.stop();
+        dashboard = undefined;
+      }
       if (!lastWasMilestone && multiBar) {
         isolator.asCli(() => {
           multiBar?.stop();
@@ -524,6 +537,10 @@ export async function runCliInProcess(
         // ignore
       } else {
         isCancelled = true;
+        if (dashboard) {
+          dashboard.stop();
+          dashboard = undefined;
+        }
         stopBars();
         flushHeader();
         isolator.log("Cancellation requested. Stopping NaNofuzz...");
@@ -537,6 +554,14 @@ export async function runCliInProcess(
 
     const updateFn = (payload: FuzzBusyStatusMessage) => {
       if (isCancelled) return;
+      if (dashboard) {
+        dashboard.update(payload);
+        if (payload.type === "testing-complete") {
+          dashboard.stop();
+          dashboard = undefined;
+        }
+        return;
+      }
       switch (payload.type) {
         case "compiling": {
           stopBars();
@@ -1098,6 +1123,23 @@ export async function runCliInProcess(
         );
       }; // fn: flushHeader
 
+      if (useDashboard) {
+        const toolName = Config.get<string>("nanofuzz.name", "NaNofuzz");
+        const dashState = new DashboardState({
+          target: `${displayPath}::${fnname}`,
+          toolName,
+          toolVersion: nanofuzzVersion,
+          engine,
+          scheduler,
+          options: fuzzer.env.options,
+          cpuSampler,
+        });
+        dashboard = new CliDashboard(dashState, {
+          asCli: (fn) => isolator.asCli(fn),
+        });
+        dashboard.start();
+      }
+
       let results: FuzzTestResults | undefined;
       try {
         results = await fuzzer
@@ -1114,6 +1156,10 @@ export async function runCliInProcess(
             throw e;
           });
       } finally {
+        if (dashboard) {
+          dashboard.stop();
+          dashboard = undefined;
+        }
         flushHeader();
       }
 
