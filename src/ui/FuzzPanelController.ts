@@ -468,7 +468,7 @@ export class FuzzPanel {
    */
   private _postToView(message: FuzzPanelMessageToWebView): void {
     if (!this._isDisposed) {
-      this._panel.webview.postMessage({ jsonn: JSONN.stringify(message) });
+      this._panel.webview.postMessage({ msgpack: JSONN.pack(message) });
     }
   } // fn: _postToView()
 
@@ -480,10 +480,10 @@ export class FuzzPanel {
    */
   private _setWebviewMessageListener(webview: vscode.Webview) {
     webview.onDidReceiveMessage(
-      async (rawMessage: FuzzPanelMessageFromWebView | { jsonn: string }) => {
-        const message: FuzzPanelMessageFromWebView = isJsonnEnvelope(rawMessage)
-          ? JSONN.parse(rawMessage.jsonn)
-          : rawMessage;
+      async (rawMessage: { msgpack: Uint8Array | ArrayBuffer }) => {
+        const message = JSONN.unpack<FuzzPanelMessageFromWebView>(
+          rawMessage.msgpack
+        );
         this._wasShowingCoverage = this._showingCoverage;
         switch (message.command) {
           case "fuzz.run":
@@ -1300,7 +1300,7 @@ export class FuzzPanel {
         command: "userGenerator.list",
         userGenerators: newUserGenerators.map((e) => e.name),
       };
-      this._panel.webview.postMessage(message);
+      this._postToView(message);
     }
   } // fn: _doGetValidatorsAndTransformers()
 
@@ -2390,21 +2390,6 @@ export const normalizeFuzzOptions = (
 ): fuzzer.FuzzOptions => {
   return FuzzConfigStore.normalizeFuzzOptions(options);
 }; // fn: normalizeFuzzOptions()
-
-/**
- * Type guard function that returns true if `obj` is a JSONN envelope
- *
- * @param obj object to check
- * @returns true if `obj` is a JSONN envelope
- */
-function isJsonnEnvelope(obj: unknown): obj is { jsonn: string } {
-  return (
-    typeof obj === "object" &&
-    obj !== null &&
-    "jsonn" in obj &&
-    typeof obj.jsonn === "string"
-  );
-} // fn: isJsonnEnvelope()
 
 /**
  * Initializes the module

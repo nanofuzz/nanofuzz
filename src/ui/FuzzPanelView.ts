@@ -424,9 +424,10 @@ async function main() {
   // Listen for messages from the extension
   window.addEventListener("message", async (event) => {
     const rawData: unknown = event.data;
-    const data: FuzzPanelMessageToWebView = isJsonnEnvelope(rawData)
-      ? JSONN.parse(rawData.jsonn)
-      : event.data;
+    if (!isMessagePackEnvelope(rawData)) {
+      throw new Error("Unsupported extension message envelope");
+    }
+    const data = JSONN.unpack<FuzzPanelMessageToWebView>(rawData.msgpack);
     switch (data.command) {
       case "state.update":
         applyStateUpdate(data.viewState);
@@ -3674,23 +3675,22 @@ function htmlEscape(str: string) {
  * @param message The message to send to the host.
  */
 function postToController(message: FuzzPanelMessageFromWebView): void {
-  vscode.postMessage({ jsonn: JSONN.stringify(message) });
+  vscode.postMessage({ msgpack: JSONN.pack(message) });
 } // fn: postToController()
 
 /**
- * Type guard function that returns true if `obj` is a JSONN envelope
- *
- * @param obj object to check
- * @returns true if `obj` is a JSONN envelope
+ * Returns true for a MessagePack payload sent by the extension host.
  */
-function isJsonnEnvelope(obj: unknown): obj is { jsonn: string } {
+function isMessagePackEnvelope(
+  obj: unknown
+): obj is { msgpack: Uint8Array | ArrayBuffer } {
   return (
     typeof obj === "object" &&
     obj !== null &&
-    "jsonn" in obj &&
-    typeof obj.jsonn === "string"
+    "msgpack" in obj &&
+    (obj.msgpack instanceof Uint8Array || obj.msgpack instanceof ArrayBuffer)
   );
-} // fn: isJsonnEnvelope()
+} // fn: isMessagePackEnvelope()
 
 /**
  * Redraws the error dots on the busy status bar canvas using the preserved

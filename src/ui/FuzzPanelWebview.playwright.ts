@@ -244,13 +244,8 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     page: Page,
     onMessage?: (msg: FuzzPanelMessageFromWebView) => void
   ): Promise<void> {
-    await page.exposeFunction("__nanofuzzPostToHost", (msgStr: string) => {
-      const parsed = cast<Record<string, unknown>>(JSON.parse(msgStr));
-      const payload = cast<FuzzPanelMessageFromWebView>(
-        "jsonn" in parsed && typeof parsed.jsonn === "string"
-          ? JSONN.parse(parsed.jsonn)
-          : parsed
-      );
+    await page.exposeFunction("__nanofuzzPostToHost", (rawMessage: unknown) => {
+      const payload = decodeMessage(rawMessage);
       if (onMessage) {
         onMessage(payload);
       }
@@ -267,7 +262,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
           }
           const postFn = Reflect.get(win, "__nanofuzzPostToHost");
           if (typeof postFn === "function") {
-            postFn(JSON.stringify(msg));
+            postFn(msg);
           }
         },
         setState: (state: unknown) => {
@@ -285,7 +280,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     const messagesReceived: FuzzPanelMessageFromWebView[] = [];
     await setupVsCodeMock(page, (m) => messagesReceived.push(m));
 
-    // 1. Initial page load
+    // Initial page load
     await page.goto(serverUrl);
 
     // Verify main components are present
@@ -295,7 +290,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     const continueBtn = page.locator("#fuzz\\.continue");
     await expect(continueBtn).toHaveClass(/hidden/);
 
-    // 2. Click Start Testing
+    // Click Start Testing
     await runBtn.click();
 
     // Verify host received fuzz.run message
@@ -303,7 +298,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
       .poll(() => messagesReceived.some((m) => m.command === "fuzz.run"))
       .toBe(true);
 
-    // 3. Populate initial results (10 results) - live IPC update without page reload!
+    // Populate initial results (10 results) - live IPC update without page reload!
     const initialResults = createMockResults(10);
     initialResults.env = panel._fuzzEnv;
     panel._results = initialResults;
@@ -320,7 +315,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     await expect(continueBtnAfterRun).toBeVisible();
     await expect(continueBtnAfterRun).not.toHaveClass(/hidden/);
 
-    // 4. Click Continue
+    // Click Continue
     await continueBtnAfterRun.click();
 
     // Verify host received fuzz.continue message
@@ -328,7 +323,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
       .poll(() => messagesReceived.some((m) => m.command === "fuzz.continue"))
       .toBe(true);
 
-    // 5. Populate more results (20 results total) - live IPC update without page reload!
+    // Populate more results (20 results total) - live IPC update without page reload!
     const continuedResults = createMockResults(20);
     continuedResults.env = panel._fuzzEnv;
     panel._results = continuedResults;
@@ -338,7 +333,7 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     const okRowsAfterContinue = page.locator("#fuzzResultsGrid-ok-tbody tr");
     await expect(okRowsAfterContinue).toHaveCount(20);
 
-    // 6. Click Start Over (Clear)
+    // Click Start Over (Clear)
     const clearBtn = page.locator("#fuzz\\.clear");
     await expect(clearBtn).toBeVisible();
     await clearBtn.click();
@@ -476,6 +471,41 @@ test.describe("FuzzPanel Webview End-to-End Flow", () => {
     }
   });
 });
+
+/**
+ * Decodes the envelope before tests inspect controller commands.
+ *
+ * @param rawMessage The value forwarded by the mocked VS Code bridge
+ * @returns The decoded controller message
+ */
+function decodeMessage(rawMessage: unknown): FuzzPanelMessageFromWebView {
+  if (isMessagePackEnvelope(rawMessage)) {
+    return JSONN.unpack<FuzzPanelMessageFromWebView>(rawMessage.msgpack);
+  }
+  throw new Error("Unsupported webview message envelope");
+} // fn: decodeMessage()
+
+/**
+ * Type guard for  a MessagePack envelope containing binary payload bytes.
+ *
+ * @param message The value received from the mocked VS Code bridge
+ * @returns True when `msgpack` is a Uint8Array or ArrayBuffer
+ */
+function isMessagePackEnvelope(
+  message: unknown
+): message is { msgpack: Uint8Array | ArrayBuffer } {
+  if (
+    typeof message !== "object" ||
+    message === null ||
+    !("msgpack" in message)
+  ) {
+    return false;
+  }
+  return (
+    message.msgpack instanceof Uint8Array ||
+    message.msgpack instanceof ArrayBuffer
+  );
+} // fn: isMessagePackEnvelope()
 
 function cast<T>(val: unknown): T;
 function cast(val: unknown): unknown {
