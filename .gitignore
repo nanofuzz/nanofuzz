@@ -29,6 +29,10 @@ lib-cov
 # nyc test coverage
 .nyc_output
 
+# Playwright test results & reports
+test-results/
+playwright-report/
+
 # Grunt intermediate storage (https://gruntjs.com/creating-plugins#storing-task-files)
 .grunt
 
@@ -124,6 +128,9 @@ __pycache__/
 /.direnv/
 /.envrc
 
+# CPU profiler output
+*.cpuprofile
+
 # OCaml switch
 _opam/
 
@@ -146,4 +153,3 @@ run_pbt_benchmark.py
 run_pbt_comparison.py
 run_transformer_benchmark.py
 slow.py
-
