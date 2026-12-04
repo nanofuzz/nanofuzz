@@ -10,6 +10,7 @@ import {
   renderBoxBottomWithDivider,
   stripAnsi,
   truncate,
+  truncateStart,
   visibleWidth,
 } from "./CliRenderers";
 import { FuzzConfigStore } from "../../fuzzer/FuzzConfigStore";
@@ -74,6 +75,9 @@ describe("ui/dashboard/CliRenderers", () => {
     expect(visibleWidth("plain text")).toBe(10);
     expect(padEndVisible("abc", 5)).toBe("abc  ");
     expect(truncate("hello world", 8)).toBe("hello...");
+    expect(truncateStart("src/deep/nested/path/file.ts::myFunction", 23)).toBe(
+      ".../file.ts::myFunction"
+    );
     expect(renderBoxBottom(10)).toBe("└────────┘");
   });
 });

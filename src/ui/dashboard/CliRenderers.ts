@@ -69,3 +69,17 @@ export function truncate(str: string, maxLen: number): string {
   if (maxLen <= 3) return str.slice(0, maxLen);
   return str.slice(0, maxLen - 3) + "...";
 } // fn: truncate
+
+/**
+ * Truncates a string from the start (left side), prepending an ellipsis.
+ * Useful for paths or qualified targets where the tail/function name is most important.
+ *
+ * @param str The string to truncate
+ * @param maxLen The maximum character length
+ * @returns Left-truncated string, e.g. "...fixtures/Fuzzer.ts::myFn"
+ */
+export function truncateStart(str: string, maxLen: number): string {
+  if (str.length <= maxLen) return str;
+  if (maxLen <= 3) return str.slice(str.length - maxLen);
+  return "..." + str.slice(str.length - (maxLen - 3));
+} // fn: truncateStart

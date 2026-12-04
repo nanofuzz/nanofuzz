@@ -1,5 +1,5 @@
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
-import { padEndVisible, truncate } from "../CliRenderers";
+import { padEndVisible, truncate, truncateStart } from "../CliRenderers";
 import { formatCompactCount, formatElapsedClock } from "../Util";
 import { CpuSampler } from "../../../fuzzer/Util";
 import {
@@ -142,14 +142,13 @@ export function renderHeaderCard(
   const leftWidth = Math.max(30, termWidth - rightWidth - 3);
 
   // Line 1: Top border with titles
-  const leftTitleStr = `Target: ${card.target}`;
+  const targetPrefix = "Target: ";
   const maxLeftTitleLen = Math.max(0, leftWidth - 4);
-  const truncatedLeftTitle = truncate(leftTitleStr, maxLeftTitleLen);
-  const leftTitleDashes = Math.max(
-    0,
-    leftWidth - (truncatedLeftTitle.length + 3)
-  );
-  const topBorderLeft = `┌─ ${truncatedLeftTitle} ${"─".repeat(leftTitleDashes)}`;
+  const maxTargetLen = Math.max(0, maxLeftTitleLen - targetPrefix.length);
+  const truncatedTarget = truncateStart(card.target, maxTargetLen);
+  const leftTitleStr = `${targetPrefix}${truncatedTarget}`;
+  const leftTitleDashes = Math.max(0, leftWidth - (leftTitleStr.length + 3));
+  const topBorderLeft = `┌─ ${leftTitleStr} ${"─".repeat(leftTitleDashes)}`;
 
   const maxRightTitleLen = Math.max(0, rightWidth - 4);
   const truncatedRightTitle = truncate(card.branding, maxRightTitleLen);
