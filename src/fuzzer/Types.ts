@@ -583,6 +583,7 @@ export type FuzzTestStats = {
           }
         >;
         scheduler: InputSchedulerType;
+        subScheduler?: InputSchedulerType;
       }[];
     };
   };

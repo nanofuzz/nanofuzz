@@ -50,6 +50,12 @@ describe("src/fuzzer/schedulers/SchedulerFactory:", () => {
     expect(scheduler.type).toBe("mopt");
   });
 
+  it("creates MoastScheduler for 'moast'", () => {
+    const scheduler = SchedulerFactory.create("moast", "seed");
+    expect(scheduler.name).toBe("MoastScheduler");
+    expect(scheduler.type).toBe("moast");
+  });
+
   it("defaults to MabScheduler for unknown scheduler types", () => {
     const scheduler = SchedulerFactory.create("unknown", "seed");
     expect(scheduler instanceof MabScheduler).toBeTrue();

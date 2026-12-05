@@ -816,6 +816,9 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         tick: this._tick + 1,
         gens: checkpointGens,
         scheduler: this._scheduler.type,
+        ...(this._scheduler.subScheduler
+          ? { subScheduler: this._scheduler.subScheduler }
+          : {}),
       });
     }
 

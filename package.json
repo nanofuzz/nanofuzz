@@ -877,7 +877,8 @@
               "ucb1",
               "thompson",
               "ewma",
-              "mopt"
+              "mopt",
+              "matt"
             ],
             "enumDescriptions": [
               "Multi-Armed Bandit (MAB): Productivity-weighted selection based on feedback and exploration",
@@ -886,7 +887,8 @@
               "Upper Confidence Bound (UCB1) algorithm balancing empirical yield and exploration uncertainty",
               "Thompson Sampling (Bayesian Bandit) drawing from posterior productivity distributions",
               "Exponentially Weighted Moving Average (EWMA): Fast O(1) rolling productivity updates",
-              "MOpt (Particle Swarm Optimization): Multi-particle swarm moving through probability space"
+              "MOpt (Particle Swarm Optimization): Multi-particle swarm moving through probability space",
+              "Matt Scheduler (MOpt Adaptive sTarTup): MAB commencement transitioning to seeded MOpt"
             ],
             "default": "mab",
             "description": "Scheduler used by CompositeInputGenerator to pick the next input generator",
