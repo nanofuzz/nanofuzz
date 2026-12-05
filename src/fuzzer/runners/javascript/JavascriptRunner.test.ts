@@ -238,7 +238,7 @@ module.exports = { sample };
     }
   });
 
-  it("error when host returns empty or undefined or mismatched eresults", async () => {
+  it("error when host returns empty or undefined or mismatched results", async () => {
     const tmpDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "nanofuzz-jsrunner-contract-")
     );

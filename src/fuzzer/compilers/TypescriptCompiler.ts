@@ -22,8 +22,8 @@ import {
   CompilerStaleness,
   CompilerMessageToWorker,
   CompilerMessageFromWorker,
-  TypescriptCompilerError,
 } from "./Types";
+import { TypescriptCompilerError } from "./typescript/Types";
 
 // Global list of compilations by entrypoint module
 const _compilationsByModule: {

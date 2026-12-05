@@ -1,6 +1,6 @@
 # NaNofuzz
 
-NaNofuzz is a fast and easy-to-use property-based fuzzer and test generator for Typescript, Python, Rust, Java, OCaml/OxCaml, and Go that combines human insight, heuristics, and property checking to help you quickly reach working code nirvana. NaNofuzz is intended to be used during testing and development and is available in the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=penrose.nanofuzz) (GUI) and [npm](https://www.npmjs.com/package/@nanofuzz/cli) (CLI, MCP).
+NaNofuzz is a fast and easy-to-use property-based fuzzer and test generator for Typescript, Python, Rust, Java, OCaml/OxCaml, Go, and Virgil that combines human insight, heuristics, and property checking to help you quickly reach working code nirvana. NaNofuzz is intended to be used during testing and development and is available in the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=penrose.nanofuzz) (GUI) and [npm](https://www.npmjs.com/package/@nanofuzz/cli) (CLI, MCP).
 
 ![NaNofuzz Screenshot](https://github.com/user-attachments/assets/33a5fcda-19ac-459c-a50a-20cc0d8502c1)
 
@@ -48,7 +48,7 @@ To use NaNofuzz in your own projects:
     }
     ```
 
-To export a NaNofuzz test to CI, click the pin button beside an example. NaNofuzz exports pinned tests to Jest/Jasmine, pytest, cargo test, JUnit 5, dune runtest, or go test format, depending on the target language.
+To export a NaNofuzz test to CI, click the pin button beside an example. NaNofuzz exports pinned tests to Jest/Jasmine, pytest, cargo test, JUnit 5, dune runtest, go test, or virgil UnitTests format, depending on the target language.
 
 ### To run NaNofuzz via CLI (outside of VS Code):
 
@@ -87,7 +87,7 @@ The MCP server exposes the following tools:
 - **New ways to use NaNofuzz**: Run NaNofuzz directly from your terminal or CI pipelines via `npx @nanofuzz/cli <filename>::<function>` (see [docs](docs/CLI.md)) or as an MCP server via `npx -y @nanofuzz/cli mcp`.
 - Test **Python** and **Typescript** functions and export saved tests to `pytest` or `jest`/`jasmine` for use in CI.
 - Experimental **bug hunting mode**. Ask your agent to find bugs using NaNofuzz, and NaNofuzz will automatically find deep, silent, semantic bugs you didn't know existed, even in well-tested code.
-- Experimental support for testing **Rust**, **Java**, **OCaml**, and **OxCaml** programs with support for `cargo test`, `JUnit`, and `dune` in CI. Includes support for Rust sanitizers, like AddressSanitizer (ASan) and Borrow Sanitizer.
+- Experimental support for testing **Rust**, **Java**, **OCaml**, **OxCaml**, **Go**, and **Virgil** programs with support for `cargo test`, `JUnit`, `dune`, `go test`, and virgil `UnitTests` in CI. Includes support for Rust sanitizers, like AddressSanitizer (ASan) and Borrow Sanitizer.
 - **Custom input generators and transformers**: Programmatically generate, modify, or skip inputs before they are dispatched for test execution.
 - **More types**: Tuples, unions, `Map`s, `Set`s, unique Arrays/`List`s, dictionaries, regex strings, `null`s, binary data like `Uint8Array`/`bytes`, and select Typescript utility types, like `Record<K,V>`, `Required<T>` and `Partial<T>`.
 - Support for testing **unexported functions**
@@ -119,6 +119,8 @@ NaNofuzz automatically generates a test suite in these formats for use in CI:
  - **Rust**: cargo test
  - **Java**: JUnit 5
  - **OCaml / OxCaml**: dune runtest
+ - **Go**: go test
+ - **Virgil**: UnitTests
 
 The following are not yet supported:
  - Generating inputs of deconstructed, generic, intersection, some utility (e.g., Typescript `Omit<T1,T2>`) types, implicit `any`, `unknown`, and function types as well as `NaN` and `Infinity`

@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import { FileCoverageData } from "istanbul-lib-coverage";
 import { OxcamlCompiler } from "../../compilers/oxcaml/OxcamlCompiler";
-import { OxcamlCompilerError } from "../../compilers/Types";
+import { OxcamlCompilerError } from "../../compilers/oxcaml/Types";
 import { OxcamlProgram } from "../../analysis/oxcaml/OxcamlProgram";
 import { CompanionManager } from "../../analysis/CompanionManager";
 import { FuzzEnv } from "../../Types";

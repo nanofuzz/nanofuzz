@@ -36,11 +36,9 @@ import { CodeCoverageMeasureStats } from "../fuzzer/measures/CoverageMeasure";
 import * as ProgramFactory from "../fuzzer/analysis/ProgramFactory";
 import { AbstractProgram } from "../fuzzer/analysis/AbstractProgram";
 import * as CompilerFactory from "../fuzzer/compilers/CompilerFactory";
-import {
-  CompilerError,
-  RustCompilerError,
-  JavaCompilerError,
-} from "../fuzzer/compilers/Types";
+import { CompilerError } from "../fuzzer/compilers/Types";
+import { RustCompilerError } from "../fuzzer/compilers/rust/Types";
+import { JavaCompilerError } from "../fuzzer/compilers/java/Types";
 import { synthesizeValidator } from "../fuzzer/synthesis/ValidatorSynthesizer";
 import { synthesizeTransformer } from "../fuzzer/synthesis/TransformerSynthesizer";
 import { synthesizeUserGenerator } from "../fuzzer/synthesis/UserGeneratorSynthesizer";
@@ -4114,6 +4112,7 @@ export const languages = [
   "oxcaml",
   "java",
   "go",
+  "virgil",
 ];
 
 /**

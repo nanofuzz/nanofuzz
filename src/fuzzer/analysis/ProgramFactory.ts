@@ -8,6 +8,7 @@ import { RustProgram } from "./rust/RustProgram";
 import { OxcamlProgram } from "./oxcaml/OxcamlProgram";
 import { JavaProgram } from "./java/JavaProgram";
 import { GoProgram } from "./go/GoProgram";
+import { VirgilProgram } from "./virgil/VirgilProgram";
 
 /**
  * Returns an AbstractProgram object for the given filename.
@@ -111,6 +112,8 @@ function factory(
       return new JavaProgram(getSource, filename, options, parent);
     case "go":
       return new GoProgram(getSource, filename, options, parent);
+    case "virgil":
+      return new VirgilProgram(getSource, filename, options, parent);
     case "typescript":
     case "*":
     default:
@@ -142,6 +145,9 @@ export function getLanguage(details: {
   }
   if (GoProgram.understands(details)) {
     return "go";
+  }
+  if (VirgilProgram.understands(details)) {
+    return "virgil";
   }
   if (TypescriptProgram.understands(details)) {
     return "typescript";

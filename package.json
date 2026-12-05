@@ -3,7 +3,7 @@
   "displayName": "NaNofuzz",
   "publisher": "penrose",
   "version": "0.4.3",
-  "description": "NaNofuzz is a fast and easy-to-use automatic test suite generator for TypeScript, Python, Rust, Java, OCaml/OxCaml, and Go that runs inside VS Code",
+  "description": "NaNofuzz is a fast and easy-to-use automatic test suite generator for TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, and Virgil that runs inside VS Code",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nanofuzz/nanofuzz.git"
@@ -38,6 +38,7 @@
     "onLanguage:oxcaml",
     "onLanguage:java",
     "onLanguage:go",
+    "onLanguage:virgil",
     "onLanguage:typescriptreact",
     "onWebviewPanel:FuzzPanel",
     "onLanguageModelTool:nanofuzz_listTargets",
@@ -47,6 +48,18 @@
     "onLanguageModelTool:nanofuzz_shrinkInputs"
   ],
   "contributes": {
+    "languages": [
+      {
+        "id": "virgil",
+        "aliases": [
+          "Virgil",
+          "virgil"
+        ],
+        "extensions": [
+          ".v3"
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "nanofuzz.Fuzz",
@@ -78,7 +91,7 @@
       {
         "name": "nanofuzz_listTargets",
         "displayName": "List NaNofuzz Targets",
-        "modelDescription": "Discovers and lists functions (exported and unexported, synchronous and asynchronous), type signatures, parameter structures, and ready-to-use property validator, input transformer, and custom input generator code templates (validatorTemplate, transformerTemplate, and generatorTemplate) in a TypeScript, Python, Rust, Java, OCaml/OxCaml, or Go source file that can be targeted for structure-aware fuzzing and property testing. Functions under test with preconditions can be paired with an input transformer using assume(condition) (or assume!(...) in Rust, or runtime.Assume(...) in Go) or raise/throw UnsatisfiedAssumption(msg) to filter out invalid or out-of-domain inputs from the fuzzing loop. Functions with domain-specific input distributions or sequences can be paired with a custom generator (<fn>Generator) taking a pseudo-random number generator (e.g. prng: () => number in TypeScript, prng: Callable[[], float] in Python, impl FnMut() -> f64 in Rust, DoubleSupplier prng in Java, prng: unit -> float in OCaml, or prng func() float64 in Go) and returning an argument tuple (or None/undefined/false when exhausted). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target function, and list or test that wrapper function instead.",
+        "modelDescription": "Discovers and lists functions (exported and unexported, synchronous and asynchronous), type signatures, parameter structures, and ready-to-use property validator, input transformer, and custom input generator code templates (validatorTemplate, transformerTemplate, and generatorTemplate) in a TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, or Virgil source file that can be targeted for structure-aware fuzzing and property testing. Functions under test with preconditions can be paired with an input transformer using assume(condition) (or assume!(...) in Rust, or runtime.Assume(...) in Go) or raise/throw UnsatisfiedAssumption(msg) to filter out invalid or out-of-domain inputs from the fuzzing loop. Functions with domain-specific input distributions or sequences can be paired with a custom generator (<fn>Generator) taking a pseudo-random number generator (e.g. prng: () => number in TypeScript, prng: Callable[[], float] in Python, impl FnMut() -> f64 in Rust, DoubleSupplier prng in Java, prng: unit -> float in OCaml, prng func() float64 in Go, or prng: () -> float in Virgil) and returning an argument tuple (or None/undefined/false when exhausted). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target function, and list or test that wrapper function instead.",
         "canBeReferencedInPrompt": true,
         "toolReferenceName": "listTargets",
         "icon": "$(symbol-method)",
@@ -87,7 +100,7 @@
           "properties": {
             "filePath": {
               "type": "string",
-              "description": "Absolute or workspace-relative path to the source file (e.g. src/math.ts, test.py, src/lib.rs, src/Math.java, src/app.ml, or math.go)."
+              "description": "Absolute or workspace-relative path to the source file (e.g. src/math.ts, test.py, src/lib.rs, src/Math.java, src/app.ml, math.go, or src/app.v3)."
             }
           },
           "required": [
@@ -98,7 +111,7 @@
       {
         "name": "nanofuzz_fuzzFunction",
         "displayName": "Fuzz Target with NaNofuzz",
-        "modelDescription": "Runs coverage-guided, structure-aware property fuzzing on a target function (synchronous or asynchronous, exported or unexported) in TypeScript, Python, Rust, Java, OCaml/OxCaml, or Go. Uses dynamic branch-coverage feedback loops, type-aware/grammar generation, coverage-directed mutation, AI input generation, and automated input shrinking (minimization) to find minimal counterexamples, crashes, and edge cases. Returns synthesized executable regression tests (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, JUnit 5 for Java, dune runtest for OCaml, or go test for Go) and branch coverage metrics. To filter invalid inputs or express preconditions, write an input transformer function (<fn>Transformer) using assume(condition), assume!(condition), Assume.that(condition) in Java, runtime.Assume(condition) in Go, or UnsatisfiedAssumption. To supply custom domain-specific inputs or sequences, write a generator function (<fn>Generator). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target, and fuzz that wrapper function instead.",
+        "modelDescription": "Runs coverage-guided, structure-aware property fuzzing on a target function (synchronous or asynchronous, exported or unexported) in TypeScript, Python, Rust, Java, OCaml/OxCaml, Go, or Virgil. Uses dynamic branch-coverage feedback loops, type-aware/grammar generation, coverage-directed mutation, AI input generation, and automated input shrinking (minimization) to find minimal counterexamples, crashes, and edge cases. Returns synthesized executable regression tests (Jest for TypeScript/JavaScript, Pytest for Python, cargo test for Rust, JUnit 5 for Java, dune runtest for OCaml, go test for Go, or Virgil test suites) and branch coverage metrics. To filter invalid inputs or express preconditions, write an input transformer function (<fn>Transformer) using assume(condition), assume!(condition), Assume.that(condition) in Java, runtime.Assume(condition) in Go, or UnsatisfiedAssumption. To supply custom domain-specific inputs or sequences, write a generator function (<fn>Generator). If a target function is a class method or uses unsupported signature types, you can write a wrapper function with type annotations in its signature that calls the target, and fuzz that wrapper function instead.",
         "canBeReferencedInPrompt": true,
         "toolReferenceName": "fuzzFunction",
         "icon": "$(beaker)",
@@ -532,6 +545,15 @@
             "type": "string",
             "default": "go",
             "description": "Path to the go executable for compiling and testing Go projects.",
+            "tags": [
+              "experimental"
+            ]
+          },
+          "nanofuzz.virgil.v3cPath": {
+            "title": "Path to v3c executable",
+            "type": "string",
+            "default": "v3c",
+            "description": "Path to the v3c executable for compiling and running Virgil programs.",
             "tags": [
               "experimental"
             ]
@@ -1112,6 +1134,7 @@
     "tree-sitter-python": "^0.25.0",
     "tree-sitter-rust": "^0.24.0",
     "tree-sitter-typescript": "^0.23.2",
+    "tree-sitter-virgil": "link:./packages/tree-sitter-virgil",
     "typescript": "5.9.2",
     "undici": "^7.30.0",
     "web-tree-sitter": "^0.27.2"

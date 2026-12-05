@@ -1,7 +1,6 @@
 import { FuzzerFactory } from "./FuzzerFactory";
 import { intOptions, initParser } from "./FuzzerTestHelper";
 import { FuzzPinnedTest, FuzzStopReason, FuzzTestResult } from "./Types";
-import { OxcamlCompiler } from "./compilers/oxcaml/OxcamlCompiler";
 
 describe("fuzzer: oxcaml targets", () => {
   beforeAll(async () => {
@@ -9,12 +8,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml string input and property test", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const results: FuzzTestResult[] = [];
     const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.ml",
@@ -70,12 +63,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml timeouts", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const pinned: FuzzPinnedTest[] = [
       {
         input: [{ name: "n", offset: 0, value: 0, origin: { type: "user" } }],
@@ -106,12 +93,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml exceptions", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.ml",
       "throws",
@@ -127,12 +108,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml assume (skipped tests)", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const pinned: FuzzPinnedTest = {
       input: [
         {
@@ -169,12 +144,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml transformer input transformation and skips", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const skips: FuzzTestResult[] = [];
     const passed: FuzzTestResult[] = [];
     const fuzzResult = await FuzzerFactory(
@@ -229,12 +198,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("injected inputs bypass OxCaml input transformer", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const injectedInput: FuzzPinnedTest = {
       input: [
         {
@@ -272,12 +235,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml UserInputGenerator generation, origin tagging, and execution", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const results: FuzzTestResult[] = [];
     const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.ml",
@@ -325,12 +282,6 @@ describe("fuzzer: oxcaml targets", () => {
   });
 
   it("OxCaml unexported function fuzzing via __nanofuzz_get__ shim", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const results: FuzzTestResult[] = [];
     const fuzzResult = await FuzzerFactory(
       "./test_fixtures/Fuzzer.testfixtures.ml",

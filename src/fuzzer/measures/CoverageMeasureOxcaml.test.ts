@@ -5,7 +5,6 @@ import * as Config from "../../Config";
 import { CoverageMeasure } from "./CoverageMeasure";
 import { OxcamlRunner } from "../runners/oxcaml/OxcamlRunner";
 import { instrumentOxcamlSource } from "../runners/oxcaml/OxcamlHarness";
-import { OxcamlCompiler } from "../compilers/oxcaml/OxcamlCompiler";
 import { ArgDef } from "../analysis/ArgDef";
 import { FunctionDef } from "../analysis/FunctionDef";
 import * as ProgramFactory from "../analysis/ProgramFactory";
@@ -99,12 +98,6 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
   });
 
   it("tracks dynamic line, function, and branch coverage during OxcamlRunner execution", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const mlPath = path.join(tempDir, "abs.ml");
     const mlCode = `let abs_fn (x : int) : int =
   if x < 0 then
@@ -242,12 +235,6 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
   });
 
   it("tracks multi-file coverage across local modules in project scope", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const entryPath = path.join(tempDir, "entry.ml");
     const helperPath = path.join(tempDir, "math_helper.ml");
 
@@ -394,12 +381,6 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
   });
 
   it("coverage scope: 'project static' vs 'project directimports static' for OCaml", async () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune not found in environment");
-      return;
-    }
-
     const depDir = path.join(tempDir, "ext_dep");
     const appDir = path.join(tempDir, "my_app");
     fs.mkdirSync(depDir, { recursive: true });

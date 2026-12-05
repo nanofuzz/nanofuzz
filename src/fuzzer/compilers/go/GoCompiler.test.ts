@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { GoCompiler, parseGoCompilerErrors } from "./GoCompiler";
 import * as CompilerFactory from "../CompilerFactory";
-import { GoCompilerError } from "../Types";
+import { GoCompilerError } from "./Types";
 
 describe("fuzzer/compilers/go/GoCompiler: ", () => {
   let tempDir: string;
@@ -67,7 +67,9 @@ pkg/a.go:15:10: cannot use "foo" (type string) as type int in assignment
     expect(err.details.diagnostics?.length).toBe(2);
     expect(err.details.diagnostics?.[0].span?.line).toBe(12);
     expect(err.details.diagnostics?.[0].span?.col).toBe(5);
-    expect(err.details.diagnostics?.[0].message).toBe("undefined: missingFunction");
+    expect(err.details.diagnostics?.[0].message).toBe(
+      "undefined: missingFunction"
+    );
     expect(err.details.diagnostics?.[1].span?.line).toBe(15);
   });
 

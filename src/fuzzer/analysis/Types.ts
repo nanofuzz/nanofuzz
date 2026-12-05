@@ -10,6 +10,7 @@ export type ProgramLanguage =
   | "oxcaml"
   | "java"
   | "go"
+  | "virgil"
   | "*";
 
 /**

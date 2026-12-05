@@ -5671,6 +5671,10 @@ tree-sitter-typescript@^0.23.2:
     node-gyp-build "^4.8.2"
     tree-sitter-javascript "^0.23.1"
 
+"tree-sitter-virgil@link:./packages/tree-sitter-virgil":
+  version "0.0.0"
+  uid ""
+
 ts-api-utils@^2.5.0:
   version "2.5.0"
   resolved "https://registry.yarnpkg.com/ts-api-utils/-/ts-api-utils-2.5.0.tgz#4acd4a155e22734990a5ed1fe9e97f113bcb37c1"

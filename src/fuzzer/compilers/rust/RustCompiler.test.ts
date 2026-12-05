@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { RustCompiler } from "./RustCompiler";
 import * as CompilerFactory from "../CompilerFactory";
-import { RustCompilerError } from "../Types";
+import { RustCompilerError } from "./Types";
 
 describe("fuzzer/compilers/rust/RustCompiler: ", () => {
   let tempDir: string;

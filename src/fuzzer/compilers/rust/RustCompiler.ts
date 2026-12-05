@@ -7,12 +7,12 @@ import * as JSONN from "../../../Jsonn";
 import { FuzzStatusUpdater } from "../../Types";
 import { findInAncestor } from "../../Util";
 import * as Config from "../../../Config";
+import { CompilerStaleness } from "../Types";
 import {
-  CompilerStaleness,
   RustCompilerError,
   RustCompilerErrorDetails,
   RustCompilerDiagnosticSpan,
-} from "../Types";
+} from "./Types";
 import { RustProgram } from "../../analysis/rust/RustProgram";
 
 /**
