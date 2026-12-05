@@ -721,105 +721,62 @@ function getHarnessTemplate(): string {
 
 interface VirgilTypeCodec {
   defaultValue: string;
-  readExpr: (idx: number) => string;
+  decodeFn: string;
+  encodeFn: string;
+  readExpr: (idxOrVal: number | string) => string;
   wrapExpr: (valExpr: string) => string;
 }
 
-const VIRGIL_TYPE_CODECS: Record<string, VirgilTypeCodec> = {
-  int: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  i32: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  byte: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  u8: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  i8: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  u16: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  i16: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  u32: {
-    defaultValue: "0",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asInt(), 0)`,
-    wrapExpr: (v) => `MsgpckInt.new(${v})`,
-  },
-  long: {
-    defaultValue: "0L",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asLong(), 0L)`,
-    wrapExpr: (v) => `MsgpckLong.new(${v})`,
-  },
-  i64: {
-    defaultValue: "0L",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asLong(), 0L)`,
-    wrapExpr: (v) => `MsgpckLong.new(${v})`,
-  },
-  u64: {
-    defaultValue: "0L",
-    readExpr: (i) => `if (argsList.length > ${i}, argsList[${i}].asLong(), 0L)`,
-    wrapExpr: (v) => `MsgpckLong.new(${v})`,
-  },
-  float: {
-    defaultValue: "0.0f",
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asFloat(), 0.0f)`,
-    wrapExpr: (v) => `MsgpckFloat.new(${v})`,
-  },
-  double: {
-    defaultValue: "0.0",
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asDouble(), 0.0)`,
-    wrapExpr: (v) => `MsgpckDouble.new(${v})`,
-  },
-  bool: {
-    defaultValue: "false",
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asBool(), false)`,
-    wrapExpr: (v) => `MsgpckBool.new(${v})`,
-  },
-  string: {
-    defaultValue: '""',
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asString(), "")`,
-    wrapExpr: (v) => `MsgpckString.new(${v})`,
-  },
-  "Array<byte>": {
-    defaultValue: "Array<byte>.new(0)",
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asBytes(), Array<byte>.new(0))`,
-    wrapExpr: (v) => `MsgpckBytes.new(${v})`,
-  },
-};
+function sanitizeVirgilTypeName(t: string): string {
+  return t
+    .replace(/\s+/g, "")
+    .replace(/^Array<(.+)>$/, "Array_$1")
+    .replace(/^\((.+)\)$/, "Tuple_$1")
+    .replace(/[<()]/g, "_")
+    .replace(/[>)]/g, "")
+    .replace(/,/g, "_")
+    .replace(/[^a-zA-Z0-9_]/g, "_");
+} // fn: sanitizeVirgilTypeName
+
+function splitVirgilTypeArgs(text: string): string[] {
+  const result: string[] = [];
+  let depth = 0;
+  let current = "";
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "(" || char === "<" || char === "[") {
+      depth++;
+      current += char;
+    } else if (char === ")" || char === ">" || char === "]") {
+      depth--;
+      current += char;
+    } else if (char === "," && depth === 0) {
+      if (current.trim()) result.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+
+  if (current.trim()) {
+    result.push(current.trim());
+  }
+
+  return result;
+} // fn: splitVirgilTypeArgs
 
 /**
  * Resolves codec configuration for a Virgil type annotation string.
  *
  * @param typeAnnot Virgil type annotation
+ * @param helpers Optional Map collecting helper method definitions
  * @returns VirgilTypeCodec with reader and wrapper expressions
  */
-function getVirgilTypeCodec(typeAnnot: string): VirgilTypeCodec {
+function getVirgilTypeCodec(
+  typeAnnot: string,
+  helpers: Map<string, string> = new Map()
+): VirgilTypeCodec {
   let norm = typeAnnot.trim();
   while (norm.startsWith("(") && norm.endsWith(")")) {
     const inner = norm.slice(1, -1).trim();
@@ -828,25 +785,204 @@ function getVirgilTypeCodec(typeAnnot: string): VirgilTypeCodec {
     }
     norm = inner;
   }
-  if (norm in VIRGIL_TYPE_CODECS) {
-    return VIRGIL_TYPE_CODECS[norm];
+
+  if (norm === "int" || norm === "i32" || norm === "u16" || norm === "i16" || norm === "u32") {
+    return {
+      defaultValue: "0",
+      decodeFn: "decodeInt",
+      encodeFn: "encodeInt",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeInt(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeInt(${a})`,
+      wrapExpr: (v) => `encodeInt(${v})`,
+    };
   }
-  if (norm.startsWith("Array<byte>")) {
-    return VIRGIL_TYPE_CODECS["Array<byte>"];
+  if (norm === "byte" || norm === "u8" || norm === "i8") {
+    return {
+      defaultValue: "byte.view(0)",
+      decodeFn: "decodeByte",
+      encodeFn: "encodeByte",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeByte(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeByte(${a})`,
+      wrapExpr: (v) => `encodeByte(${v})`,
+    };
+  }
+  if (norm === "long" || norm === "i64" || norm === "u64") {
+    return {
+      defaultValue: "0L",
+      decodeFn: "decodeLong",
+      encodeFn: "encodeLong",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeLong(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeLong(${a})`,
+      wrapExpr: (v) => `encodeLong(${v})`,
+    };
+  }
+  if (norm === "float" || norm === "f32") {
+    return {
+      defaultValue: "0.0f",
+      decodeFn: "decodeFloat",
+      encodeFn: "encodeFloat",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeFloat(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeFloat(${a})`,
+      wrapExpr: (v) => `encodeFloat(${v})`,
+    };
+  }
+  if (norm === "double" || norm === "f64") {
+    return {
+      defaultValue: "0.0",
+      decodeFn: "decodeDouble",
+      encodeFn: "encodeDouble",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeDouble(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeDouble(${a})`,
+      wrapExpr: (v) => `encodeDouble(${v})`,
+    };
+  }
+  if (norm === "bool") {
+    return {
+      defaultValue: "false",
+      decodeFn: "decodeBool",
+      encodeFn: "encodeBool",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeBool(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeBool(${a})`,
+      wrapExpr: (v) => `encodeBool(${v})`,
+    };
+  }
+  if (norm === "string") {
+    return {
+      defaultValue: '""',
+      decodeFn: "decodeString",
+      encodeFn: "encodeString",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeString(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeString(${a})`,
+      wrapExpr: (v) => `encodeString(${v})`,
+    };
+  }
+  if (norm === "Array<byte>" || norm === "Array<u8>") {
+    return {
+      defaultValue: "Array<byte>.new(0)",
+      decodeFn: "decodeBytes",
+      encodeFn: "encodeBytes",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `decodeBytes(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `decodeBytes(${a})`,
+      wrapExpr: (v) => `encodeBytes(${v})`,
+    };
   }
   if (norm === "Msgpck") {
     return {
       defaultValue: "MsgpckNil.new()",
-      readExpr: (i) =>
-        `if (argsList.length > ${i}, argsList[${i}], MsgpckNil.new())`,
+      decodeFn: "id",
+      encodeFn: "id",
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new())`
+          : `${a}`,
       wrapExpr: (v) => v,
     };
   }
+
+  // Tuple Types: (T1, T2, ...)
+  if (norm.startsWith("(") && norm.endsWith(")")) {
+    const inner = norm.slice(1, -1).trim();
+    const parts = splitVirgilTypeArgs(inner);
+    if (parts.length > 1) {
+      const suffix = sanitizeVirgilTypeName(norm);
+      const childCodecs = parts.map((p) => getVirgilTypeCodec(p, helpers));
+      const defVal = `(${childCodecs.map((c) => c.defaultValue).join(", ")})`;
+      const decodeFn = `decode_${suffix}`;
+      const encodeFn = `encode_${suffix}`;
+
+      if (!helpers.has(decodeFn)) {
+        const readDef =
+          `    def ${decodeFn}(m: Msgpck) -> ${norm} {\n` +
+          `        if (m == null || m.isNil()) return ${defVal};\n` +
+          `        var l = m.asList();\n` +
+          `        return (${childCodecs.map((c, i) => `${c.decodeFn}(l[${i}])`).join(", ")});\n` +
+          `    }`;
+        helpers.set(decodeFn, readDef);
+      }
+
+      if (!helpers.has(encodeFn)) {
+        const wrapDef =
+          `    def ${encodeFn}(t: ${norm}) -> Msgpck {\n` +
+          `        return MsgpckList.new([${childCodecs.map((c, i) => `${c.encodeFn}(t.${i})`).join(", ")}]);\n` +
+          `    }`;
+        helpers.set(encodeFn, wrapDef);
+      }
+
+      return {
+        defaultValue: defVal,
+        decodeFn,
+        encodeFn,
+        readExpr: (a) =>
+          typeof a === "number"
+            ? `${decodeFn}(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+            : `${decodeFn}(${a})`,
+        wrapExpr: (v) => `${encodeFn}(${v})`,
+      };
+    }
+  }
+
+  // Array Types: Array<T>
+  if (norm.startsWith("Array<") && norm.endsWith(">")) {
+    const elemType = norm.slice(6, -1).trim();
+    const suffix = sanitizeVirgilTypeName(norm);
+    const elemCodec = getVirgilTypeCodec(elemType, helpers);
+    const defVal = `${norm}.new(0)`;
+    const decodeFn = `decode_${suffix}`;
+    const encodeFn = `encode_${suffix}`;
+
+    if (!helpers.has(decodeFn)) {
+      const readDef =
+        `    def ${decodeFn}(m: Msgpck) -> ${norm} {\n` +
+        `        return decodeArray(m, ${elemCodec.decodeFn});\n` +
+        `    }`;
+      helpers.set(decodeFn, readDef);
+    }
+
+    if (!helpers.has(encodeFn)) {
+      const wrapDef =
+        `    def ${encodeFn}(arr: ${norm}) -> Msgpck {\n` +
+        `        return encodeArray(arr, ${elemCodec.encodeFn});\n` +
+        `    }`;
+      helpers.set(encodeFn, wrapDef);
+    }
+
+    return {
+      defaultValue: defVal,
+      decodeFn,
+      encodeFn,
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `${decodeFn}(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `${decodeFn}(${a})`,
+      wrapExpr: (v) => `${encodeFn}(${v})`,
+    };
+  }
+
   return {
     defaultValue: '""',
-    readExpr: (i) =>
-      `if (argsList.length > ${i}, argsList[${i}].asString(), "")`,
-    wrapExpr: (v) => `MsgpckString.new(${v})`,
+    decodeFn: "decodeString",
+    encodeFn: "encodeString",
+    readExpr: (a) =>
+      typeof a === "number"
+        ? `decodeString(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+        : `decodeString(${a})`,
+    wrapExpr: (v) => `encodeString(${v})`,
   };
 } // fn: getVirgilTypeCodec
 
@@ -883,6 +1019,7 @@ function generateVirgilHarnessHost(
   const isTransformer = CompanionManager.isTransformer(fnName, "virgil");
   const isGenerator = CompanionManager.isUserGenerator(fnName, "virgil");
 
+  const helpers = new Map<string, string>();
   const rawArgs = targetFnRef?.args ?? [];
   const argConversions: string[] = [];
   const callArgs: string[] = [];
@@ -915,7 +1052,7 @@ function generateVirgilHarnessHost(
       continue;
     }
 
-    const codec = getVirgilTypeCodec(typeAnnot);
+    const codec = getVirgilTypeCodec(typeAnnot, helpers);
     argConversions.push(`            var ${argVar} = ${codec.readExpr(i)};`);
     callArgs.push(argVar);
   }
@@ -953,12 +1090,19 @@ function generateVirgilHarnessHost(
       );
     });
 
+    const outStrExpr =
+      retType === "string"
+        ? "singleOut"
+        : retType.startsWith("Array<")
+          ? `if (singleOut != null && singleOut.length > 0, "non-empty", "")`
+          : '""';
+
     validatorSection =
       `                var inStrings = Array<string>.new(${rawArgs.length});\n` +
       `                ${inStringsLines.join("\n                ")}\n` +
       `                var inBytesList = Array<Array<byte>>.new(${rawArgs.length});\n` +
       `                ${inBytesLines.join("\n                ")}\n` +
-      `                var outStr = ${retType === "string" ? "singleOut" : '""'};\n` +
+      `                var outStr = ${outStrExpr};\n` +
       `                var ftr = FuzzTestResult.new(inStrings, outStr, false, false);\n` +
       `                ftr.set_in_bytes(inBytesList);\n` +
       (retType.startsWith("Array<byte>")
@@ -993,13 +1137,20 @@ function generateVirgilHarnessHost(
   } else if (isGenerator || isTransformer) {
     // Both user generators and transformers return values that must be packaged as an array (MsgpckList)
     const isMultiTuple =
-      retTypeRef?.type?.children && retTypeRef.type.children.length > 1;
+      (retTypeRef?.dims ?? 0) === 0 &&
+      (retTypeRef?.typeRefName === "#tuple" ||
+        Boolean(
+          retTypeRef?.name?.startsWith("(") && retTypeRef?.name?.endsWith(")")
+        )) &&
+      Boolean(
+        retTypeRef?.type?.children && retTypeRef.type.children.length > 1
+      );
 
     if (isMultiTuple && retTypeRef?.type?.children) {
       const children = retTypeRef.type.children;
       const wrapElements = children.map((c, ci) => {
         const cAnnot = getTypeRefAnnotation(c);
-        const cCodec = getVirgilTypeCodec(cAnnot);
+        const cCodec = getVirgilTypeCodec(cAnnot, helpers);
         return `listItems[${ci}] = ${cCodec.wrapExpr(`singleOut.${ci}`)};`;
       });
 
@@ -1013,7 +1164,7 @@ function generateVirgilHarnessHost(
         `                itemKeys[1] = "value"; itemVals[1] = MsgpckList.new(listItems);\n` +
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     } else {
-      const retCodec = getVirgilTypeCodec(retType);
+      const retCodec = getVirgilTypeCodec(retType, helpers);
       const wrapResult = retCodec.wrapExpr("singleOut");
 
       fnCallCode =
@@ -1027,7 +1178,7 @@ function generateVirgilHarnessHost(
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     }
   } else {
-    const retCodec = getVirgilTypeCodec(retType);
+    const retCodec = getVirgilTypeCodec(retType, helpers);
     const wrapResult = retCodec.wrapExpr("singleOut");
 
     if (validators.length > 0) {
@@ -1135,7 +1286,10 @@ function generateVirgilHarnessHost(
     buildCovCode = fileBlocks.join("\n");
   }
 
+  const helpersCode = Array.from(helpers.values()).join("\n\n");
+
   return template
+    .replace("/* __NANOFUZZ_TYPE_CODEC_HELPERS__ */", helpersCode)
     .replace("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
     .replace("/* __NANOFUZZ_BUILD_COVERAGE__ */", buildCovCode);

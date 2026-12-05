@@ -90,6 +90,11 @@ function toVirgilFormat(val: unknown, argDef?: ArgDefContext): string {
   }
 
   if (Array.isArray(val)) {
+    if (argDef && argDef.getType() === ArgTag.TUPLE && argDef.getDim() === 0) {
+      const children = argDef.getChildren();
+      const elements = val.map((elem, i) => toVirgilFormat(elem, children[i]));
+      return `(${elements.join(", ")})`;
+    }
     const childArgDef = argDef?.getChildren()?.[0];
     const elements = val.map((elem) => toVirgilFormat(elem, childArgDef));
     return `[${elements.join(", ")}]`;
@@ -191,15 +196,10 @@ function toJavascriptValue(text: string, argDef?: ArgDefContext): unknown {
   // Tuple literals: (e1, e2, ...)
   if (trimmed.startsWith("(") && trimmed.endsWith(")")) {
     const inner = trimmed.slice(1, -1).trim();
-    if (inner.length === 0) return {};
+    if (inner.length === 0) return [];
     const elements = splitTopLevel(inner);
     const children = argDef?.getChildren() ?? [];
-    const obj: Record<string, unknown> = {};
-    for (let i = 0; i < elements.length; i++) {
-      const cDef = children[i];
-      obj[String(i)] = toJavascriptValue(elements[i], cDef);
-    }
-    return obj;
+    return elements.map((e, i) => toJavascriptValue(e, children[i]));
   }
 
   try {

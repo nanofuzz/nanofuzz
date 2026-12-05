@@ -290,6 +290,42 @@ describe("fuzzer: virgil targets", () => {
   );
 
   itIfNotWin32(
+    "Virgil UserInputGenerator with array of tuples and complex return types",
+    async () => {
+      const results: FuzzTestResult[] = [];
+      const fuzzResult = await FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures.v3",
+        "complexGen",
+        {
+          ...intOptions,
+          maxTests: 5,
+          fnTimeout: 2000,
+          suiteTimeout: 10000,
+          generators: {
+            RandomInputGenerator: { enabled: false },
+            MutationInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: true },
+          },
+        }
+      ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+      expect(fuzzResult.stats.outcomes.total).toBe(5);
+      expect(fuzzResult.stats.outcomes.categories.ok).toBe(5);
+      expect(fuzzResult.env.userGenerators.length).toBe(1);
+      expect(results.length).toBe(5);
+
+      results.forEach((r) => {
+        expect(r.input[0].origin.type).toBe("generator");
+        if (r.input[0].origin.type === "generator") {
+          expect(r.input[0].origin.generator).toBe("UserInputGenerator");
+        }
+        expect<unknown>(r.output[0].value).toBe(100);
+      });
+    }
+  );
+
+  itIfNotWin32(
     "virgil messagepack decode with official seed outputs and validator",
     async () => {
       const seeds: FuzzPinnedTest[] = [

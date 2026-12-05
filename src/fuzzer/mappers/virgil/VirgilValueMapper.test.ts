@@ -31,13 +31,13 @@ describe("fuzzer/mappers/virgil/VirgilValueMapper: ", () => {
     const arrStr = VirgilValueMapper.toVirgil(arr);
     expect(VirgilValueMapper.fromVirgil(arrStr)).toEqual(arr);
 
-    const tuple = { "0": 42, "1": "hello", "2": true };
+    const tuple = [42, "hello", true];
     const tupleStr = VirgilValueMapper.toVirgil(tuple);
     expect(VirgilValueMapper.fromVirgil(tupleStr)).toEqual(tuple);
 
     const nested = [
-      { "0": 1, "1": "first" },
-      { "0": 2, "1": "second" },
+      [1, "first"],
+      [2, "second"],
     ];
     const nestedStr = VirgilValueMapper.toVirgil(nested);
     expect(VirgilValueMapper.fromVirgil(nestedStr)).toEqual(nested);
