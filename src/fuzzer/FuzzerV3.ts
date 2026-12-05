@@ -1174,6 +1174,7 @@ export class FuzzerV3 {
       stillInjecting,
       isCancelled: Boolean(cancelFn && cancelFn()),
       coverage: this._covMeasure?.getBranchCoverageSummary(),
+      generatorStats: this._stats.results.stats.generators,
     });
   } // fn: _notify
 

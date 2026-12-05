@@ -14,6 +14,7 @@ import {
   visibleWidth,
 } from "./CliRenderers";
 import { FuzzConfigStore } from "../../fuzzer/FuzzConfigStore";
+import { CpuSampler } from "../../fuzzer/Util";
 
 describe("ui/dashboard/CliRenderers", () => {
   it("renders header card with expected title and metrics", () => {
@@ -26,12 +27,12 @@ describe("ui/dashboard/CliRenderers", () => {
       branding: "NaNofuzz v0.4.2 [V3/MAB]",
       elapsedText: "00:04:12",
       executedTests: 98410,
-      execsPerSec: 412,
+      throughputText: "412 execs/s",
       cpuPercent: 84,
       stopTargetText: "Stop at: 100k tests (98.4%)",
     };
 
-    const { lines, leftWidth, rightWidth } = renderHeaderCard(card, 90);
+    const { lines, leftWidth, rightWidth } = renderHeaderCard(card, 100);
     expect(lines.length).toBe(2);
 
     // Line 1: Top border with titles
@@ -42,7 +43,7 @@ describe("ui/dashboard/CliRenderers", () => {
 
     // Line 2: Metrics
     expect(lines[1]).toContain("Elapsed: 00:04:12");
-    expect(lines[1]).toContain("Exec'd: 98,410 (412/sec)");
+    expect(lines[1]).toContain("Exec'd: 98,410 (412 execs/s)");
     expect(lines[1]).toContain("CPU: 84%");
     expect(lines[1]).toContain("Stop at: 100k tests (98.4%)");
     expect(lines[1].startsWith("│ ")).toBeTrue();
@@ -54,17 +55,16 @@ describe("ui/dashboard/CliRenderers", () => {
     expect(bottom).toContain("┴");
     expect(bottom.endsWith("┘")).toBeTrue();
 
-    const fullLines = renderHeaderCardLines(card, 90);
+    const fullLines = renderHeaderCardLines(card, 100);
     expect(fullLines.length).toBe(2);
 
     // HeaderCard instance renderer property
     const headerInstance = new HeaderCard({
       target: card.target,
-      toolName: card.toolName,
-      toolVersion: card.toolVersion,
-      engine: card.engine,
-      scheduler: card.scheduler,
+      engine: "v3",
+      scheduler: "mab",
       options: FuzzConfigStore.getDefaultFuzzOptions(),
+      cpuSampler: new CpuSampler(),
     });
     expect(headerInstance.renderer).toBe(renderHeaderCardLines);
   });

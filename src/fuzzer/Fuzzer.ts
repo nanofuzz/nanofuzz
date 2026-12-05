@@ -1085,6 +1085,7 @@ export class Tester {
           stillInjecting,
           isCancelled: Boolean(cancelFn && cancelFn()),
           coverage: this._covMeasure?.getBranchCoverageSummary(),
+          generatorStats: this._results.stats.generators,
         });
 
         const provenance =

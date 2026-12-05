@@ -41,8 +41,7 @@ import { FuzzConfigStore } from "../fuzzer/FuzzConfigStore";
 import { ConsoleIsolator } from "./ConsoleIsolator";
 import { runMcpServer, McpServerOptions } from "./McpServer";
 import { CliDashboard } from "./dashboard/CliDashboard";
-import { HeaderCard } from "./dashboard/cards/HeaderCard";
-import { CoverageCard } from "./dashboard/cards/CoverageCard";
+import { createCliDashboard } from "./dashboard/DashboardFactory";
 import pkg from "../../package.json";
 
 const nanofuzzVersion = process.env.NANOFUZZ_VERSION ?? pkg.version;
@@ -1125,24 +1124,15 @@ export async function runCliInProcess(
       }; // fn: flushHeader
 
       if (useDashboard) {
-        const toolName = Config.get<string>("nanofuzz.name", "NaNofuzz");
-        dashboard = new CliDashboard(
-          [
-            new HeaderCard({
-              target: `${displayPath}::${fnname}`,
-              toolName,
-              toolVersion: nanofuzzVersion,
-              engine,
-              scheduler,
-              options: fuzzer.env.options,
-              cpuSampler,
-            }),
-            new CoverageCard(fuzzer.env.options),
-          ],
-          {
-            asCli: (fn) => isolator.asCli(fn),
-          }
-        );
+        dashboard = createCliDashboard({
+          target: `${displayPath}::${fnname}`,
+          engine,
+          scheduler,
+          options: fuzzer.env.options,
+          cpuSampler,
+          isolator,
+          refreshIntervalMs: 200,
+        });
         dashboard.start();
       }
 

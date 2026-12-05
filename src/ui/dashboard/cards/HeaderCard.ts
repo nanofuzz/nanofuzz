@@ -1,16 +1,17 @@
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
 import { padEndVisible, truncate, truncateStart } from "../CliRenderers";
-import {
-  formatCompactCount,
-  formatElapsedClock,
-  formatThroughputRate,
-} from "../Util";
+import { formatCompactCount, formatElapsedClock } from "../Util";
+import { formatThroughput } from "../../CommandLine";
 import { CpuSampler } from "../../../fuzzer/Util";
+import * as Config from "../../../Config";
+import pkg from "../../../../package.json";
 import {
   CurrentRunStats,
   FuzzBusyStatusMessage,
   FuzzOptions,
+  FuzzerEngineVersion,
 } from "../../../fuzzer/Types";
+import { InputSchedulerType } from "../../../fuzzer/schedulers/Types";
 
 /**
  * Header card implementing the DashboardCard contract.
@@ -22,8 +23,8 @@ export class HeaderCard implements DashboardCard {
   private _target: string;
   private _toolName: string;
   private _toolVersion: string;
-  private _engine: string;
-  private _scheduler: string;
+  private _engine: FuzzerEngineVersion;
+  private _scheduler: InputSchedulerType;
   private _options: FuzzOptions;
   private _cpuSampler: CpuSampler;
   private _stats?: CurrentRunStats;
@@ -32,12 +33,12 @@ export class HeaderCard implements DashboardCard {
 
   public constructor(config: HeaderCardConfig) {
     this._target = config.target;
-    this._toolName = config.toolName;
-    this._toolVersion = config.toolVersion;
+    this._toolName = Config.get("nanofuzz.name", "NaNofuzz");
+    this._toolVersion = process.env.NANOFUZZ_VERSION ?? pkg.version;
     this._engine = config.engine;
     this._scheduler = config.scheduler;
     this._options = config.options;
-    this._cpuSampler = config.cpuSampler ?? new CpuSampler();
+    this._cpuSampler = config.cpuSampler;
     this._fallbackStartTime = performance.now();
   } // fn: constructor
 
@@ -57,7 +58,7 @@ export class HeaderCard implements DashboardCard {
   public extract(): HeaderCardModel {
     const elapsedSec = this._getElapsedSec();
     const executed = this._getExecutedTests();
-    const throughputText = formatThroughputRate(executed, elapsedSec);
+    const throughputText = formatThroughput(executed, elapsedSec, "execs");
     const stopTarget = this._formatStopTarget();
 
     return {
@@ -202,12 +203,10 @@ export function renderHeaderCardLines(
 
 export type HeaderCardConfig = {
   target: string;
-  toolName: string;
-  toolVersion: string;
-  engine: string;
-  scheduler: string;
+  engine: FuzzerEngineVersion;
+  scheduler: InputSchedulerType;
   options: FuzzOptions;
-  cpuSampler?: CpuSampler;
+  cpuSampler: CpuSampler;
 };
 
 export type HeaderCardModel = {

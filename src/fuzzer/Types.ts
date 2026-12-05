@@ -400,6 +400,7 @@ export type FuzzTestingMessage = {
     branchesCovered: number;
     branchesTotal: number;
   };
+  generatorStats?: FuzzTestStats["generators"];
 };
 
 /**
@@ -410,6 +411,7 @@ export type FuzzWaitingForGeneratorMessage = {
   pendingGenerators: string[];
   stats: CurrentRunStats;
   pct: number;
+  generatorStats?: FuzzTestStats["generators"];
 };
 
 /**

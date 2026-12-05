@@ -1,25 +1,24 @@
 import { FuzzBusyStatusMessage } from "../../fuzzer/Types";
 import { DashboardCard } from "./DashboardCard";
 import { renderBoxBottom, renderBoxBottomWithDivider } from "./CliRenderers";
+import { ConsoleIsolator } from "../ConsoleIsolator";
 
 /**
  * Terminal dashboard coordinator managing the render loop, alternate screen buffer,
  * and card presentation.
  */
 export class CliDashboard {
-  private _stdout: CliDashboardStream;
-  private _asCli?: (fn: () => void) => void;
+  private _isolator: ConsoleIsolator;
   private _refreshIntervalMs: number;
   private _timer?: NodeJS.Timeout;
   private _isRunning = false;
   private _resizeListener?: () => void;
   private _cards: DashboardCard[];
 
-  public constructor(cards: DashboardCard[], options?: CliDashboardOptions) {
+  public constructor(cards: DashboardCard[], options: CliDashboardOptions) {
     this._cards = cards;
-    this._stdout = options?.stdout ?? process.stdout;
-    this._asCli = options?.asCli;
-    this._refreshIntervalMs = options?.refreshIntervalMs ?? 200;
+    this._isolator = options.isolator;
+    this._refreshIntervalMs = options.refreshIntervalMs;
   } // fn: constructor
 
   public get cards(): DashboardCard[] {
@@ -37,15 +36,12 @@ export class CliDashboard {
     if (this._isRunning) return;
     this._isRunning = true;
 
-    this._runCli(() => {
-      // Enter alternate screen buffer, clear screen, and hide cursor
-      this._stdout.write("\x1B[?1049h\x1B[2J\x1B[H\x1B[?25l");
-    });
+    this._isolator.writeDirect("\x1B[?1049h\x1B[2J\x1B[H\x1B[?25l");
 
     this._resizeListener = () => {
       this.render();
     };
-    this._stdout.on("resize", this._resizeListener);
+    process.stdout.on("resize", this._resizeListener);
 
     this.render();
     this._timer = setInterval(() => {
@@ -66,14 +62,11 @@ export class CliDashboard {
     }
 
     if (this._resizeListener) {
-      this._stdout.removeListener("resize", this._resizeListener);
+      process.stdout.removeListener("resize", this._resizeListener);
       this._resizeListener = undefined;
     }
 
-    this._runCli(() => {
-      // Restore cursor, leave alternate screen buffer, and reset terminal attributes
-      this._stdout.write("\x1B[0m\x1B[?25h\x1B[?1049l");
-    });
+    this._isolator.writeDirect("\x1B[0m\x1B[?25h\x1B[?1049l");
   } // fn: stop
 
   /**
@@ -94,8 +87,8 @@ export class CliDashboard {
     if (!this._isRunning) return;
 
     const width =
-      this._stdout.columns && this._stdout.columns > 0
-        ? this._stdout.columns
+      process.stdout.columns && process.stdout.columns > 0
+        ? process.stdout.columns
         : 80;
 
     const allLines: string[] = [];
@@ -115,18 +108,8 @@ export class CliDashboard {
     }
 
     const frame = "\x1B[H" + allLines.join("\r\n") + "\x1B[J";
-    this._runCli(() => {
-      this._stdout.write(frame);
-    });
+    this._isolator.writeDirect(frame);
   } // fn: render
-
-  private _runCli(fn: () => void): void {
-    if (this._asCli) {
-      this._asCli(fn);
-    } else {
-      fn();
-    }
-  } // fn: _runCli
 } // class: CliDashboard
 
 // ---------------------------------------------------------------------------
@@ -134,17 +117,6 @@ export class CliDashboard {
 // ---------------------------------------------------------------------------
 
 export type CliDashboardOptions = {
-  stdout?: CliDashboardStream;
-  asCli?: (fn: () => void) => void;
-  refreshIntervalMs?: number;
+  isolator: ConsoleIsolator;
+  refreshIntervalMs: number;
 };
-
-/**
- * Interface representing standard output write stream capabilities needed by CliDashboard.
- */
-export interface CliDashboardStream {
-  columns?: number;
-  write(buffer: string | Uint8Array): boolean;
-  on(event: string, listener: (...args: unknown[]) => void): this;
-  removeListener(event: string, listener: (...args: unknown[]) => void): this;
-}
