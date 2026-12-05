@@ -110,17 +110,17 @@ describe("fuzzer.oracles.PropertyOracle", () => {
 
   it("Property Oracle - judge handles error, timeout, skip, and values", async () => {
     const mockRunnerPass = new MockPropRunner("passVal", async () => ({
-      result: { tag: "value", value: "pass", seq: 0 },
+      result: { tag: "value", value: "pass", seq: 0, runTime: 1 },
       env: {},
     }));
 
     const mockRunnerFail = new MockPropRunner("failVal", async () => ({
-      result: { tag: "value", value: "fail", seq: 0 },
+      result: { tag: "value", value: "fail", seq: 0, runTime: 1 },
       env: {},
     }));
 
     const mockRunnerTimeout = new MockPropRunner("timeoutVal", async () => ({
-      result: { tag: "timeout", seq: 0 },
+      result: { tag: "timeout", seq: 0, runTime: 1 },
       env: {},
     }));
 
@@ -131,6 +131,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
         message: "crashed",
         stack: "Error: crashed",
         seq: 0,
+        runTime: 1,
       },
       env: {},
     }));

@@ -4,7 +4,6 @@ import {
   RunnerOverrides,
   RunnerResult,
   TypeHint,
-  ValidatorResult,
 } from "../AbstractRunner";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
@@ -14,12 +13,7 @@ import {
   isCoverageMapData,
   isRecordOfFileCoverageData,
 } from "../../measures/CoverageMeasure";
-import {
-  CoverageMapData,
-  Range,
-  FunctionMapping,
-  BranchMapping,
-} from "istanbul-lib-coverage";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
@@ -204,10 +198,15 @@ export class JavascriptRunner extends AbstractRunner {
       if (isParsedHostResponse(parsedRes)) {
         const seq = typeof parsedRes.seq === "number" ? parsedRes.seq : thisSeq;
         const validators = parsedRes.validators;
+        const runTime =
+          typeof parsedRes.runTime === "number" ? parsedRes.runTime : 0;
+        this.recordBusyTime(runTime);
+
         if (parsedRes.tag === "timeout") {
           resultInner = {
             tag: "timeout",
             seq,
+            runTime,
             validators,
           };
         } else if (parsedRes.tag === "skip") {
@@ -215,6 +214,7 @@ export class JavascriptRunner extends AbstractRunner {
             tag: "skip",
             message: parsedRes.message ?? "",
             seq,
+            runTime,
             validators,
           };
         } else if (parsedRes.tag === "error") {
@@ -225,6 +225,7 @@ export class JavascriptRunner extends AbstractRunner {
             stack: parsedRes.stack,
             source: parsedRes.source,
             seq,
+            runTime,
             validators,
           };
         } else {
@@ -232,6 +233,7 @@ export class JavascriptRunner extends AbstractRunner {
             tag: "value",
             value: parsedRes.value,
             seq,
+            runTime,
             validators,
           };
         }
@@ -241,6 +243,7 @@ export class JavascriptRunner extends AbstractRunner {
           name: "UnknownJavascriptRunnerError",
           message: "Invalid response from host",
           seq: thisSeq,
+          runTime: 0, // Invalid response from host; no productive run time
         };
       }
 
@@ -261,13 +264,21 @@ export class JavascriptRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (this._staticCoverage) {
         this._coverageInfo = structuredClone(this._staticCoverage);
       } else {
         this._coverageInfo = undefined;
       }
       if (e.name === PutTimeoutName) {
-        return { result: { tag: "timeout", seq: thisSeq }, env: {} };
+        return {
+          result: {
+            tag: "timeout",
+            seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
+          },
+          env: {},
+        };
       } else {
         return {
           result: {
@@ -276,6 +287,7 @@ export class JavascriptRunner extends AbstractRunner {
             message: e.message,
             stack: e.stack,
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
           },
           env: {},
         };
@@ -468,6 +480,13 @@ export class JavascriptRunner extends AbstractRunner {
   } // fn: _killHost
 
   /**
+   * Returns the PID of the spawned Node host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+
+  /**
    * Constructs NODE_PATH for NodeHost to resolve dependencies of target files
    * and extension runtime packages even when no workspace folder is open.
    */
@@ -517,30 +536,8 @@ export class JavascriptRunner extends AbstractRunner {
   }
 } // class: JavascriptRunner
 
-type FileCoverageData = {
-  path?: string;
-  statementMap?: { [key: string]: Range };
-  fnMap?: { [key: string]: FunctionMapping };
-  branchMap?: { [key: string]: BranchMapping };
-  s?: Record<string, number>;
-  f?: Record<string, number>;
-  b?: Record<string, number[]>;
-};
-
-type ParsedHostResponse = {
-  seq?: number;
-  tag?: "value" | "timeout" | "skip" | "error";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<string, ValidatorResult>;
-};
-
-function isParsedHostResponse(val: unknown): val is ParsedHostResponse {
-  return typeof val === "object" && val !== null;
+function isParsedHostResponse(val: unknown): val is RunnerResult["result"] {
+  return typeof val === "object" && val !== null && "tag" in val;
 }
 
 function getModuleFilename(

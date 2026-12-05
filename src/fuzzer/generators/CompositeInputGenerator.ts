@@ -502,6 +502,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
               name: "TransformerError",
               message: msg,
               seq: -1,
+              runTime: transformerResult.result.runTime,
             },
             env: {},
           },

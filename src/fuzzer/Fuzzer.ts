@@ -36,6 +36,7 @@ import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
   categorizeResult,
+  collectWorkerTelemetry,
   getIoKey,
   isError,
   isSameJudgments,
@@ -924,6 +925,12 @@ export class Tester {
                   this._compositeInputGenerator.getPendingGeneratorNames(),
                 stats: runStats,
                 pct: typeof stopCondition === "number" ? stopCondition : 0,
+                generatorStats: this._results.stats.generators,
+                workers: collectWorkerTelemetry(
+                  [runner],
+                  userGenRunner,
+                  transformRunner
+                ),
               });
             }, 200);
             try {
@@ -1086,6 +1093,11 @@ export class Tester {
           isCancelled: Boolean(cancelFn && cancelFn()),
           coverage: this._covMeasure?.getBranchCoverageSummary(),
           generatorStats: this._results.stats.generators,
+          workers: collectWorkerTelemetry(
+            [runner],
+            userGenRunner,
+            transformRunner
+          ),
         });
 
         const provenance =
@@ -1127,6 +1139,7 @@ export class Tester {
                   message: e.message,
                   stack: e.stack ?? "<no stack>",
                   seq: -1,
+                  runTime: 0, // Host process died or communication failed; no productive run time
                 },
                 env: {},
               };
@@ -1138,6 +1151,7 @@ export class Tester {
                   message: "unknown",
                   stack: "<no stack>",
                   seq: -1,
+                  runTime: 0, // Host process died or communication failed; no productive run time
                 },
                 env: {},
               };

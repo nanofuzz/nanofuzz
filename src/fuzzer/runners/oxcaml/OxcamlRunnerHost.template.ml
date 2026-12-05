@@ -161,6 +161,7 @@ let () =
             (Msgpck.String "message", Msgpck.String ("Failed to parse payload: " ^ Printexc.to_string exn));
             (Msgpck.String "source", Msgpck.String "put");
             (Msgpck.String "seq", Msgpck.Int (-1));
+            (Msgpck.String "runTime", Msgpck.Float 0.0);
           ] in
           send_msgpck stdout err_resp;
           Msgpck.Nil
@@ -199,14 +200,18 @@ let () =
           | exn -> Error ("Argument deserialization error: " ^ Printexc.to_string exn)
         in
 
+        let start_run = Unix.gettimeofday () in
+
         match deser_res with
         | Error err_msg ->
+          let run_time = (Unix.gettimeofday () -. start_run) *. 1000.0 in
           let resp = Msgpck.Map [
             (Msgpck.String "tag", Msgpck.String "error");
             (Msgpck.String "name", Msgpck.String "DeserializationError");
             (Msgpck.String "message", Msgpck.String err_msg);
             (Msgpck.String "source", Msgpck.String "put");
             (Msgpck.String "seq", Msgpck.Int seq);
+            (Msgpck.String "runTime", Msgpck.Float run_time);
             (Msgpck.String "coverageData", cov_to_msgpck ());
           ] in
           send_msgpck stdout resp;
@@ -222,6 +227,8 @@ let () =
               Error (`Exn (Printexc.to_string exn, bt))
           in
 
+          let run_time = (Unix.gettimeofday () -. start_run) *. 1000.0 in
+
           let response =
             match call_res with
             | Error (`Skip skip_msg) ->
@@ -229,6 +236,7 @@ let () =
                 (Msgpck.String "tag", Msgpck.String "skip");
                 (Msgpck.String "message", Msgpck.String skip_msg);
                 (Msgpck.String "seq", Msgpck.Int seq);
+                (Msgpck.String "runTime", Msgpck.Float run_time);
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ]
             | Error (`Exn (exn_msg, bt)) ->
@@ -239,6 +247,7 @@ let () =
                 (Msgpck.String "stack", Msgpck.String bt);
                 (Msgpck.String "source", Msgpck.String "put");
                 (Msgpck.String "seq", Msgpck.Int seq);
+                (Msgpck.String "runTime", Msgpck.Float run_time);
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ]
             | Ok out_msgpck ->
@@ -252,6 +261,7 @@ let () =
                 (Msgpck.String "tag", Msgpck.String "value");
                 (Msgpck.String "value", out_msgpck);
                 (Msgpck.String "seq", Msgpck.Int seq);
+                (Msgpck.String "runTime", Msgpck.Float run_time);
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ] @ val_assoc)
           in

@@ -5,7 +5,7 @@ import {
   RunnerResult,
   ValidatorResult,
 } from "../AbstractRunner";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -130,7 +130,7 @@ export class GoRunner extends AbstractRunner {
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
 
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: GoHostResponse = JSONN.parse(
+      const hostPayload: RunnerResult["result"] = JSONN.parse(
         rawResBuf.toString("utf-8")
       );
 
@@ -190,10 +190,26 @@ export class GoRunner extends AbstractRunner {
             } else {
               resultValidators[k] = { tag: "error", message: vMsg };
             }
-          } else {
+          } else if (v.tag === "value") {
             resultValidators[k] = { tag: "value", value: v.value };
           }
         }
+      }
+
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      this.recordBusyTime(runTime);
+
+      if (hostPayload.tag === "timeout") {
+        return {
+          result: {
+            tag: "timeout",
+            seq,
+            runTime,
+            ...(resultValidators ? { validators: resultValidators } : {}),
+          },
+          env: {},
+        };
       }
 
       if (hostPayload.tag === "skip") {
@@ -202,6 +218,7 @@ export class GoRunner extends AbstractRunner {
             tag: "skip",
             message: hostPayload.message ?? "Assumption failed",
             seq,
+            runTime,
             ...(resultValidators ? { validators: resultValidators } : {}),
           },
           env: {},
@@ -222,6 +239,7 @@ export class GoRunner extends AbstractRunner {
               tag: "skip",
               message: cleanMsg,
               seq,
+              runTime,
               ...(resultValidators ? { validators: resultValidators } : {}),
             },
             env: {},
@@ -235,6 +253,7 @@ export class GoRunner extends AbstractRunner {
             message: hostPayload.message ?? "",
             source: hostPayload.source === "host" ? "host" : "put",
             seq,
+            runTime,
             ...(resultValidators ? { validators: resultValidators } : {}),
           },
           env: {},
@@ -246,6 +265,7 @@ export class GoRunner extends AbstractRunner {
           tag: "value",
           value: hostPayload.value,
           seq,
+          runTime,
           ...(resultValidators ? { validators: resultValidators } : {}),
         },
         env: {},
@@ -254,14 +274,16 @@ export class GoRunner extends AbstractRunner {
       if (host) {
         this.killHost();
       }
-      if (
+      const isTimeout =
         e instanceof Error &&
-        (e.name === PutTimeoutName || e.message === "PutTimeout")
-      ) {
+        (e.name === PutTimeoutName || e.message === "PutTimeout");
+      this.recordRestart(isTimeout ? "timeout" : "crash");
+      if (isTimeout) {
         return {
           result: {
             tag: "timeout",
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
           },
           env: {},
         };
@@ -278,6 +300,7 @@ export class GoRunner extends AbstractRunner {
             tag: "skip",
             message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
           },
           env: {},
         };
@@ -290,6 +313,7 @@ export class GoRunner extends AbstractRunner {
           stack: err.stack,
           source: "put",
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
         },
         env: {},
       };
@@ -469,19 +493,11 @@ export class GoRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: killHost
-} // class: GoRunner
 
-type GoHostResponse = {
-  tag: "value" | "error" | "skip" | "timeout";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: string;
-  seq?: number;
-  validators?: Record<
-    string,
-    { tag: "value" | "error" | "skip"; value?: unknown; message?: string }
-  >;
-  coverageData?: Record<string, FileCoverageData>;
-};
+  /**
+   * Returns the PID of the spawned Go host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+} // class: GoRunner

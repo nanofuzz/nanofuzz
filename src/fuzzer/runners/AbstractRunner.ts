@@ -1,12 +1,20 @@
 import { CoverageMapData } from "istanbul-lib-coverage";
-import { VmGlobals } from "../Types";
+import {
+  VmGlobals,
+  WorkerKind,
+  WorkerRestartEvent,
+  WorkerTelemetryItem,
+} from "../Types";
 import { AbstractHost } from "./AbstractHost";
+import { HostWatchdog } from "./HostWatchdog";
 
 /**
  * Abstract test runner class
  */
 export abstract class AbstractRunner {
   protected readonly _name: string;
+  protected _busyTimeMs = 0;
+  protected _restarts: WorkerRestartEvent[] = [];
 
   /**
    * Creates a new test runner for a given module and exported module function.
@@ -31,6 +39,69 @@ export abstract class AbstractRunner {
   public get filename(): string | undefined {
     return undefined;
   } // get: filename
+
+  /**
+   * Returns the PID of the active runner host process if spawned.
+   */
+  public get pid(): number | undefined {
+    return undefined;
+  } // get: pid
+
+  /**
+   * Cumulative execution time spent inside the runner in milliseconds.
+   */
+  public get busyTimeMs(): number {
+    return this._busyTimeMs;
+  } // get: busyTimeMs
+
+  /**
+   * Returns current RSS memory usage in MB sampled by HostWatchdog.
+   */
+  public get memoryMb(): number | undefined {
+    return HostWatchdog.getMemoryMb(this.pid);
+  } // get: memoryMb
+
+  /**
+   * Host restart events recorded for this runner.
+   */
+  public get restarts(): readonly WorkerRestartEvent[] {
+    return this._restarts;
+  } // get: restarts
+
+  /**
+   * Records execution time spent running on this runner.
+   *
+   * @param ms Execution duration in milliseconds
+   */
+  public recordBusyTime(ms: number): void {
+    this._busyTimeMs += ms;
+  } // fn: recordBusyTime
+
+  /**
+   * Records a host process restart event with a reason.
+   *
+   * @param reason The trigger for the restart
+   */
+  public recordRestart(reason: string = "error"): void {
+    this._restarts.push({ time: Date.now(), reason });
+  } // fn: recordRestart
+
+  /**
+   * Constructs a telemetry item snapshot for this runner.
+   *
+   * @param id Worker identifier (e.g., 'R0', 'G0', 'T0')
+   * @param kind Worker kind ('run', 'gen', 'trn')
+   * @returns Telemetry snapshot
+   */
+  public getTelemetry(id: string, kind: WorkerKind): WorkerTelemetryItem {
+    return {
+      id,
+      kind,
+      busyTimeMs: this._busyTimeMs,
+      memoryMb: this.memoryMb,
+      restarts: [...this._restarts],
+    };
+  } // fn: getTelemetry
 
   /**
    * Optional coverage info captured during test runner initialization or execution.
@@ -65,9 +136,10 @@ export abstract class AbstractRunner {
   /**
    * Executes the test with a set of inputs and a timeout threshold.
    *
-   * @param `inputs` test inputs
-   * @param timeout  timeout threshold
+   * @param inputs test inputs
+   * @param timeout timeout threshold
    * @param validators optional list of validator function names to execute in-host
+   * @param env optional environment variables
    */
   public abstract run(
     inputs: unknown[],
@@ -207,9 +279,8 @@ export type RunnerResult = {
   result: (
     | {
         tag: "timeout";
-        coverageData?: Record<string, number[]>;
+        coverageData?: RunnerCoverage;
         coverageArcs?: Record<string, Arc[]>;
-        staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
       }
     | {
@@ -218,28 +289,25 @@ export type RunnerResult = {
         message: string;
         stack?: string;
         source?: "put" | "host"; // if the error originated within the put
-        coverageData?: Record<string, number[]>;
+        coverageData?: RunnerCoverage;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
-        staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
       }
     | {
         tag: "skip";
         message: string;
-        coverageData?: Record<string, number[]>;
+        coverageData?: RunnerCoverage;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
-        staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
       }
     | {
         tag: "value";
         value: unknown;
-        coverageData?: Record<string, number[]>;
+        coverageData?: RunnerCoverage;
         coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
-        staticCoverage?: PythonCoverageMapData;
         validators?: Record<string, ValidatorResult>;
       }
-  ) & { seq: number };
+  ) & { seq: number; runTime: number };
   env: VmGlobals;
 };
 

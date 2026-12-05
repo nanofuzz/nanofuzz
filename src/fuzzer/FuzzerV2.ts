@@ -34,6 +34,7 @@ import { MeasureFactory } from "./measures/MeasureFactory";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
+  collectWorkerTelemetry,
   getIoKey,
   isError,
   isSameJudgments,
@@ -490,6 +491,12 @@ export class FuzzerV2 {
                   this._compositeInputGenerator.getPendingGeneratorNames(),
                 stats: this._stats!.currentRun,
                 pct: typeof stopCondition === "number" ? stopCondition : 0,
+                generatorStats: this._stats!.results.stats.generators,
+                workers: collectWorkerTelemetry(
+                  this._executor?.workers ?? [],
+                  this._executor?.userGenRunner,
+                  this._executor?.transformRunner
+                ),
               });
             }, 200);
             try {
@@ -865,6 +872,11 @@ export class FuzzerV2 {
       isCancelled: cancelFn(),
       coverage: this._covMeasure?.getBranchCoverageSummary(),
       generatorStats: this._stats!.results.stats.generators,
+      workers: collectWorkerTelemetry(
+        this._executor?.workers ?? [],
+        this._executor?.userGenRunner,
+        this._executor?.transformRunner
+      ),
     });
   } // fn: _notify
 

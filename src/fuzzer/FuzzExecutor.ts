@@ -212,6 +212,7 @@ export class FuzzExecutor {
             message: e.message,
             stack: e.stack ?? "<no stack>",
             seq: -1,
+            runTime: 0, // Host process died or communication failed; no productive run time
           },
           env: {},
         };
@@ -223,6 +224,7 @@ export class FuzzExecutor {
             message: "unknown",
             stack: "<no stack>",
             seq: -1,
+            runTime: 0, // Host process died or communication failed; no productive run time
           },
           env: {},
         };

@@ -49,6 +49,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           tag: "value",
           value: [42, "hello"],
           seq: 1,
+          runTime: 1,
         },
         env: {},
       };
@@ -97,6 +98,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
             tag: "value",
             value: [99, "world"],
             seq: 1,
+            runTime: 1,
           },
           env: {},
         };
@@ -106,6 +108,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           tag: "value",
           value: undefined,
           seq: 2,
+          runTime: 1,
         },
         env: {},
       };
@@ -139,6 +142,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           message: "something exploded in generator",
           stack: "TypeError: something exploded",
           seq: 1,
+          runTime: 1,
         },
         env: {},
       };
@@ -180,6 +184,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
             name: "TemporaryError",
             message: "transient network/timeout failure",
             seq: 1,
+            runTime: 1,
           },
           env: {},
         };
@@ -189,6 +194,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           tag: "value",
           value: [42, "recovered"],
           seq: 2,
+          runTime: 1,
         },
         env: {},
       };
@@ -218,6 +224,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           tag: "skip",
           message: "Cannot assume this",
           seq: 1,
+          runTime: 1,
         },
         env: {},
       };
@@ -248,6 +255,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         result: {
           tag: "timeout",
           seq: 1,
+          runTime: 1,
         },
         env: {},
       };
@@ -277,6 +285,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           tag: "value",
           value: 12345, // invalid: should be [12345, ...]
           seq: 1,
+          runTime: 1,
         },
         env: {},
       };

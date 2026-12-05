@@ -48,6 +48,8 @@ enum RunnerResultPayload {
     Value {
         value: serde_json::Value,
         seq: i64,
+        #[serde(rename = "runTime")]
+        run_time: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
@@ -59,6 +61,8 @@ enum RunnerResultPayload {
         message: String,
         source: &'static str,
         seq: i64,
+        #[serde(rename = "runTime")]
+        run_time: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
@@ -68,6 +72,8 @@ enum RunnerResultPayload {
     Skip {
         message: String,
         seq: i64,
+        #[serde(rename = "runTime")]
+        run_time: f64,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
         coverage_data: Option<HashMap<String, nanofuzz_runtime::coverage::FileCoverage>>,
     },
@@ -135,6 +141,7 @@ fn main() -> io::Result<()> {
                     message: format!("Failed to deserialize runner payload: {}", e),
                     source: "put",
                     seq: -1,
+                    run_time: 0.0,
                     validators: None,
                     coverage_data: None,
                 };
@@ -156,6 +163,8 @@ fn main() -> io::Result<()> {
 
         /* __NANOFUZZ_ARG_CONVERSIONS__ */
 
+        let start_run = std::time::Instant::now();
+
         let call_res = catch_unwind(AssertUnwindSafe(|| {
             /* __NANOFUZZ_FN_CALL__ */
             json_val
@@ -165,21 +174,25 @@ fn main() -> io::Result<()> {
             Ok(json_val) => {
                 /* __NANOFUZZ_VALIDATORS__ */
                 let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
+                let run_time = start_run.elapsed().as_secs_f64() * 1000.0;
                 RunnerResultPayload::Value {
                     value: json_val,
                     seq: input.seq,
+                    run_time,
                     validators: validators_res,
                     coverage_data: cov_data,
                 }
             }
             Err(panic_err) => {
                 let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
+                let run_time = start_run.elapsed().as_secs_f64() * 1000.0;
                 if let Some(assump) =
                     panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
                 {
                     RunnerResultPayload::Skip {
                         message: assump.message.clone(),
                         seq: input.seq,
+                        run_time,
                         coverage_data: cov_data,
                     }
                 } else {
@@ -197,6 +210,7 @@ fn main() -> io::Result<()> {
                         message: msg,
                         source: "put",
                         seq: input.seq,
+                        run_time,
                         validators: None,
                         coverage_data: cov_data,
                     }
@@ -212,6 +226,7 @@ fn main() -> io::Result<()> {
                     message: format!("Serialization failure: {}", e),
                     source: "host",
                     seq: input.seq,
+                    run_time: 0.0,
                     validators: None,
                     coverage_data: None,
                 };

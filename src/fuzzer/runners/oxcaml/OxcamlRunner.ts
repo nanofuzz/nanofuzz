@@ -3,7 +3,6 @@ import {
   AbstractRunner,
   RunnerOverrides,
   RunnerResult,
-  ValidatorResult,
   TypeHint,
   RunnerInput,
 } from "../AbstractRunner";
@@ -127,7 +126,7 @@ export class OxcamlRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: OxcamlHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: RunnerResult["result"] = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
@@ -171,12 +170,17 @@ export class OxcamlRunner extends AbstractRunner {
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
       const hostValidators = hostPayload.validators;
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      this.recordBusyTime(runTime);
+
       let resultInner: RunnerResult["result"];
 
       if (hostPayload.tag === "timeout") {
         resultInner = {
           tag: "timeout",
           seq,
+          runTime,
           ...(hostValidators ? { validators: hostValidators } : {}),
         };
       } else if (hostPayload.tag === "skip") {
@@ -184,6 +188,7 @@ export class OxcamlRunner extends AbstractRunner {
           tag: "skip",
           message: hostPayload.message ?? "",
           seq,
+          runTime,
           ...(hostValidators ? { validators: hostValidators } : {}),
         };
       } else if (hostPayload.tag === "error") {
@@ -194,6 +199,7 @@ export class OxcamlRunner extends AbstractRunner {
           stack: hostPayload.stack,
           source: hostPayload.source ?? "put",
           seq,
+          runTime,
           ...(hostValidators ? { validators: hostValidators } : {}),
         };
       } else {
@@ -206,6 +212,7 @@ export class OxcamlRunner extends AbstractRunner {
           tag: "value",
           value: val,
           seq,
+          runTime,
           ...(hostValidators ? { validators: hostValidators } : {}),
         };
       }
@@ -219,8 +226,16 @@ export class OxcamlRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (e.name === PutTimeoutName) {
-        return { result: { tag: "timeout", seq: thisSeq }, env: {} };
+        return {
+          result: {
+            tag: "timeout",
+            seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
+          },
+          env: {},
+        };
       } else {
         return {
           result: {
@@ -229,6 +244,7 @@ export class OxcamlRunner extends AbstractRunner {
             message: e.message,
             stack: e.stack,
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
           },
           env: {},
         };
@@ -334,6 +350,13 @@ export class OxcamlRunner extends AbstractRunner {
   } // fn: killHost
 
   /**
+   * Returns the PID of the spawned OCaml host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+
+  /**
    * Cleans up the host process after test execution finishes.
    */
   public override async onRunEnd(): Promise<void> {
@@ -341,18 +364,6 @@ export class OxcamlRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: OxcamlRunner
-
-type OxcamlHostResponse = {
-  tag: "value" | "error" | "skip" | "timeout";
-  seq?: number;
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: CoverageMapData;
-};
 
 /**
  * Transforms the raw value returned from the OCaml host process back to JavaScript domain types.

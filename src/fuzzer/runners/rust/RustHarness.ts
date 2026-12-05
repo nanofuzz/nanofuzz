@@ -649,6 +649,7 @@ function generateHarnessSource(
                     message: format!("Argument ${i} deserialization error: {}", e),
                     source: "put",
                     seq: input.seq,
+                    run_time: 0.0,
                     validators: None,
                     coverage_data: None,
                 };

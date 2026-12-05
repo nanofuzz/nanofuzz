@@ -282,6 +282,7 @@ describe("ui/FuzzTextFormatter", () => {
       pct: 50,
       stillInjecting: false,
       isCancelled: false,
+      workers: [],
     });
     expect(msg).toContain("Testing new input# 11: myTarget(42,");
     expect(msg).toContain("Passed: 9");
@@ -293,6 +294,7 @@ describe("ui/FuzzTextFormatter", () => {
       pendingGenerators: ["AI", "Mutation"],
       stats: emptyStats,
       pct: 0,
+      workers: [],
     });
     expect(msg).toContain("Waiting for AI, Mutation input generator...");
     expect(msg).toContain("Passed: 9");

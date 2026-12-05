@@ -7,13 +7,14 @@ import { CpuSampler } from "../../fuzzer/Util";
 describe("ui/dashboard/CliDashboard", () => {
   it("starts, renders, and stops with terminal buffer controls", () => {
     let output = "";
-    const origStdoutWrite = process.stdout.write;
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      output += String(chunk);
-      return true;
-    };
-
     const isolator = ConsoleIsolator.activate();
+    spyOn(isolator, "writeDirect").and.callFake(
+      (chunk: string | Uint8Array): boolean => {
+        output += String(chunk);
+        return true;
+      }
+    );
+
     const options = FuzzConfigStore.getDefaultFuzzOptions();
     const cpuSampler = new CpuSampler();
     const headerCard = new HeaderCard({
@@ -43,7 +44,6 @@ describe("ui/dashboard/CliDashboard", () => {
       // Verify restore buffer escape code was sent
       expect(output).toContain("\x1B[?1049l");
     } finally {
-      process.stdout.write = origStdoutWrite;
       isolator.restore();
     }
   });

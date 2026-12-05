@@ -1015,7 +1015,7 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
     class MockTransformerRunner extends AbstractRunner {
       public override async run(): Promise<RunnerResult> {
         return {
-          result: { tag: "value", value: [1], seq: 0 },
+          result: { tag: "value", value: [1], seq: 0, runTime: 1 },
           env: {},
         };
       }
@@ -1383,7 +1383,7 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
       public override async run(inputs: unknown[]): Promise<RunnerResult> {
         const n = typeof inputs[0] === "number" ? inputs[0] : 0;
         return {
-          result: { tag: "value", value: [n * 10], seq: 0 },
+          result: { tag: "value", value: [n * 10], seq: 0, runTime: 1 },
           env: {},
         };
       }

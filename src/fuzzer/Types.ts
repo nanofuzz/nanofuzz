@@ -384,6 +384,21 @@ export type FuzzInstrumentingMessage = {
   file: string;
 };
 
+export type WorkerKind = "run" | "gen" | "trn";
+
+export type WorkerRestartEvent = {
+  time: number;
+  reason: string;
+};
+
+export type WorkerTelemetryItem = {
+  id: string; // e.g. "R0", "R1", "G0", "T0"
+  kind: WorkerKind;
+  busyTimeMs: number;
+  memoryMb?: number;
+  restarts: WorkerRestartEvent[];
+};
+
 /**
  * Emitted when a specific test input is being tested against the PUT.
  */
@@ -401,6 +416,7 @@ export type FuzzTestingMessage = {
     branchesTotal: number;
   };
   generatorStats?: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
 };
 
 /**
@@ -412,6 +428,7 @@ export type FuzzWaitingForGeneratorMessage = {
   stats: CurrentRunStats;
   pct: number;
   generatorStats?: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
 };
 
 /**

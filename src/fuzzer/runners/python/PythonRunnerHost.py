@@ -86,6 +86,7 @@ import ctypes
 import sysconfig
 import inspect
 import asyncio
+import time
 
 
 # autopep8: on
@@ -178,12 +179,11 @@ class RunnerValueResult(TypedDict):
     tag: Literal["value"]
     value: Any
     seq: int
+    runTime: float
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
     coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # static coverage data
-    staticCoverage: NotRequired[dict[str, dict[str, List]]]
     # in-host validator results
     validators: NotRequired[dict[str, Any]]
 
@@ -195,12 +195,11 @@ class RunnerErrorResult(TypedDict):
     stack: NotRequired[str]
     source: Literal["put", "host"]
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
     coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # static coverage data
-    staticCoverage: NotRequired[dict[str, dict[str, List]]]
     # in-host validator results
     validators: NotRequired[dict[str, Any]]
 
@@ -209,12 +208,11 @@ class RunnerSkipResult(TypedDict):
     tag: Literal["skip"]
     message: str
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
     coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # static coverage data
-    staticCoverage: NotRequired[dict[str, dict[str, List]]]
     # in-host validator results
     validators: NotRequired[dict[str, Any]]
 
@@ -222,12 +220,11 @@ class RunnerSkipResult(TypedDict):
 class RunnerTimeoutResult(TypedDict):
     tag: Literal["timeout"]
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
     coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # static coverage data
-    staticCoverage: NotRequired[dict[str, dict[str, List]]]
     # in-host validator results
     validators: NotRequired[dict[str, Any]]
 
@@ -690,14 +687,16 @@ def program_files(
         raise ValueError(
             f"Invalid coverage_scope '{coverage_scope}'. Allowed values: {VALID_COVERAGE_SCOPES}"
         )
-    root = os.path.realpath(source_root) if source_root else os.path.dirname(filename)
+    root = os.path.realpath(
+        source_root) if source_root else os.path.dirname(filename)
 
     # Explicit file whitelist override (e.g. CLI or benchmark harness targeting a specific PUT file)
     include_env = os.environ.get("NANOFUZZ_COVERAGE_INCLUDE_FILES")
     if include_env:
         raw_includes = json.loads(include_env)
         target_files = [
-            os.path.realpath(f) if os.path.isabs(f) else os.path.realpath(os.path.join(root, f))
+            os.path.realpath(f) if os.path.isabs(
+                f) else os.path.realpath(os.path.join(root, f))
             for f in raw_includes
         ]
         existing_targets = [f for f in target_files if os.path.exists(f)]
@@ -975,6 +974,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         error = e
         error_name = "ArgumentError"
 
+    start_host_exec = time.perf_counter()
     if error is None:
         try:
             with redirect_stdout(io.StringIO()) as f:
@@ -1092,11 +1092,13 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                             [src, dest] for src, dest in arcs)
 
     val_dict = validator_results if validator_results else None
+    run_time = (time.perf_counter() - start_host_exec) * 1000.0
 
     if is_timeout:
         res_timeout: RunnerTimeoutResult = {
             "tag": "timeout",
             "seq": input["seq"],
+            "runTime": run_time,
             "coverageData": coverageData,
             "coverageArcs": coverageArcs,
         }
@@ -1109,6 +1111,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             tag="skip",
             message=str(skip),
             seq=input["seq"],
+            runTime=run_time,
             coverageData=coverageData,
             coverageArcs=coverageArcs,
         )
@@ -1121,6 +1124,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             "source": "put",
             "stack": "".join(traceback.format_exception(error)),
             "seq": input["seq"],
+            "runTime": run_time,
             "coverageData": coverageData,
             "coverageArcs": coverageArcs,
         }
@@ -1132,6 +1136,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         "tag": "value",
         "value": sanitize_output(value),
         "seq": input["seq"],
+        "runTime": run_time,
         "coverageData": coverageData,
         "coverageArcs": coverageArcs,
     }

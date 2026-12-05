@@ -356,6 +356,8 @@ public class JavaRunnerHost {
       runtimeData.reset();
     }
 
+    long startRun = System.nanoTime();
+
     Callable<Object> task = () -> finalMethod.invoke(finalInstance, finalArgs);
     Future<Object> future = executor.submit(task);
 
@@ -370,12 +372,14 @@ public class JavaRunnerHost {
         executor.shutdownNow();
         executor = createExecutor();
         response.put("tag", "timeout");
+        response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
         return response;
       } catch (ExecutionException ee) {
         caughtException = ee.getCause() != null ? ee.getCause() : ee;
       } catch (InterruptedException ie) {
         future.cancel(true);
         response.put("tag", "timeout");
+        response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
         return response;
       }
     } else {
@@ -385,6 +389,7 @@ public class JavaRunnerHost {
         caughtException = ee.getCause() != null ? ee.getCause() : ee;
       } catch (InterruptedException ie) {
         response.put("tag", "timeout");
+        response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
         return response;
       }
     }
@@ -396,6 +401,7 @@ public class JavaRunnerHost {
     if (caughtException instanceof UnsatisfiedAssumptionException uae) {
       response.put("tag", "skip");
       response.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
+      response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
       return response;
     }
 
@@ -482,6 +488,7 @@ public class JavaRunnerHost {
       }
     }
 
+    response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
     return response;
   } // fn: handleRequest
 

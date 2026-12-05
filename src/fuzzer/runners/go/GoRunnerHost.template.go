@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/nanofuzz/runtime"
 	"github.com/nanofuzz/runtime/coverage"
@@ -32,6 +33,7 @@ type RunnerResultPayload struct {
 	Name         string                           `json:"name,omitempty"`
 	Source       string                           `json:"source,omitempty"`
 	Seq          int64                            `json:"seq"`
+	RunTime      float64                          `json:"runTime,omitempty"`
 	Validators   map[string]ValidatorResult       `json:"validators,omitempty"`
 	CoverageData map[string]coverage.FileCoverage `json:"coverageData,omitempty"`
 }
@@ -95,6 +97,7 @@ func main() {
 				Message: err.Error(),
 				Source:  "put",
 				Seq:     -1,
+				RunTime: 0,
 			}
 			_ = writeMsg(resp)
 			continue
@@ -115,6 +118,8 @@ func main() {
 		var panicked any
 		var isSkip bool
 		var skipMsg string
+
+		startRun := time.Now()
 
 		func() {
 			defer func() {
@@ -146,12 +151,14 @@ func main() {
 		}()
 
 		covData := coverage.TakeMultiHits(MANIFEST)
+		runTime := float64(time.Since(startRun).Microseconds()) / 1000.0
 
 		if isSkip {
 			resp := RunnerResultPayload{
 				Tag:          "skip",
 				Message:      skipMsg,
 				Seq:          input.Seq,
+				RunTime:      runTime,
 				CoverageData: covData,
 			}
 			_ = writeMsg(resp)
@@ -165,6 +172,7 @@ func main() {
 				Message:      fmt.Sprint(panicked),
 				Source:       "put",
 				Seq:          input.Seq,
+				RunTime:      runTime,
 				CoverageData: covData,
 			}
 			_ = writeMsg(resp)
@@ -174,10 +182,12 @@ func main() {
 		var validatorsRes map[string]ValidatorResult
 		/* __NANOFUZZ_VALIDATORS__ */
 
+		runTime = float64(time.Since(startRun).Microseconds()) / 1000.0
 		resp := RunnerResultPayload{
 			Tag:          "value",
 			Value:        outVal,
 			Seq:          input.Seq,
+			RunTime:      runTime,
 			Validators:   validatorsRes,
 			CoverageData: covData,
 		}

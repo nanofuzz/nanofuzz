@@ -200,6 +200,7 @@ async function main() {
       continue;
     }
 
+    const startHostExec = performance.now();
     const putExec = await invokeWithTimeout(
       fnToExec,
       hydratedArgs,
@@ -268,11 +269,14 @@ async function main() {
     const valDict =
       Object.keys(validatorResults).length > 0 ? validatorResults : undefined;
 
+    const runTime = performance.now() - startHostExec;
+
     let resultMsg: Record<string, unknown>;
     if (putExec.tag === "timeout") {
       resultMsg = {
         tag: "timeout",
         seq: input.seq,
+        runTime,
         coverageData: currentCoverage,
         validators: valDict,
       };
@@ -281,6 +285,7 @@ async function main() {
         tag: "skip",
         message: putExec.errMsg,
         seq: input.seq,
+        runTime,
         coverageData: currentCoverage,
       };
     } else if (putExec.tag === "error") {
@@ -291,6 +296,7 @@ async function main() {
         stack: putExec.errStack,
         source: "put",
         seq: input.seq,
+        runTime,
         coverageData: currentCoverage,
         validators: valDict,
       };
@@ -299,6 +305,7 @@ async function main() {
         tag: "value",
         value: sanitizeOutput(putExec.value),
         seq: input.seq,
+        runTime,
         coverageData: currentCoverage,
         validators: valDict,
       };

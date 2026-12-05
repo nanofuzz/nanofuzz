@@ -149,6 +149,8 @@ export class PythonRunner extends AbstractRunner {
         env: {},
       };
 
+      this.recordBusyTime(result.result.runTime);
+
       if (result.result.seq >= 0 && result.result.seq !== thisSeq) {
         throw new Error(
           `Internal error: RunnerResult seq# does not match RunnerInput`
@@ -160,14 +162,6 @@ export class PythonRunner extends AbstractRunner {
         this._coverageInfo = undefined;
         this._lastRunCoverage = undefined;
       } else {
-        if (
-          result.result.staticCoverage &&
-          Object.keys(result.result.staticCoverage).length > 0
-        ) {
-          const staticCov = result.result.staticCoverage;
-          this._coverageInfo = staticCov;
-          this._pgmFiles = Object.keys(staticCov);
-        }
         if (!this._coverageInfo) {
           this._coverageInfo = {};
         }
@@ -228,6 +222,7 @@ export class PythonRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (this._staticCoverage) {
         this._coverageInfo = structuredClone(this._staticCoverage);
       } else {
@@ -235,7 +230,14 @@ export class PythonRunner extends AbstractRunner {
       }
       this._lastRunCoverage = undefined;
       if (e.name === PutTimeoutName) {
-        return { result: { tag: "timeout", seq: thisSeq }, env: {} };
+        return {
+          result: {
+            tag: "timeout",
+            seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
+          },
+          env: {},
+        };
       } else {
         return {
           result: {
@@ -244,6 +246,7 @@ export class PythonRunner extends AbstractRunner {
             message: e.message,
             stack: e.stack,
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
           },
           env: {},
         };
@@ -724,6 +727,13 @@ export class PythonRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: _killHost
+
+  /**
+   * Returns the PID of the spawned Python host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 } // class: PythonRunner
 
 /**
