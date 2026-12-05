@@ -8,42 +8,46 @@ import { FuzzBusyStatusMessage, FuzzOptions } from "../../../fuzzer/Types";
 const SPARK_BARS = [" ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
 /**
- * Renders a sequence of normalized numbers (0..1) into a Unicode sparkline string.
+ * Renders a full campaign coverage curve sampled across the elapsed time from 0s to now.
  *
- * @param values Array of numbers between 0 and 1
- * @param targetWidth Max character width to render
+ * @param samples Array of timestamped coverage samples
+ * @param targetWidth Max character width for sparkline
+ * @param totalDurationSec Total elapsed seconds from start of run to now
  * @returns Sparkline string
  */
-export function renderSparkline(values: number[], targetWidth: number): string {
+export function renderCoverageCurve(
+  samples: { timeSec: number; pct: number }[],
+  targetWidth: number,
+  totalDurationSec: number
+): string {
   if (targetWidth <= 0) return "";
-  if (values.length === 0) return " ".repeat(targetWidth);
+  if (samples.length === 0) return " ".repeat(targetWidth);
 
-  // If we have more values than space, downsample evenly
-  const sampled: number[] = [];
-  if (values.length <= targetWidth) {
-    sampled.push(...values);
-    // Pad left with initial value or zeroes if fewer points than width
-    while (sampled.length < targetWidth) {
-      sampled.unshift(sampled[0] ?? 0);
+  const duration = Math.max(0.001, totalDurationSec);
+  const result: string[] = [];
+
+  for (let i = 0; i < targetWidth; i++) {
+    // Time at this visual column
+    const colTime = (i / targetWidth) * duration;
+    // Find the latest sample whose timeSec <= colTime
+    let sampleVal = samples[0].pct;
+    for (let s = 0; s < samples.length; s++) {
+      if (samples[s].timeSec <= colTime) {
+        sampleVal = samples[s].pct;
+      } else {
+        break;
+      }
     }
-  } else {
-    for (let i = 0; i < targetWidth; i++) {
-      const idx = Math.floor((i / targetWidth) * values.length);
-      sampled.push(values[idx]);
-    }
+    const clamped = Math.max(0, Math.min(1, isNaN(sampleVal) ? 0 : sampleVal));
+    const idx = Math.min(
+      SPARK_BARS.length - 1,
+      Math.floor(clamped * (SPARK_BARS.length - 1))
+    );
+    result.push(SPARK_BARS[idx]);
   }
 
-  return sampled
-    .map((v) => {
-      const clamped = Math.max(0, Math.min(1, isNaN(v) ? 0 : v));
-      const idx = Math.min(
-        SPARK_BARS.length - 1,
-        Math.floor(clamped * (SPARK_BARS.length - 1))
-      );
-      return SPARK_BARS[idx];
-    })
-    .join("");
-} // fn: renderSparkline
+  return result.join("");
+} // fn: renderCoverageCurve
 
 /**
  * Coverage card implementing the DashboardCard contract.
@@ -54,7 +58,8 @@ export class CoverageCard implements DashboardCard {
 
   private _options: FuzzOptions;
   private _coverageSummary?: { branchesCovered: number; branchesTotal: number };
-  private _coverageHistory: number[] = [];
+  private _samples: { timeSec: number; pct: number }[] = [];
+  private _startTime = 0;
   private _lastNewBranchTime?: number;
 
   public constructor(options: FuzzOptions) {
@@ -69,18 +74,26 @@ export class CoverageCard implements DashboardCard {
   } // fn: isAvailable
 
   public update(msg: FuzzBusyStatusMessage): void {
+    if (this._startTime === 0) {
+      this._startTime = performance.now();
+    }
     if (msg.type === "testing" && msg.coverage) {
+      const now = performance.now();
+      const elapsedSec = Math.max(0, (now - this._startTime) / 1000);
       const cov = msg.coverage;
       const prevCovered = this._coverageSummary?.branchesCovered ?? 0;
       if (cov.branchesCovered > prevCovered) {
-        this._lastNewBranchTime = performance.now();
+        this._lastNewBranchTime = now;
       }
 
       const normalized =
         cov.branchesTotal > 0 ? cov.branchesCovered / cov.branchesTotal : 0;
-      this._coverageHistory.push(normalized);
-      if (this._coverageHistory.length > 80) {
-        this._coverageHistory.shift();
+
+      // Append time-series sample
+      this._samples.push({ timeSec: elapsedSec, pct: normalized });
+      if (this._samples.length > 500) {
+        // Subsample down to keep memory minimal
+        this._samples = this._samples.filter((_, idx) => idx % 2 === 0);
       }
 
       this._coverageSummary = cov;
@@ -92,16 +105,20 @@ export class CoverageCard implements DashboardCard {
     const branchesCovered = summary?.branchesCovered ?? 0;
     const branchesTotal = summary?.branchesTotal ?? 0;
     const pct = branchesTotal > 0 ? (branchesCovered / branchesTotal) * 100 : 0;
+    const now = performance.now();
     const lastNewBranchSecAgo =
       this._lastNewBranchTime !== undefined
-        ? Math.max(0, (performance.now() - this._lastNewBranchTime) / 1000)
+        ? Math.max(0, (now - this._lastNewBranchTime) / 1000)
         : undefined;
+    const totalDurationSec =
+      this._startTime > 0 ? Math.max(0.1, (now - this._startTime) / 1000) : 0.1;
 
     return {
       branchesCovered,
       branchesTotal,
       pct,
-      history: [...this._coverageHistory],
+      samples: [...this._samples],
+      totalDurationSec,
       lastNewBranchSecAgo,
     };
   } // fn: extract
@@ -136,18 +153,24 @@ export function renderCoverageCardLines(
   const dashesNeeded = Math.max(0, innerWidth - (titleText.length + 3));
   const topBorder = `├─ ${titleText} ${"─".repeat(dashesNeeded)}┤`;
 
-  // Content line: [  ▂▃▅▆▆▇▇██████████████████████████████████████████████████████]  Last new branch: 22s ago
+  // Content line: 0s [  ▂▃▅▆▆▇▇██████████████████████████████████████████████████████] now | Last new: 22s ago
   const suffix =
     model.lastNewBranchSecAgo !== undefined
-      ? `  Last new branch: ${Math.round(model.lastNewBranchSecAgo)}s ago`
+      ? ` | Last new: ${Math.round(model.lastNewBranchSecAgo)}s ago`
       : "";
-  const suffixLen = visibleWidth(suffix);
+  const prefix = "0s [";
+  const post = "] now" + suffix;
+  const fixedLen = visibleWidth(prefix) + visibleWidth(post);
 
   const availableContent = innerWidth - 2;
-  const sparklineWidth = Math.max(10, availableContent - suffixLen - 2); // 2 for "[" and "]"
+  const sparklineWidth = Math.max(10, availableContent - fixedLen);
 
-  const sparkline = renderSparkline(model.history, sparklineWidth);
-  const rawContent = `[${sparkline}]${suffix}`;
+  const sparkline = renderCoverageCurve(
+    model.samples,
+    sparklineWidth,
+    model.totalDurationSec
+  );
+  const rawContent = `${prefix}${sparkline}${post}`;
   const paddedContent = padEndVisible(rawContent, availableContent);
 
   const contentLine = `│ ${paddedContent} │`;
@@ -163,6 +186,7 @@ export type CoverageCardModel = {
   branchesCovered: number;
   branchesTotal: number;
   pct: number;
-  history: number[];
+  samples: { timeSec: number; pct: number }[];
+  totalDurationSec: number;
   lastNewBranchSecAgo?: number;
 };
