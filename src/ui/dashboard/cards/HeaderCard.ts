@@ -1,6 +1,10 @@
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
 import { padEndVisible, truncate, truncateStart } from "../CliRenderers";
-import { formatCompactCount, formatElapsedClock } from "../Util";
+import {
+  formatCompactCount,
+  formatElapsedClock,
+  formatThroughputRate,
+} from "../Util";
 import { CpuSampler } from "../../../fuzzer/Util";
 import {
   CurrentRunStats,
@@ -53,7 +57,7 @@ export class HeaderCard implements DashboardCard {
   public extract(): HeaderCardModel {
     const elapsedSec = this._getElapsedSec();
     const executed = this._getExecutedTests();
-    const rate = elapsedSec > 0 ? Math.round(executed / elapsedSec) : 0;
+    const throughputText = formatThroughputRate(executed, elapsedSec);
     const stopTarget = this._formatStopTarget();
 
     return {
@@ -65,7 +69,7 @@ export class HeaderCard implements DashboardCard {
       branding: `${this._toolName} v${this._toolVersion} [${this._engine.toUpperCase()}/${this._scheduler.toUpperCase()}]`,
       elapsedText: formatElapsedClock(elapsedSec),
       executedTests: executed,
-      execsPerSec: rate,
+      throughputText,
       cpuPercent: this._cpuSampler.getCpu(),
       stopTargetText: stopTarget,
     };
@@ -161,7 +165,7 @@ export function renderHeaderCard(
 
   // Line 2: Content row
   const execdFormatted = card.executedTests.toLocaleString("en-US");
-  const leftContent = `Elapsed: ${card.elapsedText} | Exec'd: ${execdFormatted} (${card.execsPerSec}/sec) | CPU: ${card.cpuPercent}%`;
+  const leftContent = `Elapsed: ${card.elapsedText} | Exec'd: ${execdFormatted} (${card.throughputText}) | CPU: ${card.cpuPercent}%`;
   const truncatedLeftContent = truncate(leftContent, leftWidth - 2);
   const paddedLeft = padEndVisible(truncatedLeftContent, leftWidth - 2);
 
@@ -215,7 +219,7 @@ export type HeaderCardModel = {
   branding: string;
   elapsedText: string;
   executedTests: number;
-  execsPerSec: number;
+  throughputText: string;
   cpuPercent: number;
   stopTargetText: string;
 };
