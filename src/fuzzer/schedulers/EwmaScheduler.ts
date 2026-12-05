@@ -12,8 +12,10 @@ import { InputSchedulerNextContext, InputSchedulerType } from "./Types";
  *   Technometrics, vol. 42, no. 1, pp. 97–101, Feb. 2000,
  *   doi: 10.1080/00401706.2000.10485986.
  *
- * Maintains an O(1) rolling productivity score per subgenerator using exponential decay:
- *   mu_i = alpha * reward + (1 - alpha) * mu_i
+ * Maintains an O(1) rolling productivity score per subgenerator using dual exponential smoothing:
+ *   progress_i = alpha * progress + (1 - alpha) * progress_i
+ *   cost_i     = alpha * cost + (1 - alpha) * cost_i
+ *   mu_i       = progress_i / cost_i
  */
 export class EwmaScheduler extends AbstractInputScheduler {
   protected _alpha = 0.2; // Smoothing factor (weight of newest feedback)
@@ -156,21 +158,21 @@ export class EwmaScheduler extends AbstractInputScheduler {
       }
     });
 
-    const instantReward = cost > 0 ? weightedProgress / cost : 0;
-
     if (s.picks === 0) {
       // First observation initializes the smoothed values directly
-      s.smoothedProductivity = instantReward;
+      s.smoothedProgress = weightedProgress;
       s.smoothedCost = cost;
     } else {
-      // Exponential moving average update
-      s.smoothedProductivity =
-        this._alpha * instantReward +
-        (1.0 - this._alpha) * s.smoothedProductivity;
+      // Exponential moving average updates for progress and cost
+      s.smoothedProgress =
+        this._alpha * weightedProgress +
+        (1.0 - this._alpha) * s.smoothedProgress;
       s.smoothedCost =
         this._alpha * cost + (1.0 - this._alpha) * s.smoothedCost;
     }
 
+    s.smoothedProductivity =
+      s.smoothedCost > 0 ? s.smoothedProgress / s.smoothedCost : 0;
     s.picks++;
   } // fn: onInputFeedback
 
@@ -181,6 +183,7 @@ export class EwmaScheduler extends AbstractInputScheduler {
     while (this._stats.length < subgenCount) {
       this._stats.push({
         picks: 0,
+        smoothedProgress: 0,
         smoothedProductivity: 0,
         smoothedCost: 0,
       });
@@ -193,6 +196,7 @@ export class EwmaScheduler extends AbstractInputScheduler {
  */
 interface SubgenEwmaStats {
   picks: number;
+  smoothedProgress: number;
   smoothedProductivity: number;
   smoothedCost: number;
 }
