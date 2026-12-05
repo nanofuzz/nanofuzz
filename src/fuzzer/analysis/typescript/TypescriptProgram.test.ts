@@ -743,6 +743,274 @@ export const returnsValueArrow = () => "hello";
     );
   });
 
+  it("intersection types: issue #354 basic object intersections (aliases and literals)", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      type b = {
+        b_1: string;
+      };
+      type c = {
+        c_1: number;
+      };
+      type a = b & c;
+      type d = c & { d_1: boolean };
+      type e = { d_1: boolean } & c;
+
+      export function testA(x: a): void {}
+      export function testD(x: d): void {}
+      export function testE(x: e): void {}
+      export function testInline(x: { p: string } & { q: number }): void {}
+      `,
+      "typescript"
+    );
+
+    const fnA = prog.functionsExported["testA"];
+    expect(fnA).toBeDefined();
+    const argA = fnA.getArgDefs()[0];
+    expect(argA.getType()).toEqual(ArgTag.OBJECT);
+    expect(argA.getChildren().map((c) => [c.getName(), c.getType()])).toEqual([
+      ["b_1", ArgTag.STRING],
+      ["c_1", ArgTag.NUMBER],
+    ]);
+
+    const fnD = prog.functionsExported["testD"];
+    expect(fnD).toBeDefined();
+    const argD = fnD.getArgDefs()[0];
+    expect(argD.getType()).toEqual(ArgTag.OBJECT);
+    expect(argD.getChildren().map((c) => [c.getName(), c.getType()])).toEqual([
+      ["c_1", ArgTag.NUMBER],
+      ["d_1", ArgTag.BOOLEAN],
+    ]);
+
+    const fnE = prog.functionsExported["testE"];
+    expect(fnE).toBeDefined();
+    const argE = fnE.getArgDefs()[0];
+    expect(argE.getType()).toEqual(ArgTag.OBJECT);
+    expect(argE.getChildren().map((c) => [c.getName(), c.getType()])).toEqual([
+      ["d_1", ArgTag.BOOLEAN],
+      ["c_1", ArgTag.NUMBER],
+    ]);
+
+    const fnInline = prog.functionsExported["testInline"];
+    expect(fnInline).toBeDefined();
+    const argInline = fnInline.getArgDefs()[0];
+    expect(argInline.getType()).toEqual(ArgTag.OBJECT);
+    expect(
+      argInline.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["p", ArgTag.STRING],
+      ["q", ArgTag.NUMBER],
+    ]);
+  });
+
+  it("intersection types: object property collisions and optionality", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      export function matchingCollision(x: { a: string } & { a: string }): void {}
+      export function nestedCollision(
+        x: { a: { x: number } } & { a: { y: string } }
+      ): void {}
+      export function optionalRequiredCollision(
+        x: { a?: string } & { a: string }
+      ): void {}
+      export function conflictingProperty(
+        x: { a: string } & { a: number }
+      ): void {}
+      `,
+      "typescript"
+    );
+
+    const fnMatching = prog.functionsExported["matchingCollision"];
+    expect(fnMatching).toBeDefined();
+    const argMatching = fnMatching.getArgDefs()[0];
+    expect(argMatching.getType()).toEqual(ArgTag.OBJECT);
+    expect(
+      argMatching.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([["a", ArgTag.STRING]]);
+
+    const fnNested = prog.functionsExported["nestedCollision"];
+    expect(fnNested).toBeDefined();
+    const argNested = fnNested.getArgDefs()[0];
+    expect(argNested.getType()).toEqual(ArgTag.OBJECT);
+    expect(argNested.getChildren().length).toEqual(1);
+    const nestedChild = argNested.getChildren()[0];
+    expect(nestedChild.getName()).toEqual("a");
+    expect(nestedChild.getType()).toEqual(ArgTag.OBJECT);
+    expect(
+      nestedChild.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["x", ArgTag.NUMBER],
+      ["y", ArgTag.STRING],
+    ]);
+
+    const fnOptReq = prog.functionsExported["optionalRequiredCollision"];
+    expect(fnOptReq).toBeDefined();
+    const argOptReq = fnOptReq.getArgDefs()[0];
+    expect(argOptReq.getType()).toEqual(ArgTag.OBJECT);
+    const optReqChild = argOptReq.getChildren()[0];
+    expect(optReqChild.getName()).toEqual("a");
+    expect(optReqChild.getType()).toEqual(ArgTag.STRING);
+    expect(optReqChild.isOptional()).toBeFalse();
+
+    expect(prog.functionsExported["conflictingProperty"]).toBeUndefined();
+    expect(prog.functionsNotSupported["conflictingProperty"]).toBeDefined();
+  });
+
+  it("intersection types: primitive combinations and literal edge cases", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      export function identicalPrimitives(x: string & string): void {}
+      export function literalSubtype(x: "foo" & string): void {}
+      export function incompatiblePrimitives(x: string & number): void {}
+      export function disjointLiterals(x: "a" & "b"): void {}
+      `,
+      "typescript"
+    );
+
+    const fnIdentical = prog.functionsExported["identicalPrimitives"];
+    expect(fnIdentical).toBeDefined();
+    expect(fnIdentical.getArgDefs()[0].getType()).toEqual(ArgTag.STRING);
+
+    const fnSubtype = prog.functionsExported["literalSubtype"];
+    expect(fnSubtype).toBeDefined();
+    const argSubtype = fnSubtype.getArgDefs()[0];
+    expect(argSubtype.getType()).toEqual(ArgTag.LITERAL);
+    expect(argSubtype.getConstantValue()).toEqual("foo");
+
+    expect(prog.functionsExported["incompatiblePrimitives"]).toBeUndefined();
+    expect(prog.functionsNotSupported["incompatiblePrimitives"]).toBeDefined();
+
+    expect(prog.functionsExported["disjointLiterals"]).toBeUndefined();
+    expect(prog.functionsNotSupported["disjointLiterals"]).toBeDefined();
+  });
+
+  it("intersection types: distributive union and chained parenthesized intersections", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      export function distributiveUnion(
+        x: ({ a: string } | { b: number }) & { c: boolean }
+      ): void {}
+      export function chainedIntersection(
+        x: (({ a: string } & { b: number }) & { c: boolean })
+      ): void {}
+      `,
+      "typescript"
+    );
+
+    const fnDist = prog.functionsExported["distributiveUnion"];
+    expect(fnDist).toBeDefined();
+    const argDist = fnDist.getArgDefs()[0];
+    expect(argDist.getType()).toEqual(ArgTag.UNION);
+    expect(argDist.getChildren().length).toEqual(2);
+    const branch1 = argDist.getChildren()[0];
+    const branch2 = argDist.getChildren()[1];
+    expect(branch1.getType()).toEqual(ArgTag.OBJECT);
+    expect(branch2.getType()).toEqual(ArgTag.OBJECT);
+    expect(
+      branch1.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["a", ArgTag.STRING],
+      ["c", ArgTag.BOOLEAN],
+    ]);
+    expect(
+      branch2.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["b", ArgTag.NUMBER],
+      ["c", ArgTag.BOOLEAN],
+    ]);
+
+    const fnChained = prog.functionsExported["chainedIntersection"];
+    expect(fnChained).toBeDefined();
+    const argChained = fnChained.getArgDefs()[0];
+    expect(argChained.getType()).toEqual(ArgTag.OBJECT);
+    expect(
+      argChained.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["a", ArgTag.STRING],
+      ["b", ArgTag.NUMBER],
+      ["c", ArgTag.BOOLEAN],
+    ]);
+  });
+
+  it("intersection types: branded primitives resolve to underlying primitive tags", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      type UserId = string & { readonly __brand: unique symbol };
+      type Port = number & { _brand: void };
+      type Flag = boolean & { __tag?: "BooleanTag" };
+
+      export function testBranded(id: UserId, port: Port, flag: Flag): void {}
+      `,
+      "typescript"
+    );
+
+    const fn = prog.functionsExported["testBranded"];
+    expect(fn).toBeDefined();
+    const args = fn.getArgDefs();
+    expect(args[0].getName()).toEqual("id");
+    expect(args[0].getType()).toEqual(ArgTag.STRING);
+    expect(args[1].getName()).toEqual("port");
+    expect(args[1].getType()).toEqual(ArgTag.NUMBER);
+    expect(args[2].getName()).toEqual("flag");
+    expect(args[2].getType()).toEqual(ArgTag.BOOLEAN);
+  });
+
+  it("intersection types: tuple intersections and rest parameter expansions", () => {
+    const prog = ProgramFactory.fromSource(
+      () => `
+      export function tupleIntersection(
+        t: [string, number] & [string, number]
+      ): void {}
+      export function tupleOptional(
+        t: [string, number?] & [string, number]
+      ): void {}
+      export function restIntersectedObj(
+        ...args: ({ a: string } & { b: number })[]
+      ): void {}
+      export function restIntersectedTuple(
+        ...args: [name: string, age: number] & [name: string, age: number]
+      ): void {}
+      `,
+      "typescript"
+    );
+
+    const fnTuple = prog.functionsExported["tupleIntersection"];
+    expect(fnTuple).toBeDefined();
+    const argTuple = fnTuple.getArgDefs()[0];
+    expect(argTuple.getType()).toEqual(ArgTag.TUPLE);
+    expect(argTuple.getChildren().map((c) => c.getType())).toEqual([
+      ArgTag.STRING,
+      ArgTag.NUMBER,
+    ]);
+
+    const fnOpt = prog.functionsExported["tupleOptional"];
+    expect(fnOpt).toBeDefined();
+    const argOpt = fnOpt.getArgDefs()[0];
+    expect(argOpt.getType()).toEqual(ArgTag.TUPLE);
+    expect(argOpt.getChildren()[1].isOptional()).toBeFalse();
+
+    const fnRestObj = prog.functionsExported["restIntersectedObj"];
+    expect(fnRestObj).toBeDefined();
+    const argRestObj = fnRestObj.getArgDefs()[0];
+    expect(argRestObj.getType()).toEqual(ArgTag.OBJECT);
+    expect(argRestObj.getDim()).toEqual(1);
+    expect(
+      argRestObj.getChildren().map((c) => [c.getName(), c.getType()])
+    ).toEqual([
+      ["a", ArgTag.STRING],
+      ["b", ArgTag.NUMBER],
+    ]);
+
+    const fnRestTuple = prog.functionsExported["restIntersectedTuple"];
+    expect(fnRestTuple).toBeDefined();
+    const restArgs = fnRestTuple.getArgDefs();
+    expect(restArgs.length).toEqual(2);
+    expect(restArgs[0].getName()).toEqual("name");
+    expect(restArgs[0].getType()).toEqual(ArgTag.STRING);
+    expect(restArgs[1].getName()).toEqual("age");
+    expect(restArgs[1].getType()).toEqual(ArgTag.NUMBER);
+  });
+
   it("mixed property & index signatures in object literal not yet supported", () => {
     // Eventually we would like to support this, but we don't right now
     // and need to ensure that we do not silently ingest such types.
@@ -882,7 +1150,9 @@ export function rootTarget(n: number): number { return validChild(n); }
 
       expect(childProg.isRoot()).toBeFalse();
       expect(childProg.functions["validChild"]).toBeDefined();
-      expect(childProg.functions["validChild"].getArgDefs()[0].getName()).toBe("x");
+      expect(childProg.functions["validChild"].getArgDefs()[0].getName()).toBe(
+        "x"
+      );
       expect(childProg.functions["unsupportedChild"]).toBeUndefined();
       expect(childProg.functionsNotSupported["unsupportedChild"]).toBeDefined();
     } finally {
