@@ -1129,6 +1129,7 @@ export async function runCliInProcess(
           engine,
           scheduler,
           options: fuzzer.env.options,
+          activeGenerators,
           cpuSampler,
           isolator,
           refreshIntervalMs: 200,

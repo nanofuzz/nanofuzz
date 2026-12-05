@@ -341,7 +341,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         continue;
       }
 
-      return this._acceptCandidate(candidate);
+      return this._acceptCandidate(candidate, genCost);
     }
 
     throw new GeneratorExhaustedError();
@@ -394,7 +394,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           }
           continue;
         }
-        return this._acceptCandidate(untransformedCandidate);
+        return this._acceptCandidate(untransformedCandidate, genCost);
       }
 
       // Stage 1: Pre-transformer duplicate check (only if transformer is active and generator is transformable)
@@ -432,7 +432,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       }
 
       // Accounting & return
-      return this._acceptCandidate(candidate);
+      return this._acceptCandidate(candidate, genCost);
     } // while (generate & dupe check inputs)
 
     throw new GeneratorExhaustedError();
@@ -581,7 +581,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     candidate: InputAndSource,
     genCost: number
   ): boolean {
-    this._recordDupe(candidate);
+    this._recordDupe(candidate, genCost);
     this.onInputFeedback([], genCost, candidate);
 
     if (this._dupesSequential >= this._maxDupeInputs) {
@@ -599,7 +599,10 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
    * as both stages of the duplicate check, but their hash is registered in
    * `_allInputs` so subsequent generated inputs are deduplicated against them.
    */
-  protected _acceptCandidate(candidate: InputAndSource): InputAndSource {
+  protected _acceptCandidate(
+    candidate: InputAndSource,
+    genCost: number = 0
+  ): InputAndSource {
     if (candidate.injected) {
       if (this._fn && this._fn.getArgDefs().length) {
         const hash = ValueMapper.toLang(
@@ -610,7 +613,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       }
     } else {
       this._dupesSequential = 0;
-      this._recordGenerated(candidate);
+      this._recordGenerated(candidate, genCost);
     }
     this._lastInput = candidate;
     this._lastInputSubgenIndex = this._selectedSubgenIndex;
@@ -625,7 +628,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     transformerResult: RunnerResult | undefined,
     genCost: number
   ): TransformedInputAndSource {
-    this._recordGenerated(candidate);
+    this._recordGenerated(candidate, genCost);
     const skippedInput: TransformedInputAndSource = {
       ...candidate,
       transformerResult,
@@ -639,7 +642,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   /**
    * Records that a candidate input was a duplicate in generator stats.
    */
-  protected _recordDupe(candidate: InputAndSource): void {
+  protected _recordDupe(candidate: InputAndSource, genCost: number = 0): void {
     this._dupesSequential++;
     this._dupesGenerated++;
     this._inputsGenerated++;
@@ -649,6 +652,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         stats.counters.dupesGenerated++;
         stats.counters.inputsGenerated++;
         stats.counters.dupeTicks.push(candidate.tick);
+        stats.timers.gen += genCost;
       }
     }
   } // fn: _recordDupe
@@ -656,12 +660,16 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   /**
    * Records that a candidate input was generated in generator stats.
    */
-  protected _recordGenerated(candidate: InputAndSource): void {
+  protected _recordGenerated(
+    candidate: InputAndSource,
+    genCost: number = 0
+  ): void {
     this._inputsGenerated++;
     if (candidate.source.type === "generator") {
       const stats = this._genStats[candidate.source.generator];
       if (stats) {
         stats.counters.inputsGenerated++;
+        stats.timers.gen += genCost;
       }
     }
   } // fn: _recordGenerated

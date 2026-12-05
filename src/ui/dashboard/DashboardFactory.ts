@@ -18,6 +18,7 @@ export type CliDashboardParams = {
   engine: FuzzerEngineVersion;
   scheduler: InputSchedulerType;
   options: FuzzOptions;
+  activeGenerators?: string[];
   cpuSampler: CpuSampler;
   isolator: ConsoleIsolator;
   refreshIntervalMs: number;
@@ -39,7 +40,7 @@ export function createCliDashboard(params: CliDashboardParams): CliDashboard {
       cpuSampler: params.cpuSampler,
     }),
     new CoverageCard(params.options),
-    new GeneratorUtilizationCard(params.options),
+    new GeneratorUtilizationCard(params.options, params.activeGenerators),
     new WorkerUtilizationCard(),
   ];
 

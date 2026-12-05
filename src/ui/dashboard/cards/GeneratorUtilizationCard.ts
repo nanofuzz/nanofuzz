@@ -45,13 +45,19 @@ export class GeneratorUtilizationCard implements DashboardCard {
   public readonly id = "generators";
 
   private _options: FuzzOptions;
+  private _activeGenerators?: Set<string>;
   private _history: Map<string, RollingSample[]> = new Map();
   private _lastStats: Map<string, FuzzGeneratorStatsBase> = new Map();
   private _exhaustedGens: Set<string> = new Set();
   private _hasUpdates = false;
 
-  public constructor(options: FuzzOptions) {
+  public constructor(options: FuzzOptions, activeGenerators?: string[]) {
     this._options = options;
+    if (activeGenerators) {
+      this._activeGenerators = new Set(
+        activeGenerators.map((ag) => ag.split(" ")[0].trim())
+      );
+    }
   } // fn: constructor
 
   public isAvailable(): boolean {
@@ -90,14 +96,19 @@ export class GeneratorUtilizationCard implements DashboardCard {
             gen.counters.dupesGenerated - prev.counters.dupesGenerated
           );
           const dTime = Math.max(0, gen.timers.gen - prev.timers.gen);
+          const dInteresting = Math.max(
+            0,
+            (gen.counters.interestingInputs ?? 0) -
+              (prev.counters.interestingInputs ?? 0)
+          );
 
-          if (dGen > 0) {
+          if (dGen > 0 || dTime > 0 || dInteresting > 0) {
             const samples = this._history.get(key) ?? [];
             samples.push({
               timestamp: now,
               genInputs: dGen,
               dupeInputs: dDupe,
-              interestingHits: 0,
+              interestingHits: dInteresting,
               totalGenTimeMs: dTime,
             });
             this._history.set(key, samples);
@@ -138,9 +149,13 @@ export class GeneratorUtilizationCard implements DashboardCard {
     }
 
     for (const { key, label } of GENERATOR_ORDER) {
-      const isEnabled = this._isGeneratorEnabled(key);
+      const isEnabled = this._isGeneratorEnabled(key, label);
+      if (!isEnabled) continue;
+
       const isExhausted = this._exhaustedGens.has(key);
       const totals = windowTotals[key] ?? { gen: 0, dupe: 0, timeMs: 0 };
+      const latest = this._lastStats.get(key);
+      const totalInteresting = latest?.counters.interestingInputs ?? 0;
 
       const shareRatio =
         totalWindowInputs > 0 ? totals.gen / totalWindowInputs : 0;
@@ -150,16 +165,27 @@ export class GeneratorUtilizationCard implements DashboardCard {
       const execdPct =
         totals.gen > 0 ? Math.round((execd / totals.gen) * 100) : 100;
 
-      const avgMs =
-        totals.gen > 0 ? (totals.timeMs / totals.gen).toFixed(1) : "0.0";
+      const avg = totals.gen > 0 ? totals.timeMs / totals.gen : 0;
+      let avgMsPerInput: string;
+      if (avg >= 10) {
+        avgMsPerInput = `${avg.toFixed(0)} ms/input`;
+      } else if (avg >= 0.1) {
+        avgMsPerInput = `${avg.toFixed(1)} ms/input`;
+      } else if (avg >= 0.01) {
+        avgMsPerInput = `${avg.toFixed(2)} ms/input`;
+      } else if (avg > 0) {
+        avgMsPerInput = `<0.01 ms/input`;
+      } else {
+        avgMsPerInput = `0.0 ms/input`;
+      }
 
       lines.push({
         label,
         sharePct,
         shareRatio,
         execdPct,
-        interesting: 0,
-        avgMsPerInput: `${avgMs} ms/input`,
+        interesting: totalInteresting,
+        avgMsPerInput,
         isEnabled,
         isExhausted,
       });
@@ -180,9 +206,21 @@ export class GeneratorUtilizationCard implements DashboardCard {
     return this.renderer(model, width);
   } // fn: render
 
-  private _isGeneratorEnabled(key: string): boolean {
+  private _isGeneratorEnabled(key: string, label: string): boolean {
+    if (this._activeGenerators) {
+      return this._activeGenerators.has(label);
+    }
     const gens: Record<string, { enabled?: boolean }> =
-      this._options.generators;
+      this._options.generators ?? {};
+    if (label === "Seed") {
+      return false;
+    }
+    if (label === "AI") {
+      return Boolean(gens.AiInputGenerator?.enabled);
+    }
+    if (label === "User") {
+      return Boolean(gens.UserInputGenerator?.enabled);
+    }
     return Boolean(gens[key]?.enabled !== false);
   } // fn: _isGeneratorEnabled
 } // class: GeneratorUtilizationCard
@@ -213,12 +251,16 @@ export function renderGeneratorUtilizationCardLines(
     if (!item.isEnabled) continue;
 
     const labelPad = item.label.padEnd(8, " ");
-    const pctStr = `${item.sharePct}%`.padStart(3, " ");
+    const pctStr = `${item.sharePct}%`.padStart(4, " ");
     const bar = renderBar(item.shareRatio, barWidth);
+
+    const execdStr = `exec'd: ${`${item.execdPct}%`.padStart(4, " ")}`;
+    const interestingStr = `interesting: ${String(item.interesting).padStart(3, " ")}`;
+    const avgStr = item.avgMsPerInput.padStart(15, " ");
 
     const details = item.isExhausted
       ? "(exhausted)"
-      : `${`exec'd: ${item.execdPct}%`.padStart(11, " ")} | interesting: ${item.interesting} | ${item.avgMsPerInput.padStart(13, " ")}`;
+      : `${execdStr} | ${interestingStr} | ${avgStr}`;
 
     const rowContent = `• ${labelPad}: ${pctStr} ${bar} ${details}`;
     lines.push(

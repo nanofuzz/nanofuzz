@@ -317,6 +317,7 @@ export class Tester {
             counters: {
               dupesGenerated: 0, // updated later
               inputsGenerated: 0, // updated later
+              interestingInputs: 0, // updated later
               dupeTicks: [],
             },
           },
@@ -331,6 +332,7 @@ export class Tester {
             counters: {
               dupesGenerated: 0, // updated later
               inputsGenerated: 0, // updated later
+              interestingInputs: 0, // updated later
               dupeTicks: [],
             },
           },
@@ -345,6 +347,7 @@ export class Tester {
             counters: {
               dupesGenerated: 0, // updated later
               inputsGenerated: 0, // updated later
+              interestingInputs: 0, // updated later
               dupeTicks: [],
             },
           },
@@ -359,6 +362,7 @@ export class Tester {
             counters: {
               dupesGenerated: 0, // updated later
               inputsGenerated: 0, // updated later
+              interestingInputs: 0, // updated later
               dupeTicks: [],
             },
           },
@@ -1443,6 +1447,13 @@ export class Tester {
           this._results.stats.timers.measure += measureTime;
           if (genStats) {
             genStats.timers.measure += measureTime;
+            if (
+              result.interestingReasons &&
+              result.interestingReasons.length > 0
+            ) {
+              genStats.counters.interestingInputs =
+                (genStats.counters.interestingInputs ?? 0) + 1;
+            }
           }
         }
 

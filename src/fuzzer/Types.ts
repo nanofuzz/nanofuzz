@@ -533,6 +533,7 @@ export type FuzzGeneratorStatsBase = {
     inputsGenerated: number; // number of inputs generated, including dupes
     dupesGenerated: number; // number of duplicate inputs generated
     dupeTicks: number[]; // ticks in which the generator produced a duplicate input
+    interestingInputs: number; // number of interesting inputs discovered
   };
   timers: {
     run: number; // elapsed time the PUT ran

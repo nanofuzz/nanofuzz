@@ -4,6 +4,7 @@ import { FunctionRef } from "./analysis/Types";
 import {
   CurrentRunStats,
   FuzzExecutionOptions,
+  FuzzGeneratorStatsBase,
   FuzzOptions,
   FuzzResultCategoryValues,
   FuzzStopReason,
@@ -103,7 +104,7 @@ export class FuzzStats {
     measureTime: number = 0,
     _fuzzerMode: "gen" | "shrink" = "gen"
   ): void {
-    // 1. Accumulate Global Timers
+    // Accumulate Global Timers
     this._results.stats.timers.put += result.timers.run;
     this._results.stats.timers.val += valTime;
     this._results.stats.timers.gen += result.timers.gen;
@@ -112,10 +113,33 @@ export class FuzzStats {
       this._results.stats.timers.transform += result.timers.transform;
     }
 
-    // 2. Accumulate Sub-Generator Timers
+    // Accumulate Sub-Generator Timers
+    let genName: string | undefined;
     if (candidate.source.type === "generator") {
-      const genStats =
-        this._results.stats.generators[candidate.source.generator];
+      genName = candidate.source.generator;
+    } else if (
+      candidate.source.type === "transformer" &&
+      candidate.source.basis.source.type === "generator"
+    ) {
+      genName = candidate.source.basis.source.generator;
+    }
+
+    const isInteresting = Boolean(
+      result.interestingReasons && result.interestingReasons.length > 0
+    );
+
+    if (genName) {
+      let genStats: FuzzGeneratorStatsBase | undefined;
+      if (genName === "RandomInputGenerator") {
+        genStats = this._results.stats.generators.RandomInputGenerator;
+      } else if (genName === "MutationInputGenerator") {
+        genStats = this._results.stats.generators.MutationInputGenerator;
+      } else if (genName === "AiInputGenerator") {
+        genStats = this._results.stats.generators.AiInputGenerator;
+      } else if (genName === "UserInputGenerator") {
+        genStats = this._results.stats.generators.UserInputGenerator;
+      }
+
       if (genStats) {
         genStats.timers.gen += result.timers.gen;
         genStats.timers.run += result.timers.run;
@@ -124,15 +148,19 @@ export class FuzzStats {
         if (result.timers.transform) {
           genStats.timers.transform += result.timers.transform;
         }
+        if (isInteresting) {
+          genStats.counters.interestingInputs =
+            (genStats.counters.interestingInputs ?? 0) + 1;
+        }
       }
     }
 
-    // 3. Counter attribution
+    // Counter attribution
     if (candidate.injected) {
       this._currentRun.counters.inputsInjected++;
     }
 
-    // 4. Update Outcomes & Category Bins
+    // Update Outcomes & Category Bins
     if (result.category !== "skip") {
       this._currentRun.outcomes.total++;
     }
@@ -181,11 +209,8 @@ export class FuzzStats {
       this._currentRun.outcomes.firstFailure = result;
     }
 
-    // 5. Result retention policy
+    // Result retention policy
     const retention = this._executionOptions.outputResults;
-    const isInteresting = Boolean(
-      result.interestingReasons && result.interestingReasons.length > 0
-    );
     const isFailure = result.category !== "ok" && result.category !== "skip";
     const shouldRetain =
       retention === "all" ||
@@ -424,19 +449,39 @@ export class FuzzStats {
         generators: {
           RandomInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           MutationInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           AiInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           UserInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
         },
         measures: {},

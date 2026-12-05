@@ -1241,6 +1241,7 @@ if __name__ == "__main__":
         if sys.path[0] != source_root:
             sys.path.insert(0, source_root)
 
+        init_cov: Optional[coverage.Coverage] = None
         if is_respawn:
             # Respawn: do NOT run init_cov tracer, and skip static_coverage_all AST analysis
             logging.debug(
@@ -1290,8 +1291,10 @@ if __name__ == "__main__":
             initialCoverage = {}
             for file in pgm_files:
                 info = dict(covInfo[file])
-                lines = coverage_lines(init_cov, file)
-                arcs = coverage_arcs(init_cov, file)
+                lines = coverage_lines(
+                    init_cov, file) if init_cov is not None else []
+                arcs = coverage_arcs(
+                    init_cov, file) if init_cov is not None else []
                 if lines:
                     info["lines"] = lines
                 if arcs:
