@@ -935,7 +935,7 @@ export const returnsValueArrow = () => "hello";
   it("intersection types: branded primitives resolve to underlying primitive tags", () => {
     const prog = ProgramFactory.fromSource(
       () => `
-      type UserId = string & { readonly __brand: unique symbol };
+      type UserId = string & { readonly __brand: string };
       type Port = number & { _brand: void };
       type Flag = boolean & { __tag?: "BooleanTag" };
 

@@ -352,8 +352,6 @@ export class TypescriptProgram extends AbstractProgram {
                   path.node,
                   path.parent
                 );
-                // Temporarily expose partially-loaded types so type aliases can reference earlier ones
-                this._types[name] = types[name];
               } catch (e) {
                 console.debug(
                   `Error getting TypeRef from the AST node for ${name} in module ${this.filename}, ignoring.
@@ -382,12 +380,11 @@ export class TypescriptProgram extends AbstractProgram {
     if (typeRef.type) {
       if (
         typeRef.type.type === ArgTag.OBJECT &&
-        typeRef.type.children.length === 1 &&
-        typeRef.type.children[0].typeRefName === "__intersection__" &&
-        !typeRef.type.children[0].name
+        typeRef.type.isIntersection &&
+        !typeRef.type.resolved
       ) {
         const origDims = typeRef.type.dims;
-        const mergedRef = typeRef.type.children[0];
+        const mergedRef = this._resolveIntersection(typeRef.type.children);
         typeRef.type = structuredClone(mergedRef.type);
         if (typeRef.type) {
           typeRef.type.dims = origDims + (mergedRef.type?.dims ?? 0);
@@ -398,6 +395,7 @@ export class TypescriptProgram extends AbstractProgram {
           typeRef.baseTypeRef = mergedRef.baseTypeRef;
         }
         if (typeRef.type) {
+          delete typeRef.type.isIntersection;
           typeRef.type.children.forEach((child) => this.resolveTypeRef(child));
           typeRef.type.resolved = true;
         }
@@ -775,10 +773,27 @@ export class TypescriptProgram extends AbstractProgram {
         case ArgTag.UNION:
         case ArgTag.OBJECT:
         case ArgTag.TUPLE: {
+          let innerTypeNode: Node = typeNode;
+          while (
+            innerTypeNode &&
+            (innerTypeNode.type === "TSTypeAnnotation" ||
+              innerTypeNode.type === "TypeAnnotation" ||
+              innerTypeNode.type === "TSParenthesizedType" ||
+              innerTypeNode.type === "TSArrayType")
+          ) {
+            if (innerTypeNode.type === "TSArrayType") {
+              innerTypeNode = innerTypeNode.elementType;
+            } else {
+              innerTypeNode = innerTypeNode.typeAnnotation;
+            }
+          }
+          const isIntersectionNode =
+            innerTypeNode.type === "TSIntersectionType";
           thisType.type = {
             dims: dims,
             type: type,
             children: this._getChildrenFromNode(typeNode),
+            ...(isIntersectionNode ? { isIntersection: true } : {}),
             ...(thisType.baseTypeRef
               ? { baseTypeRef: thisType.baseTypeRef }
               : {}),
@@ -860,12 +875,6 @@ export class TypescriptProgram extends AbstractProgram {
       }
       case "TSVoidKeyword": {
         return [ArgTag.LITERAL, 0, undefined, undefined];
-      }
-      case "TSSymbolKeyword": {
-        return [ArgTag.STRING, 0];
-      }
-      case "TSTypeOperator": {
-        return this._getTypeFromAstNode(node.typeAnnotation, options);
       }
       case "TSOptionalType": {
         return this._getTypeFromAstNode(node.typeAnnotation, options);
@@ -1074,10 +1083,7 @@ export class TypescriptProgram extends AbstractProgram {
           this._getTypeRefFromAstNode(type, node)
         );
       case "TSIntersectionType": {
-        const constituentRefs = node.types.map((t) =>
-          this._getTypeRefFromAstNode(t, node)
-        );
-        return [this._resolveIntersection(constituentRefs)];
+        return node.types.map((t) => this._getTypeRefFromAstNode(t, node));
       }
       case "TSTypeAnnotation": {
         // Collapse array and parenthesis annotations -- we previously handled those
@@ -1713,8 +1719,7 @@ export class TypescriptProgram extends AbstractProgram {
           // Case 2: Rest parameter is an intersection type containing tuple types
           if (
             typeRef.type?.type === ArgTag.OBJECT &&
-            typeRef.type.children.length === 1 &&
-            typeRef.type.children[0].typeRefName === "__intersection__"
+            typeRef.type.isIntersection
           ) {
             const resolvedIntersection = this.resolveTypeRef(typeRef);
             if (
@@ -1800,28 +1805,14 @@ export class TypescriptProgram extends AbstractProgram {
           }
 
           // Default: Rest parameter is an array type (like ...items: number[])
-          const [typeTag, dims, typeRefName, literalValue] =
-            this._getTypeFromAstNode(typeAnnot.typeAnnotation, this._options);
-
-          const paramTypeRef: TypeRef = {
-            module: this._filename,
-            name: paramName,
-            dims: 0,
-            optional: false,
-            isExported: false,
-          };
-
-          if (typeTag === ArgTag.UNRESOLVED) {
-            paramTypeRef.dims = dims > 0 ? dims : 1;
-            paramTypeRef.typeRefName = typeRefName;
+          const annotNode = typeAnnot.typeAnnotation;
+          const paramTypeRef = this._getTypeRefFromAstNode(annotNode, parent);
+          paramTypeRef.name = paramName;
+          if (paramTypeRef.type) {
+            paramTypeRef.type.dims =
+              paramTypeRef.type.dims > 0 ? paramTypeRef.type.dims : 1;
           } else {
-            paramTypeRef.type = {
-              dims: dims > 0 ? dims : 1,
-              type: typeTag,
-              children: this._getChildrenFromNode(typeAnnot.typeAnnotation),
-              value: literalValue,
-              resolved: true,
-            };
+            paramTypeRef.dims = paramTypeRef.dims > 0 ? paramTypeRef.dims : 1;
           }
 
           return [paramTypeRef];
@@ -2162,21 +2153,11 @@ export class TypescriptProgram extends AbstractProgram {
     for (const c of constituents) {
       let resolved = c;
       if (!resolved.type && resolved.typeRefName) {
-        if (resolved.typeRefName in this._types) {
-          resolved = structuredClone(this.resolveTypeRef(resolved));
-        } else {
-          // If not in this._types yet, look up in _findTypes or wait
-          try {
-            resolved = structuredClone(this.resolveTypeRef(resolved));
-          } catch {
-            // Keep unresolved reference
-          }
-        }
+        resolved = structuredClone(this.resolveTypeRef(resolved));
       }
       if (
         resolved.type?.type === ArgTag.OBJECT &&
-        resolved.type.children.length === 1 &&
-        resolved.type.children[0].typeRefName === "__intersection__"
+        resolved.type.isIntersection
       ) {
         const inner = this.resolveTypeRef(resolved);
         flat.push(inner);
@@ -2220,7 +2201,6 @@ export class TypescriptProgram extends AbstractProgram {
       return {
         module: this._filename,
         dims: 0,
-        typeRefName: "__intersection__",
         optional: unionRef.optional,
         isExported: false,
         type: {
@@ -2264,8 +2244,9 @@ export class TypescriptProgram extends AbstractProgram {
       ) {
         primitives.push(c);
       } else {
-        // Fallback: treat as object or pass along
-        objects.push(c);
+        throw new Error(
+          `Unsupported type in intersection: ${tag ?? c.typeRefName ?? "unresolved"}`
+        );
       }
     }
 
@@ -2278,9 +2259,7 @@ export class TypescriptProgram extends AbstractProgram {
         tuples.length === 0
       ) {
         // Branded primitive: returns the underlying primitive
-        const prim = structuredClone(primitives[0]);
-        prim.typeRefName = "__intersection__";
-        return prim;
+        return structuredClone(primitives[0]);
       }
 
       // Check multiple primitives
@@ -2349,15 +2328,11 @@ export class TypescriptProgram extends AbstractProgram {
           );
         }
 
-        const res = structuredClone(current);
-        res.typeRefName = "__intersection__";
-        return res;
+        return structuredClone(current);
       }
 
       // Single primitive without objects
-      const res = structuredClone(primitives[0]);
-      res.typeRefName = "__intersection__";
-      return res;
+      return structuredClone(primitives[0]);
     }
 
     // Case B: Tuples intersection
@@ -2397,7 +2372,6 @@ export class TypescriptProgram extends AbstractProgram {
       return {
         module: this._filename,
         dims: 0,
-        typeRefName: "__intersection__",
         optional: tuples.some((t) => t.optional),
         isExported: false,
         type: {
@@ -2443,7 +2417,6 @@ export class TypescriptProgram extends AbstractProgram {
     return {
       module: this._filename,
       dims: 0,
-      typeRefName: "__intersection__",
       optional: objects.some((o) => o.optional),
       isExported: false,
       type: {
