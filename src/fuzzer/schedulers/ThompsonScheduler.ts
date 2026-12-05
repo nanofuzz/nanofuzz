@@ -55,6 +55,7 @@ export class ThompsonScheduler extends AbstractInputScheduler {
    */
   public override onRunStart(): void {
     this._loadConfig();
+    this._lastSelectedSubgenIndex = -1;
   } // fn: onRunStart
 
   /**
@@ -91,6 +92,7 @@ export class ThompsonScheduler extends AbstractInputScheduler {
    */
   public override next(ctx: InputSchedulerNextContext): number {
     this._ensureStats(ctx.subgens.length);
+    this._flushActiveChunk();
 
     const candidates = this._getAvailableCandidateIndices(ctx);
     if (candidates.length === 0) {
@@ -121,7 +123,7 @@ export class ThompsonScheduler extends AbstractInputScheduler {
   } // fn: next
 
   /**
-   * Updates posterior parameters for the selected subgenerator based on execution feedback
+   * Updates progress and cost accumulators for the current chunk
    */
   public override onInputFeedback(
     measurements: BaseMeasurement[],
@@ -150,22 +152,41 @@ export class ThompsonScheduler extends AbstractInputScheduler {
       }
     });
 
-    const reward = cost > 0 ? weightedProgress / cost : 0;
-
     s.picks++;
     s.totalProgress += weightedProgress;
     s.totalCost += cost;
-    s.sumRewards += reward;
+    s.chunkProgress += weightedProgress;
+    s.chunkCost += cost;
+    s.chunkInputs++;
+  } // fn: onInputFeedback
 
-    // Update Gaussian posterior parameters:
-    // precision = 1/prior_var + n/noise_var
-    // posterior_var = 1 / precision
-    // posterior_mean = posterior_var * (sum_rewards / noise_var)
-    const precision = 1.0 / this._priorVariance + s.picks / this._noiseVariance;
+  /**
+   * Flushes accumulated chunk progress and cost into the Bayesian posterior
+   */
+  protected _flushActiveChunk(): void {
+    if (this._lastSelectedSubgenIndex < 0) {
+      return;
+    }
+
+    const s = this._stats[this._lastSelectedSubgenIndex];
+    if (!s || (s.chunkInputs === 0 && s.chunkCost === 0)) {
+      return;
+    }
+
+    const chunkReward = s.chunkCost > 0 ? s.chunkProgress / s.chunkCost : 0;
+    s.batches++;
+    s.sumRewards += chunkReward;
+
+    const precision =
+      1.0 / this._priorVariance + s.batches / this._noiseVariance;
     s.posteriorVariance = 1.0 / precision;
     s.posteriorMean =
       s.posteriorVariance * (s.sumRewards / this._noiseVariance);
-  } // fn: onInputFeedback
+
+    s.chunkProgress = 0;
+    s.chunkCost = 0;
+    s.chunkInputs = 0;
+  } // fn: _flushActiveChunk
 
   /**
    * Samples a value from the subgenerator's Gaussian posterior distribution N(mu, sigma^2)
@@ -189,6 +210,10 @@ export class ThompsonScheduler extends AbstractInputScheduler {
         picks: 0,
         totalProgress: 0,
         totalCost: 0,
+        chunkProgress: 0,
+        chunkCost: 0,
+        chunkInputs: 0,
+        batches: 0,
         sumRewards: 0,
         posteriorMean: 0,
         posteriorVariance: this._priorVariance,
@@ -204,6 +229,10 @@ interface SubgenThompsonStats {
   picks: number;
   totalProgress: number;
   totalCost: number;
+  chunkProgress: number;
+  chunkCost: number;
+  chunkInputs: number;
+  batches: number;
   sumRewards: number;
   posteriorMean: number;
   posteriorVariance: number;

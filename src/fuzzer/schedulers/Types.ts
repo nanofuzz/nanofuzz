@@ -9,7 +9,8 @@ export type InputSchedulerType =
   | "ucb1"
   | "thompson"
   | "ewma"
-  | "mopt";
+  | "mopt"
+  | "moast";
 
 /**
  * Context passed to the scheduler when selecting the next subgenerator.
@@ -37,4 +38,5 @@ export interface SchedulerCheckpoint {
     }
   >;
   scheduler: InputSchedulerType;
+  subScheduler?: InputSchedulerType;
 }

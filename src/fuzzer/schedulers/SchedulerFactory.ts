@@ -6,6 +6,7 @@ import { Ucb1Scheduler } from "./Ucb1Scheduler";
 import { ThompsonScheduler } from "./ThompsonScheduler";
 import { EwmaScheduler } from "./EwmaScheduler";
 import { MoptScheduler } from "./MoptScheduler";
+import { MoastScheduler } from "./MoastScheduler";
 import { InputSchedulerType } from "./Types";
 
 /**
@@ -15,7 +16,7 @@ export class SchedulerFactory {
   /**
    * Creates an instance of the requested scheduler type
    *
-   * @param `type` scheduler type ("mab", "random", "round-robin", "ucb1", "thompson", "ewma", "mopt")
+   * @param `type` scheduler type ("mab", "random", "round-robin", "ucb1", "thompson", "ewma", "mopt", "moast")
    * @param `rngSeed` optional pseudo-random seed
    */
   public static create(
@@ -35,6 +36,8 @@ export class SchedulerFactory {
         return new EwmaScheduler(rngSeed);
       case "mopt":
         return new MoptScheduler(rngSeed);
+      case "moast":
+        return new MoastScheduler(rngSeed);
       case "mab":
       default:
         return new MabScheduler(rngSeed);

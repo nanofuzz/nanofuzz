@@ -151,6 +151,45 @@ describe("src/fuzzer/schedulers/EwmaScheduler:", () => {
     Config.override("nanofuzz.generators.scheduler.ewma.exploration", 0.1);
   });
 
+  it("smooth progress and cost separately to prevent very short tests from distorting productivity", () => {
+    const scheduler = new EwmaScheduler("ewma-dual-test");
+    const genA = new MockInputGenerator("GenA");
+    const subgens = [genA];
+    const activeSubgens = [true];
+    const measures = [new MockMeasure(1)];
+
+    Config.override("nanofuzz.generators.scheduler.ewma.alpha", 0.5);
+    scheduler.onRunStart();
+
+    scheduler.next({ tick: 1, subgens, activeSubgens, measures });
+    scheduler["_lastSelectedSubgenIndex"] = 0;
+
+    // Input 1: normal test with 100 progress and 100ms cost (rate = 1.0)
+    const feedback1: MockMeasurement = {
+      type: "measure",
+      name: "MockMeasure",
+      deltaVal: 100,
+    };
+    scheduler.onInputFeedback([feedback1], 100, measures);
+    expect(scheduler.getSubgenMetrics(0).productivity).toBe(1.0);
+
+    // Input 2: tiny test with 1 progress and 0.05ms cost
+    // Under per-sample division, instant reward was 1/0.05 = 20.0, dragging productivity to 10.5
+    // Under dual-EWMA, smoothedProgress = 50.5, smoothedCost = 50.025 -> productivity ≈ 1.01
+    const feedback2: MockMeasurement = {
+      type: "measure",
+      name: "MockMeasure",
+      deltaVal: 1,
+    };
+    scheduler.onInputFeedback([feedback2], 0.05, measures);
+
+    const metrics = scheduler.getSubgenMetrics(0);
+    expect(metrics.productivity).toBeCloseTo(1.009, 3);
+    expect(metrics.cost).toBeCloseTo(50.025, 3);
+
+    Config.override("nanofuzz.generators.scheduler.ewma.alpha", 0.2);
+  });
+
   it("handles alpha and exploration configuration changes on onRunStart", () => {
     const scheduler = new EwmaScheduler("seed");
     Config.override("nanofuzz.generators.scheduler.ewma.alpha", 0.4);

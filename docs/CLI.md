@@ -161,26 +161,26 @@ nanofuzz src/lib.rs::my_unsafe_fn --rust-sanitizer borrow
 
 ### Input Generators & Schedulers
 
-| Option                          | Default | Description                                                                                        |
-| :------------------------------ | :-----: | :------------------------------------------------------------------------------------------------- |
-| `--no-random-input-generator`   |         | Disable pseudo-random input generator                                                              |
-| `--no-mutation-input-generator` |         | Disable coverage-guided mutation generator                                                         |
-| `--no-user-input-generator`     |         | Disable custom generator function (`<fn>Generator`)                                                |
-| `--no-seed-input-generator`     |         | Disable seed input generator (saved tests)                                                         |
-| `--no-ai-input-generator`       |         | Disable AI input generator                                                                         |
-| `--model-provider <string>`     |         | AI provider (e.g. `openai`, `copilot`)                                                             |
-| `--model-name <string>`         |         | AI model name                                                                                      |
-| `--model-key <string>`          |         | AI model API key                                                                                   |
-| `--model-endpoint <url>`        |         | AI model endpoint base URL                                                                         |
-| `--model-timeout <ms>`          |         | AI model request timeout in ms                                                                     |
-| `--ai-policy <policy>`          | `eager` | AI input policy: `eager`, `seed`                                                                   |
-| `--ai-cache-mode <mode>`        |         | AI cache mode: `record`, `replay-*`, `passthrough`                                                 |
-| `--ai-cache-file <path>`        |         | AI cache file                                                                                      |
-| `--ai-cache-delay <spec>`       |         | Alter AI replay latency (e.g. `'500ms'`, `'0.5x ~20% [50..500ms]'`)                                |
-| `--no-ai-input-backfeed`        |         | Don't send prior inputs to AI input generator                                                      |
-| `--no-ai-coverage-guidance`     |         | Don't send uncovered code data to AI model                                                         |
-| `--cig-scheduler <algo>`        |  `mab`  | Generator scheduler algorithm (`mab`, `ucb1`, `thompson`, `ewma`, `mopt`, `random`, `round-robin`) |
-| `--cig-stats-checkpoints`       |         | Track generator selection statistics                                                               |
+| Option                          | Default | Description                                                                                                 |
+| :------------------------------ | :-----: | :---------------------------------------------------------------------------------------------------------- |
+| `--no-random-input-generator`   |         | Disable pseudo-random input generator                                                                       |
+| `--no-mutation-input-generator` |         | Disable coverage-guided mutation generator                                                                  |
+| `--no-user-input-generator`     |         | Disable custom generator function (`<fn>Generator`)                                                         |
+| `--no-seed-input-generator`     |         | Disable seed input generator (saved tests)                                                                  |
+| `--no-ai-input-generator`       |         | Disable AI input generator                                                                                  |
+| `--model-provider <string>`     |         | AI provider (e.g. `openai`, `copilot`)                                                                      |
+| `--model-name <string>`         |         | AI model name                                                                                               |
+| `--model-key <string>`          |         | AI model API key                                                                                            |
+| `--model-endpoint <url>`        |         | AI model endpoint base URL                                                                                  |
+| `--model-timeout <ms>`          |         | AI model request timeout in ms                                                                              |
+| `--ai-policy <policy>`          | `eager` | AI input policy: `eager`, `seed`                                                                            |
+| `--ai-cache-mode <mode>`        |         | AI cache mode: `record`, `replay-*`, `passthrough`                                                          |
+| `--ai-cache-file <path>`        |         | AI cache file                                                                                               |
+| `--ai-cache-delay <spec>`       |         | Alter AI replay latency (e.g. `'500ms'`, `'0.5x ~20% [50..500ms]'`)                                         |
+| `--no-ai-input-backfeed`        |         | Don't send prior inputs to AI input generator                                                               |
+| `--no-ai-coverage-guidance`     |         | Don't send uncovered code data to AI model                                                                  |
+| `--cig-scheduler <algo>`        |  `mab`  | Generator scheduler algorithm (`mab`, `ucb1`, `thompson`, `ewma`, `mopt`, `moast`, `random`, `round-robin`) |
+| `--cig-stats-checkpoints`       |         | Track generator selection statistics                                                                        |
 
 ### MCP Server Subcommand
 

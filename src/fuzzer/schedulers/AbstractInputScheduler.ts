@@ -42,6 +42,14 @@ export abstract class AbstractInputScheduler {
   public abstract get type(): InputSchedulerType;
 
   /**
+   * Returns the sub-scheduler currently in use for composite/delegating schedulers.
+   * Defaults to undefined for standalone schedulers.
+   */
+  public get subScheduler(): InputSchedulerType | undefined {
+    return undefined;
+  } // property: get subScheduler
+
+  /**
    * Whether this scheduler consumes input execution feedback.
    * Defaults to false; overridden by stateful/adaptive schedulers (e.g. MAB).
    */
