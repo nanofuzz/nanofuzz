@@ -79,7 +79,12 @@ export const anyEnv: FuzzEnv = {
 
 export function anyGeneratorStats(): FuzzGeneratorStatsBase {
   return {
-    counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
+    counters: {
+      inputsGenerated: 0,
+      dupesGenerated: 0,
+      dupeTicks: [],
+      interestingInputs: 0,
+    },
     timers: { run: 0, transform: 0, val: 0, gen: 0, measure: 0 },
   };
 } // fn: anyGeneratorStats

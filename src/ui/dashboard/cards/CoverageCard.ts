@@ -5,7 +5,17 @@ import { FuzzBusyStatusMessage, FuzzOptions } from "../../../fuzzer/Types";
 /**
  * Unicode sparkline block levels from 0/8 to 8/8 height.
  */
-const SPARK_BARS = [" ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const SPARK_BARS = [
+  " ",
+  "\u2581",
+  "\u2582",
+  "\u2583",
+  "\u2584",
+  "\u2585",
+  "\u2586",
+  "\u2587",
+  "\u2588",
+];
 
 /**
  * Renders a full campaign coverage curve sampled across the elapsed time from 0s to now.

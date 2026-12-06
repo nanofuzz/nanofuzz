@@ -21,19 +21,39 @@ import { FuzzConfigStore } from "../FuzzConfigStore";
 function createGenStats(): FuzzTestStats["generators"] {
   return {
     RandomInputGenerator: {
-      counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     },
     MutationInputGenerator: {
-      counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     },
     AiInputGenerator: {
-      counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     },
     UserInputGenerator: {
-      counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     },
   };

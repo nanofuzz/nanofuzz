@@ -20,7 +20,18 @@ const GENERATOR_ORDER = [
 /**
  * Unicode progress bar blocks.
  */
-function renderBar(ratio: number, barWidth: number): string {
+function renderBar(
+  ratio: number,
+  barWidth: number,
+  isExhausted: boolean = false
+): string {
+  if (isExhausted) {
+    const text = "(exhausted)";
+    const totalPad = Math.max(0, barWidth - text.length);
+    const leftPad = Math.floor(totalPad / 2);
+    const rightPad = totalPad - leftPad;
+    return `[${"░".repeat(leftPad)}${text}${"░".repeat(rightPad)}]`;
+  }
   const filled = Math.max(0, Math.min(barWidth, Math.round(ratio * barWidth)));
   const empty = barWidth - filled;
   return `[${"█".repeat(filled)}${"░".repeat(empty)}]`;
@@ -116,6 +127,10 @@ export class GeneratorUtilizationCard implements DashboardCard {
         }
         this._lastStats.set(key, structuredClone(gen));
       }
+    }
+
+    if (msg.type === "testing" && !msg.stillInjecting) {
+      this._exhaustedGens.add("SeedInputGenerator");
     }
 
     // Prune samples older than 2s
@@ -245,22 +260,20 @@ export function renderGeneratorUtilizationCardLines(
   const topBorder = `├─ ${titleText} ${"─".repeat(dashesNeeded)}┤`;
 
   const lines: string[] = [topBorder];
-  const barWidth = 12;
+  const barWidth = 11;
 
   for (const item of model.lines) {
     if (!item.isEnabled) continue;
 
     const labelPad = item.label.padEnd(8, " ");
     const pctStr = `${item.sharePct}%`.padStart(4, " ");
-    const bar = renderBar(item.shareRatio, barWidth);
+    const bar = renderBar(item.shareRatio, barWidth, item.isExhausted);
 
     const execdStr = `exec'd: ${`${item.execdPct}%`.padStart(4, " ")}`;
     const interestingStr = `interesting: ${String(item.interesting).padStart(3, " ")}`;
     const avgStr = item.avgMsPerInput.padStart(15, " ");
 
-    const details = item.isExhausted
-      ? "(exhausted)"
-      : `${execdStr} | ${interestingStr} | ${avgStr}`;
+    const details = `${execdStr} | ${interestingStr} | ${avgStr}`;
 
     const rowContent = `• ${labelPad}: ${pctStr} ${bar} ${details}`;
     lines.push(

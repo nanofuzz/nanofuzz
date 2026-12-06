@@ -203,7 +203,7 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
 
     // 3. Finalize run and verify cumulative coverage across both runs
     const dummyGenStats = {
-      counters: { inputsGenerated: 2, dupesGenerated: 0, dupeTicks: [] },
+      counters: { inputsGenerated: 2, dupesGenerated: 0, dupeTicks: [], interestingInputs: 0 },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     };
     const resultsStub: FuzzTestResults = {
@@ -347,7 +347,7 @@ pub fn calculate(x: i32) -> i32 {
 
     // Finalize run and verify multi-file coverage in CodeCoverageMeasureStats
     const dummyGenStats = {
-      counters: { inputsGenerated: 1, dupesGenerated: 0, dupeTicks: [] },
+      counters: { inputsGenerated: 1, dupesGenerated: 0, dupeTicks: [], interestingInputs: 0 },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     };
     const resultsStub: FuzzTestResults = {

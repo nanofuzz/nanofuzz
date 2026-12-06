@@ -28,7 +28,7 @@ describe("fuzzer/generator/MutationInputGenerator:", () => {
       counters: {
         inputsGenerated: 10,
         dupesGenerated: 0,
-        dupeTicks: [],
+        dupeTicks: [], interestingInputs: 0,
       },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     };
