@@ -54,6 +54,45 @@ component VirgilRunnerHost {
         /* __NANOFUZZ_BUILD_COVERAGE__ */
     }
 
+    def decodeArray<T>(m: Msgpck, f: Msgpck -> T) -> Array<T> {
+        if (m == null || m.isNil()) return Array<T>.new(0);
+        var list = m.asList();
+        var arr = Array<T>.new(list.length);
+        for (i = 0; i < list.length; i++) {
+            arr[i] = f(list[i]);
+        }
+        return arr;
+    }
+
+    def encodeArray<T>(arr: Array<T>, f: T -> Msgpck) -> Msgpck {
+        if (arr == null) return MsgpckNil.new();
+        var list = Array<Msgpck>.new(arr.length);
+        for (i = 0; i < arr.length; i++) {
+            list[i] = f(arr[i]);
+        }
+        return MsgpckList.new(list);
+    }
+
+    def decodeInt(m: Msgpck) -> int { return if (m == null, 0, m.asInt()); }
+    def decodeByte(m: Msgpck) -> byte { return if (m == null, byte.view(0), byte.view(m.asInt())); }
+    def decodeLong(m: Msgpck) -> long { return if (m == null, 0L, m.asLong()); }
+    def decodeFloat(m: Msgpck) -> float { return if (m == null, 0.0f, m.asFloat()); }
+    def decodeDouble(m: Msgpck) -> double { return if (m == null, 0.0, m.asDouble()); }
+    def decodeBool(m: Msgpck) -> bool { return if (m == null, false, m.asBool()); }
+    def decodeString(m: Msgpck) -> string { return if (m == null, "", m.asString()); }
+    def decodeBytes(m: Msgpck) -> Array<byte> { return if (m == null, Array<byte>.new(0), m.asBytes()); }
+
+    def encodeInt(v: int) -> Msgpck { return MsgpckInt.new(v); }
+    def encodeByte(v: byte) -> Msgpck { return MsgpckInt.new(int.view(v)); }
+    def encodeLong(v: long) -> Msgpck { return MsgpckLong.new(v); }
+    def encodeFloat(v: float) -> Msgpck { return MsgpckFloat.new(v); }
+    def encodeDouble(v: double) -> Msgpck { return MsgpckDouble.new(v); }
+    def encodeBool(v: bool) -> Msgpck { return MsgpckBool.new(v); }
+    def encodeString(v: string) -> Msgpck { return MsgpckString.new(v); }
+    def encodeBytes(v: Array<byte>) -> Msgpck { return MsgpckBytes.new(v); }
+
+    /* __NANOFUZZ_TYPE_CODEC_HELPERS__ */
+
     def main() {
         sendReady();
 

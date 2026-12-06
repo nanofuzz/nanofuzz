@@ -69,4 +69,23 @@ def userGenGenerator(prng: () -> float) -> (int, string) {
     return (n, "custom");
 }
 
+def complexGen(ops: Array<(string, int)>) -> int {
+    var sum = 0;
+    for (i = 0; i < ops.length; i++) {
+        var op = ops[i].0;
+        if (op.length == 3 && op[0] == 'a' && op[1] == 'd' && op[2] == 'd') {
+            sum = sum + ops[i].1;
+        }
+    }
+    return sum;
+}
+
+def complexGenGenerator(prng: () -> float) -> Array<(string, int)> {
+    var n = int.truncf(prng() * 100.0f);
+    var ops = Array<(string, int)>.new(2);
+    ops[0] = ("add", n);
+    ops[1] = ("add", 100 - n);
+    return ops;
+}
+
 

@@ -568,8 +568,8 @@ export class VirgilProgram extends AbstractProgram {
         isExported: false,
         module: this._filename,
         type: {
-          type: ArgTag.OBJECT,
-          dims,
+          type: ArgTag.TUPLE,
+          dims: 0,
           children: [],
           resolved: false,
         },
@@ -631,6 +631,33 @@ export class VirgilProgram extends AbstractProgram {
       dims++;
       base = arrayGenericMatch[1].trim();
       arrayGenericMatch = base.match(/^Array<(.+)>$/);
+    }
+    if (base.startsWith("(") && base.endsWith(")")) {
+      const inner = base.slice(1, -1).trim();
+      const tupleTypeRef: TypeRef = {
+        name: "",
+        typeRefName: "#tuple",
+        dims,
+        optional: false,
+        isExported: false,
+        module: this._filename,
+        type: {
+          type: ArgTag.TUPLE,
+          dims: 0,
+          children: [],
+          resolved: false,
+        },
+      };
+
+      if (inner.length > 0) {
+        const parts = splitTypeArgs(inner);
+        for (let i = 0; i < parts.length; i++) {
+          const childRef = this._createTypeRefFromTypeName(parts[i]);
+          childRef.name = String(i);
+          tupleTypeRef.type!.children.push(childRef);
+        }
+      }
+      return tupleTypeRef;
     }
     const typeRef: TypeRef = {
       name: "",
