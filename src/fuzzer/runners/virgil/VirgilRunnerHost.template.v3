@@ -1,0 +1,140 @@
+// RunnerHost template for Virgil targets
+// Communicates with NaNofuzz via length-prefixed MessagePack on stdin/stdout
+
+component VirgilRunnerHost {
+    def manifest: Array<(int, string)> = [
+        /* __NANOFUZZ_COVERAGE_MANIFEST__ */
+    ];
+
+    def writeMsg(bytes: Array<byte>) {
+        if (bytes == null) return;
+        var len = bytes.length;
+        System.putc(byte.view(len >> 24));
+        System.putc(byte.view(len >> 16));
+        System.putc(byte.view(len >> 8));
+        System.putc(byte.view(len));
+        for (i = 0; i < len; i++) {
+            System.putc(bytes[i]);
+        }
+    }
+
+    def sendReady() {
+        var buf = MsgpackBuffer.new(32);
+        MsgpckCodec.encode(MsgpckString.new("READY"), buf);
+        writeMsg(buf.to_array());
+    }
+
+    def prng_sample() -> float {
+        return float.!(Random.random2(1000000, 0)) / 1000000.0f;
+    }
+
+    def readMessage(fd: int) -> Array<byte> {
+        var b0 = System.fileRead(fd);
+        if (b0 < 0) return null;
+        var b1 = System.fileRead(fd);
+        var b2 = System.fileRead(fd);
+        var b3 = System.fileRead(fd);
+        if (b1 < 0 || b2 < 0 || b3 < 0) return null;
+
+        var len = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        if (len <= 0) return Array<byte>.new(0);
+
+        var buf = Array<byte>.new(len);
+        var read_count = 0;
+        while (read_count < len) {
+            var c = System.fileRead(fd);
+            if (c < 0) break;
+            buf[read_count++] = byte.view(c);
+        }
+        if (read_count < len) return null;
+        return buf;
+    }
+
+    def buildCoverageData() -> Msgpck {
+        /* __NANOFUZZ_BUILD_COVERAGE__ */
+    }
+
+    def decodeArray<T>(m: Msgpck, f: Msgpck -> T) -> Array<T> {
+        if (m == null || m.isNil()) return Array<T>.new(0);
+        var list = m.asList();
+        var arr = Array<T>.new(list.length);
+        for (i = 0; i < list.length; i++) {
+            arr[i] = f(list[i]);
+        }
+        return arr;
+    }
+
+    def encodeArray<T>(arr: Array<T>, f: T -> Msgpck) -> Msgpck {
+        if (arr == null) return MsgpckNil.new();
+        var list = Array<Msgpck>.new(arr.length);
+        for (i = 0; i < arr.length; i++) {
+            list[i] = f(arr[i]);
+        }
+        return MsgpckList.new(list);
+    }
+
+    def decodeInt(m: Msgpck) -> int { return if (m == null, 0, m.asInt()); }
+    def decodeByte(m: Msgpck) -> byte { return if (m == null, byte.view(0), byte.view(m.asInt())); }
+    def decodeLong(m: Msgpck) -> long { return if (m == null, 0L, m.asLong()); }
+    def decodeFloat(m: Msgpck) -> float { return if (m == null, 0.0f, m.asFloat()); }
+    def decodeDouble(m: Msgpck) -> double { return if (m == null, 0.0, m.asDouble()); }
+    def decodeBool(m: Msgpck) -> bool { return if (m == null, false, m.asBool()); }
+    def decodeString(m: Msgpck) -> string { return if (m == null, "", m.asString()); }
+    def decodeBytes(m: Msgpck) -> Array<byte> { return if (m == null, Array<byte>.new(0), m.asBytes()); }
+
+    def encodeInt(v: int) -> Msgpck { return MsgpckInt.new(v); }
+    def encodeByte(v: byte) -> Msgpck { return MsgpckInt.new(int.view(v)); }
+    def encodeLong(v: long) -> Msgpck { return MsgpckLong.new(v); }
+    def encodeFloat(v: float) -> Msgpck { return MsgpckFloat.new(v); }
+    def encodeDouble(v: double) -> Msgpck { return MsgpckDouble.new(v); }
+    def encodeBool(v: bool) -> Msgpck { return MsgpckBool.new(v); }
+    def encodeString(v: string) -> Msgpck { return MsgpckString.new(v); }
+    def encodeBytes(v: Array<byte>) -> Msgpck { return MsgpckBytes.new(v); }
+
+    /* __NANOFUZZ_TYPE_CODEC_HELPERS__ */
+
+    def main() {
+        sendReady();
+
+        while (true) {
+            var payload = readMessage(0);
+            if (payload == null) break;
+
+            var msg = MsgpckCodec.decode(payload);
+            if (msg.isNil()) continue;
+
+            var map = MsgpckMap.!(msg);
+            var seq = map.get("seq").asInt();
+            var reps = map.get("repetitions").asInt();
+            if (reps < 1) reps = 1;
+            var argsList = map.get("args").asList();
+
+            NanofuzzCoverage.reset();
+
+            /* __NANOFUZZ_ARG_CONVERSIONS__ */
+
+            var resultsList = Array<Msgpck>.new(reps);
+
+            for (r = 0; r < reps; r++) {
+                /* __NANOFUZZ_FN_CALL__ */
+            }
+
+            var respKeys = Array<string>.new(3);
+            var respVals = Array<Msgpck>.new(3);
+            respKeys[0] = "results";
+            respVals[0] = MsgpckList.new(resultsList);
+            respKeys[1] = "seq";
+            respVals[1] = MsgpckInt.new(seq);
+            respKeys[2] = "coverageData";
+            respVals[2] = buildCoverageData();
+
+            var respBuf = MsgpackBuffer.new(256);
+            MsgpckCodec.encode(MsgpckMap.new(respKeys, respVals), respBuf);
+            writeMsg(respBuf.to_array());
+        }
+    }
+}
+
+def main() {
+    VirgilRunnerHost.main();
+}

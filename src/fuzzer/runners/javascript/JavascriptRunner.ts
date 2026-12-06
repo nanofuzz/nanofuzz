@@ -1,10 +1,13 @@
+import { AbstractRunner } from "../AbstractRunner";
 import {
-  AbstractRunner,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
+  RunnerResultItem,
+  RunnerResultPayload,
   TypeHint,
-} from "../AbstractRunner";
+} from "../Types";
+import { isRunnerResultItem } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
@@ -108,7 +111,8 @@ export class JavascriptRunner extends AbstractRunner {
     inputs: unknown[],
     timeout: number | undefined = 0,
     validators: string[] = [],
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     try {
@@ -120,12 +124,11 @@ export class JavascriptRunner extends AbstractRunner {
       const input: RunnerInput = {
         args: inputs,
         seq: thisSeq,
-        typeHints,
+        repetitions: repetitions ?? 1,
         timeout: timeout ?? 0,
-        fnName: this._jsFn,
-        filename: this._filename,
-        validators: validators.length > 0 ? validators : undefined,
-        env,
+        validators: validators ?? [],
+        env: env ?? {},
+        typeHints,
         collect: {
           coverageData: this._coverageEnabled ? true : undefined,
           debugData: debugEnabled ? true : undefined,
@@ -139,9 +142,9 @@ export class JavascriptRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const parsedRes = deserialize(rawResBuf);
+      const parsedRes: RunnerResultPayload = deserialize(rawResBuf);
 
-      if (isParsedHostResponse(parsedRes) && parsedRes.coverageData) {
+      if (parsedRes.coverageData) {
         if (isRecordOfFileCoverageData(parsedRes.coverageData)) {
           this._lastRunCoverage = parsedRes.coverageData;
           if (!this._coverageInfo) {
@@ -194,65 +197,31 @@ export class JavascriptRunner extends AbstractRunner {
         this._coverageCallback?.(parsedRes.coverageData);
       }
 
-      let resultInner: RunnerResult["result"];
-      if (isParsedHostResponse(parsedRes)) {
-        const seq = typeof parsedRes.seq === "number" ? parsedRes.seq : thisSeq;
-        const validators = parsedRes.validators;
-        const runTime =
-          typeof parsedRes.runTime === "number" ? parsedRes.runTime : 0;
-        this.recordBusyTime(runTime);
+      const expectedCount = repetitions ?? 1;
+      let results: RunnerResultItem[] = [];
+      const seq = typeof parsedRes.seq === "number" ? parsedRes.seq : thisSeq;
+      const runTime =
+        typeof parsedRes.runTime === "number" ? parsedRes.runTime : 0;
+      if (Array.isArray(parsedRes.results)) {
+        results = parsedRes.results.filter(isRunnerResultItem);
+      }
+      this.recordBusyTime(runTime);
 
-        if (parsedRes.tag === "timeout") {
-          resultInner = {
-            tag: "timeout",
-            seq,
-            runTime,
-            validators,
-          };
-        } else if (parsedRes.tag === "skip") {
-          resultInner = {
-            tag: "skip",
-            message: parsedRes.message ?? "",
-            seq,
-            runTime,
-            validators,
-          };
-        } else if (parsedRes.tag === "error") {
-          resultInner = {
-            tag: "error",
-            name: parsedRes.name ?? "Error",
-            message: parsedRes.message ?? "",
-            stack: parsedRes.stack,
-            source: parsedRes.source,
-            seq,
-            runTime,
-            validators,
-          };
-        } else {
-          resultInner = {
-            tag: "value",
-            value: parsedRes.value,
-            seq,
-            runTime,
-            validators,
-          };
-        }
-      } else {
-        resultInner = {
-          tag: "error",
-          name: "UnknownJavascriptRunnerError",
-          message: "Invalid response from host",
-          seq: thisSeq,
-          runTime: 0, // Invalid response from host; no productive run time
-        };
+      if (results.length !== expectedCount) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+        );
       }
 
       const result: RunnerResult = {
-        result: resultInner,
+        results,
+        seq,
+        runTime,
         env: {},
       };
 
-      if (result.result.seq >= 0 && result.result.seq !== thisSeq) {
+      if (result.seq >= 0 && result.seq !== thisSeq) {
         throw new Error(
           `Internal error: RunnerResult seq# does not match RunnerInput`
         );
@@ -272,23 +241,23 @@ export class JavascriptRunner extends AbstractRunner {
       }
       if (e.name === PutTimeoutName) {
         return {
-          result: {
-            tag: "timeout",
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [{ tag: "timeout" }],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       } else {
         return {
-          result: {
-            tag: "error",
-            name: e.name,
-            message: e.message,
-            stack: e.stack,
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "error",
+              name: e.name,
+              message: e.message,
+              stack: e.stack,
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -535,10 +504,6 @@ export class JavascriptRunner extends AbstractRunner {
     );
   }
 } // class: JavascriptRunner
-
-function isParsedHostResponse(val: unknown): val is RunnerResult["result"] {
-  return typeof val === "object" && val !== null && "tag" in val;
-}
 
 function getModuleFilename(
   module: NodeJS.Module | string,

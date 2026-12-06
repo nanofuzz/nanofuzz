@@ -68,6 +68,7 @@ function sortTestFiles(files) {
     "RustRunner.test.ts",
     "JavaRunner.test.ts",
     "GoRunner.test.ts",
+    "VirgilRunner.test.ts",
 
     // Phase 2: Heavy fuzzer execution suites (interleaved across domains)
     "Fuzzer.test.ts",
@@ -76,6 +77,7 @@ function sortTestFiles(files) {
     "FuzzerRust.test.ts",
     "FuzzerJava.test.ts",
     "FuzzerGo.test.ts",
+    "FuzzerVirgil.test.ts",
 
     // Phase 3: Coverage measures & multi-worker campaigns
     "FuzzerExamples1.test.ts",
@@ -83,6 +85,7 @@ function sortTestFiles(files) {
     "CoverageMeasureRust.test.ts",
     "CoverageMeasureJava.test.ts",
     "CoverageMeasureGo.test.ts",
+    "CoverageMeasureVirgil.test.ts",
     "FuzzerCoverageOneFile.test.ts",
     "FuzzerExamples2.test.ts",
     "FuzzerTypescript.test.ts",
@@ -90,6 +93,8 @@ function sortTestFiles(files) {
     // Phase 4: Compilers, adapters, and harnesses
     "CargoTestAdapter.test.ts",
     "RustCompiler.test.ts",
+    "VirgilCompiler.test.ts",
+    "VirgilTestAdapter.test.ts",
     "JUnitTestAdapter.test.ts",
     "JavaCompiler.test.ts",
     "DuneTestAdapter.test.ts",
@@ -137,6 +142,8 @@ const disaffinityGroups = [
   ["OxcamlRunner.test.ts", "FuzzerOxcaml.test.ts"],
   // Subprocess-heavy Go runner & fuzzer suites
   ["GoRunner.test.ts", "FuzzerGo.test.ts"],
+  // Subprocess-heavy Virgil runner & fuzzer suites
+  ["VirgilRunner.test.ts", "FuzzerVirgil.test.ts"],
 ];
 
 function hasConflict(fileA, fileB) {

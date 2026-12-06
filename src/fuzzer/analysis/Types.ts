@@ -10,6 +10,7 @@ export type ProgramLanguage =
   | "oxcaml"
   | "java"
   | "go"
+  | "virgil"
   | "*";
 
 /**
@@ -79,6 +80,7 @@ export type TypeRef = {
     options?: ArgOptionOverride; // Type-specific input-generation options
     resolved?: boolean; // True if the type's children have been resolved; false, otherwise
     baseTypeRef?: IdentifierName; // Terminal type reference name on concrete type
+    isIntersection?: true; // True if this concrete type is an unresolved intersection of its children
   };
   isExported: boolean; // True if the type is exported; false, otherwise
 };

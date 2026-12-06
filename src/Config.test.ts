@@ -16,6 +16,7 @@ describe("Config", () => {
     expect(Config.get("nanofuzz.java.javacPath", "fallback")).toBe("javac");
     expect(Config.get("nanofuzz.java.javaPath", "fallback")).toBe("java");
     expect(Config.get("nanofuzz.go.goPath", "fallback")).toBe("go");
+    expect(Config.get("nanofuzz.virgil.v3cPath", "fallback")).toBe("v3c");
   });
 
   it("respects overrides", () => {
@@ -32,8 +33,10 @@ describe("Config", () => {
       "/custom/path/to/javac"
     );
     Config.override("nanofuzz.go.goPath", "/custom/path/to/go");
-    expect(Config.get("nanofuzz.go.goPath", "go")).toBe(
-      "/custom/path/to/go"
+    expect(Config.get("nanofuzz.go.goPath", "go")).toBe("/custom/path/to/go");
+    Config.override("nanofuzz.virgil.v3cPath", "/custom/path/to/v3c");
+    expect(Config.get("nanofuzz.virgil.v3cPath", "v3c")).toBe(
+      "/custom/path/to/v3c"
     );
   });
 
@@ -44,5 +47,6 @@ describe("Config", () => {
     expect(languages).toContain("oxcaml");
     expect(languages).toContain("java");
     expect(languages).toContain("go");
+    expect(languages).toContain("virgil");
   });
 });

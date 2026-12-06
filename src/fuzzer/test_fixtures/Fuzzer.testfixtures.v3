@@ -1,0 +1,91 @@
+// Test fixtures for Virgil NaNofuzz support
+
+def greeting(name: string) -> string {
+    var prefix = "Hello ";
+    var res = string.new(prefix.length + name.length);
+    for (i < prefix.length) {
+        res[i] = prefix[i];
+    }
+    for (j < name.length) {
+        res[prefix.length + j] = name[j];
+    }
+    return res;
+}
+
+def greetingValidator(r: FuzzTestResult) -> bool {
+    var inStr = r.get_in_string(0);
+    var outStr = r.get_out_string();
+    if (outStr.length >= inStr.length) {
+        var start = outStr.length - inStr.length;
+        for (k < inStr.length) {
+            if (outStr[start + k] != inStr[k]) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+def throws(n: int) -> int {
+    if (n > 10) {
+        System.error("Error", "input greater than 10 not allowed\n");
+    }
+    return n;
+}
+
+def timeouts(n: int) -> int {
+    if (n > 0) {
+        while (true) {
+            // infinite loop
+        }
+    }
+    return n;
+}
+
+def withAssume(n: int) -> int {
+    NanofuzzRuntime.assume(n != 5, "n cannot be 5");
+    return n;
+}
+
+def transformed(n: int) -> int {
+    return n + 1;
+}
+
+def transformedTransformer(n: int) -> int {
+    NanofuzzRuntime.assume(n > 0 && n != 5, "Transformer skipped non-positive or n=5");
+    return n * 10;
+}
+
+def userGen(n: int, s: string) -> string {
+    var res = string.new(s.length + 1);
+    for (i < s.length) {
+        res[i] = s[i];
+    }
+    res[s.length] = ':';
+    return res;
+}
+
+def userGenGenerator(prng: () -> float) -> (int, string) {
+    var n = int.truncf(prng() * 100.0f);
+    return (n, "custom");
+}
+
+def complexGen(ops: Array<(string, int)>) -> int {
+    var sum = 0;
+    for (i = 0; i < ops.length; i++) {
+        var op = ops[i].0;
+        if (op.length == 3 && op[0] == 'a' && op[1] == 'd' && op[2] == 'd') {
+            sum = sum + ops[i].1;
+        }
+    }
+    return sum;
+}
+
+def complexGenGenerator(prng: () -> float) -> Array<(string, int)> {
+    var n = int.truncf(prng() * 100.0f);
+    var ops = Array<(string, int)>.new(2);
+    ops[0] = ("add", n);
+    ops[1] = ("add", 100 - n);
+    return ops;
+}
+
+

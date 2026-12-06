@@ -1,10 +1,14 @@
 import fs from "node:fs";
+import { AbstractRunner } from "../AbstractRunner";
 import {
-  AbstractRunner,
+  RunnerInput,
   RunnerOverrides,
   RunnerResult,
+  RunnerResultItem,
+  RunnerResultPayload,
   ValidatorResult,
-} from "../AbstractRunner";
+} from "../Types";
+import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -107,7 +111,8 @@ export class GoRunner extends AbstractRunner {
     inputs: unknown[],
     timeout: number | undefined = 0,
     validators: string[] = [],
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     let host: GoHost | undefined = undefined;
@@ -115,11 +120,13 @@ export class GoRunner extends AbstractRunner {
     try {
       host = await this._getHost();
 
-      const input = {
+      const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
-        validators,
-        ...(env ? { env } : {}),
+        repetitions: repetitions ?? 1,
+        timeout: timeout ?? 0,
+        validators: validators ?? [],
+        env: env ?? {},
       };
 
       const payloadBytes = Buffer.from(JSON.stringify(input), "utf-8");
@@ -130,13 +137,14 @@ export class GoRunner extends AbstractRunner {
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
 
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RunnerResult["result"] = JSONN.parse(
+      const hostPayload: RunnerResultPayload = JSONN.parse(
         rawResBuf.toString("utf-8")
       );
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData = hostPayload.coverageData;
+        const rawCovData =
+          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
           this._lastRunCoverage = rawCovData;
           for (const fileKey of Object.keys(rawCovData)) {
@@ -196,78 +204,27 @@ export class GoRunner extends AbstractRunner {
         }
       }
 
+      const expectedCount = repetitions ?? 1;
+      let results: RunnerResultItem[] = [];
+      if (Array.isArray(hostPayload.results)) {
+        results = hostPayload.results.filter(isRunnerResultItem);
+      }
+
+      if (results.length !== expectedCount) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+        );
+      }
+
       const runTime =
         typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
       this.recordBusyTime(runTime);
 
-      if (hostPayload.tag === "timeout") {
-        return {
-          result: {
-            tag: "timeout",
-            seq,
-            runTime,
-            ...(resultValidators ? { validators: resultValidators } : {}),
-          },
-          env: {},
-        };
-      }
-
-      if (hostPayload.tag === "skip") {
-        return {
-          result: {
-            tag: "skip",
-            message: hostPayload.message ?? "Assumption failed",
-            seq,
-            runTime,
-            ...(resultValidators ? { validators: resultValidators } : {}),
-          },
-          env: {},
-        };
-      }
-
-      if (hostPayload.tag === "error") {
-        const errMsg = hostPayload.message ?? "";
-        const lowerMsg = errMsg.toLowerCase();
-        if (
-          hostPayload.name === "UnsatisfiedAssumption" ||
-          hostPayload.name === "UnsatisfiedAssumptionError" ||
-          lowerMsg.startsWith("unsatisfied assumption")
-        ) {
-          const cleanMsg = errMsg.replace(/^unsatisfied assumption:\s*/i, "");
-          return {
-            result: {
-              tag: "skip",
-              message: cleanMsg,
-              seq,
-              runTime,
-              ...(resultValidators ? { validators: resultValidators } : {}),
-            },
-            env: {},
-          };
-        }
-
-        return {
-          result: {
-            tag: "error",
-            name: hostPayload.name ?? "Panic",
-            message: hostPayload.message ?? "",
-            source: hostPayload.source === "host" ? "host" : "put",
-            seq,
-            runTime,
-            ...(resultValidators ? { validators: resultValidators } : {}),
-          },
-          env: {},
-        };
-      }
-
       return {
-        result: {
-          tag: "value",
-          value: hostPayload.value,
-          seq,
-          runTime,
-          ...(resultValidators ? { validators: resultValidators } : {}),
-        },
+        results,
+        seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -280,11 +237,13 @@ export class GoRunner extends AbstractRunner {
       this.recordRestart(isTimeout ? "timeout" : "crash");
       if (isTimeout) {
         return {
-          result: {
-            tag: "timeout",
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "timeout",
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -296,25 +255,29 @@ export class GoRunner extends AbstractRunner {
         lower.startsWith("unsatisfied assumption")
       ) {
         return {
-          result: {
-            tag: "skip",
-            message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "skip",
+              message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
       return {
-        result: {
-          tag: "error",
-          name: err.name,
-          message: err.message,
-          stack: err.stack,
-          source: "put",
-          seq: thisSeq,
-          runTime: 0, // Host process died or timed out; no productive run time
-        },
+        results: [
+          {
+            tag: "error",
+            name: err.name,
+            message: err.message,
+            stack: err.stack,
+            source: "put",
+          },
+        ],
+        seq: thisSeq,
+        runTime: 0, // Host process died or timed out; no productive run time
         env: {},
       };
     }

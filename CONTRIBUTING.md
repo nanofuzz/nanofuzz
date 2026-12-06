@@ -30,8 +30,22 @@ Be sure you have these tools installed:
 - [Rust][] v1.80+ (cargo & rustc)
 - [Java][] JDK 17+ & [Maven][] v3.8+
 - [Go][] v1.22+ (go)
+- [Virgil][] (only on Linux and MacOS)
 
 If you're using [Nix][], all dependencies other than Git will be automatically provided by the `flake.nix` file in this repo once you've cloned it.
+
+### Installing Virgil (Linux and MacOS only)
+
+To install Virgil and set up the `v3c` compiler:
+
+```sh
+git clone --depth 1 https://github.com/titzer/virgil.git "$HOME/.virgil"
+(cd "$HOME/.virgil" && ./bin/.setup-v3c)
+export PATH="$HOME/.virgil/bin:$PATH"
+export VIRGIL_LOC="$HOME/.virgil"
+```
+
+Add these environment variables to your shell profile (e.g., `~/.bashrc` or `~/.zshrc`) so `v3c` remains available in your `PATH`.
 
 ### Developing in Windows WSL
 
@@ -185,7 +199,7 @@ Our repo uses [semantic versioning][] and maintains the same version number for 
 
 - Make sure all PRs for the upcoming release are merged. Switch to `main` and check `git status` to make sure it's clean and up-to-date.
 - Create a new version branch (`git checkout -b "vX.Y.Z"`)
-- Increment the version number in `package.json`, `./packages/runtime/typescript/package.json`, `./packages/runtime/python/pyproject.toml`, `./packages/runtime/rust/Cargo.toml`, and `./packages/runtime/java/pom.xml`. Ensure the versions match in all five files.
+- Increment the version number in `package.json`, `./packages/runtime/typescript/package.json`, `./packages/runtime/python/pyproject.toml`, `./packages/runtime/rust/Cargo.toml`, `./packages/runtime/java/pom.xml`, and `./packages/runtime/virgil/nanofuzz_runtime.v3`. Ensure the versions match across all files.
 - Build and run NaNofuzz tests (`yarn build` and `yarn test`)
 - Build the npm runtime package (`cd packages/runtime/typescript`, `yarn build`, `cd ../..`)
 - Build the pip runtime package (`cd ../../../packages/runtime/python`, `python -m build`)
@@ -236,3 +250,5 @@ Our repo uses [semantic versioning][] and maintains the same version number for 
 [rust]: https://www.rust-lang.org/
 [java]: https://adoptium.net/
 [maven]: https://maven.apache.org/
+[go]: https://go.dev/
+[virgil]: https://github.com/titzer/virgil

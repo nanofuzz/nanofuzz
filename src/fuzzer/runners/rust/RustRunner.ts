@@ -1,9 +1,13 @@
 import fs from "node:fs";
+import { AbstractRunner } from "../AbstractRunner";
 import {
-  AbstractRunner,
+  RunnerInput,
   RunnerOverrides,
   RunnerResult,
-} from "../AbstractRunner";
+  RunnerResultItem,
+  RunnerResultPayload,
+} from "../Types";
+import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -100,7 +104,8 @@ export class RustRunner extends AbstractRunner {
     inputs: unknown[],
     timeout: number | undefined = 0,
     validators: string[] = [],
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
     let host: RustHost | undefined = undefined;
@@ -117,12 +122,13 @@ export class RustRunner extends AbstractRunner {
         );
       }
 
-      const input = {
+      const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
+        repetitions: repetitions ?? 1,
         timeout: timeout ?? 0,
-        ...(validators.length > 0 ? { validators } : {}),
-        ...(env ? { env } : {}),
+        validators: validators ?? [],
+        env: env ?? {},
       };
 
       const encoded = JSONN.pack(input);
@@ -134,11 +140,12 @@ export class RustRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RunnerResult["result"] = JSONN.unpack(rawResBuf);
+      const hostPayload: RunnerResultPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData = hostPayload.coverageData;
+        const rawCovData =
+          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
           this._lastRunCoverage = rawCovData;
           for (const fileKey of Object.keys(rawCovData)) {
@@ -175,53 +182,29 @@ export class RustRunner extends AbstractRunner {
         }
       }
 
+      const expectedCount = repetitions ?? 1;
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
       const runTime =
         typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
       this.recordBusyTime(runTime);
 
-      let resultInner: RunnerResult["result"];
+      let results: RunnerResultItem[] = [];
+      if (Array.isArray(hostPayload.results)) {
+        results = hostPayload.results.filter(isRunnerResultItem);
+      }
 
-      if (hostPayload.tag === "timeout") {
-        resultInner = {
-          tag: "timeout",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "skip") {
-        resultInner = {
-          tag: "skip",
-          message: hostPayload.message ?? "",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "error") {
-        resultInner = {
-          tag: "error",
-          name: hostPayload.name ?? "Panic",
-          message: hostPayload.message ?? "",
-          stack: hostPayload.stack,
-          source: hostPayload.source ?? "put",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else {
-        resultInner = {
-          tag: "value",
-          value: hostPayload.value,
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
+      if (results.length !== expectedCount) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+        );
       }
 
       return {
-        result: resultInner,
+        results,
+        seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -235,11 +218,13 @@ export class RustRunner extends AbstractRunner {
       this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (e.name === PutTimeoutName) {
         return {
-          result: {
-            tag: "timeout",
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "timeout",
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       } else {
@@ -247,27 +232,31 @@ export class RustRunner extends AbstractRunner {
         const diag = sanitizerAdapter.parseAbort(hostStderr, hostExitCode);
         if (diag) {
           return {
-            result: {
-              tag: "error",
-              name: diag.name,
-              message: diag.summary,
-              stack: diag.stack ?? diag.rawReport,
-              source: "put",
-              seq: thisSeq,
-              runTime: 0, // Host process died or timed out; no productive run time
-            },
+            results: [
+              {
+                tag: "error",
+                name: diag.name,
+                message: diag.summary,
+                stack: diag.stack ?? diag.rawReport,
+                source: "put",
+              },
+            ],
+            seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
             env: {},
           };
         }
         return {
-          result: {
-            tag: "error",
-            name: e.name,
-            message: e.message,
-            stack: e.stack,
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "error",
+              name: e.name,
+              message: e.message,
+              stack: e.stack,
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }

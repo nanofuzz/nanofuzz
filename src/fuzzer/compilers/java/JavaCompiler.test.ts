@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { JavaCompiler } from "./JavaCompiler";
 import * as CompilerFactory from "../CompilerFactory";
-import { JavaCompilerError } from "../Types";
+import { JavaCompilerError } from "./Types";
 
 describe("fuzzer/compilers/java/JavaCompiler: ", () => {
   let tempDir: string;

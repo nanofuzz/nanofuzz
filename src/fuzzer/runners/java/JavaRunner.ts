@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
+import { AbstractRunner } from "../AbstractRunner";
 import {
-  AbstractRunner,
+  RunnerInput,
   RunnerOverrides,
   RunnerResult,
-} from "../AbstractRunner";
+  RunnerResultItem,
+  RunnerResultPayload,
+} from "../Types";
+import { isRunnerResultItem } from "../Util";
 import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -158,20 +162,22 @@ export class JavaRunner extends AbstractRunner {
   public async run(
     inputs: unknown[],
     timeout: number | undefined = 0,
-    validators: string[] = []
+    validators: string[] = [],
+    env?: Record<string, string>,
+    repetitions: number = 1
   ): Promise<RunnerResult> {
     const thisSeq = this._seq++;
 
     try {
       const host = await this._getHost();
 
-      const input = {
+      const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
+        repetitions: repetitions ?? 1,
         timeout: timeout ?? 0,
-        validators: validators.length > 0 ? validators : undefined,
-        fnName: this._fn,
-        className: this._fqClassName,
+        validators: validators ?? [],
+        env: env ?? {},
       };
 
       const encoded = JSONN.pack(input);
@@ -183,7 +189,7 @@ export class JavaRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RunnerResult["result"] & {
+      const hostPayload: RunnerResultPayload & {
         jacocoCoverage?: Record<string, JacocoClassCoverage>;
         coverageError?: string;
       } = JSONN.unpack(rawResBuf);
@@ -244,53 +250,32 @@ export class JavaRunner extends AbstractRunner {
         this._coverageCallback?.(dynamicCoverage);
       }
 
+      const expectedCount = repetitions ?? 1;
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
       const runTime =
         typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
       this.recordBusyTime(runTime);
-      let resultInner: RunnerResult["result"];
 
-      if (hostPayload.tag === "timeout") {
+      let results: RunnerResultItem[] = [];
+      if (Array.isArray(hostPayload.results)) {
+        results = hostPayload.results.filter(isRunnerResultItem);
+      }
+      if (results.length !== expectedCount) {
         this.killHost();
-        resultInner = {
-          tag: "timeout",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "skip") {
-        resultInner = {
-          tag: "skip",
-          message: hostPayload.message ?? "",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else if (hostPayload.tag === "error") {
-        resultInner = {
-          tag: "error",
-          name: hostPayload.name ?? "Error",
-          message: hostPayload.message ?? "",
-          stack: hostPayload.stack,
-          source: hostPayload.source ?? "put",
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
-      } else {
-        resultInner = {
-          tag: "value",
-          value: hostPayload.value,
-          seq,
-          runTime,
-          ...(hostValidators ? { validators: hostValidators } : {}),
-        };
+        throw new Error(
+          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+        );
+      }
+
+      if (results.some((r) => r.tag === "timeout")) {
+        this.killHost();
       }
 
       return {
-        result: resultInner,
+        results,
+        seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -302,11 +287,13 @@ export class JavaRunner extends AbstractRunner {
 
       if (isTimeout) {
         return {
-          result: {
-            tag: "timeout",
-            seq: thisSeq,
-            runTime: 0, // Host process died or timed out; no productive run time
-          },
+          results: [
+            {
+              tag: "timeout",
+            },
+          ],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }

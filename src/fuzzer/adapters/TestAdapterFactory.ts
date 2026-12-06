@@ -7,6 +7,7 @@ import { CargoTestAdapter } from "./cargo/CargoTestAdapter";
 import { DuneTestAdapter } from "./dune/DuneTestAdapter";
 import { JUnitTestAdapter } from "./junit/JUnitTestAdapter";
 import { GoTestAdapter } from "./gotest/GoTestAdapter";
+import { VirgilTestAdapter } from "./virgil/VirgilTestAdapter";
 
 export function fromSourceFilename(
   filename: string,
@@ -27,6 +28,8 @@ export function fromSourceFilename(
       return new JUnitTestAdapter(testSet, filename, outputFilename);
     case "go":
       return new GoTestAdapter(testSet, filename, outputFilename);
+    case "virgil":
+      return new VirgilTestAdapter(testSet, filename);
     case "*":
     default:
       throw new Error(`Unsupported program type: ${filename}`);

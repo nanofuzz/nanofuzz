@@ -72,6 +72,7 @@ function createProgram(): Commander.Command {
   program
     .name("nanofuzz")
     .version(`NaNofuzz ${nanofuzzVersion}`)
+    .usage(`[options] <filename>::<function>`)
     .argument(`<filename>`, `Module to test (or <file>::<fn>)`)
     .argument(`[function]`, `Function to test`)
 
@@ -222,7 +223,7 @@ function createProgram(): Commander.Command {
 
     .option(
       `--cig-scheduler <algo>`,
-      `Scheduler: mab, ucb1, thompson, ewma, mopt, random, round-robin`,
+      `Scheduler: mab, ucb1, thompson, ewma, mopt, moast, random, round-robin`,
       parseCigScheduler,
       "mab"
     )
@@ -317,7 +318,7 @@ function createProgram(): Commander.Command {
 
     // ------------------------------ System Cleanup ----------------------------- //
 
-    .option(`--debug [scope]`, `Debug logging: *, runners, ai (default: *)`)
+    .option(`--debug [scope]`, `Enable debug logging (*, runners, ai)`)
     .option(`--clear-compile-cache`, `Clear compiler cache before run`)
     .addHelpText(
       "after",
@@ -372,7 +373,7 @@ function createMcpProgram(): Commander.Command {
       "auto"
     )
     .option("--no-config-file", "Ignore .nano.json5 config")
-    .option("--debug [scope]", "Debug logging: *, runners, ai (default: *)")
+    .option("--debug [scope]", "Enable debug logging (*, runners, ai)")
     .option("--log-file <path>", "Redirect debug logs to a file")
     .option("--clear-compile-cache", "Clear compiler cache before run");
 
@@ -1258,7 +1259,8 @@ function isInputSchedulerType(val: string): val is InputSchedulerType {
     val === "ucb1" ||
     val === "thompson" ||
     val === "ewma" ||
-    val === "mopt"
+    val === "mopt" ||
+    val === "moast"
   );
 }
 
@@ -1270,7 +1272,7 @@ function parseCigScheduler(
     return value;
   }
   throw new Commander.InvalidArgumentError(
-    `Invalid cig scheduler '${value}'. Allowed: mab, random, round-robin, ucb1, thompson, ewma, mopt`
+    `Invalid cig scheduler '${value}'. Allowed: mab, random, round-robin, ucb1, thompson, ewma, mopt, moast`
   );
 } // fn: parseCigScheduler
 

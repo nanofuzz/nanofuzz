@@ -3,7 +3,6 @@ import path from "node:path";
 import os from "node:os";
 import * as Parser from "../../adapters/ParserAdapter";
 import { instrumentOxcamlSource, buildOxcamlHarness } from "./OxcamlHarness";
-import { OxcamlCompiler } from "../../compilers/oxcaml/OxcamlCompiler";
 
 describe("fuzzer/runners/oxcaml/OxcamlHarness: ", () => {
   let tempDir: string;
@@ -128,12 +127,6 @@ let helper x =
   });
 
   it("builds a functional harness executable and reuses cache", () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune executable not found in environment");
-      return;
-    }
-
     const targetFile = path.join(tempDir, "calc.ml");
     fs.writeFileSync(
       targetFile,
@@ -166,12 +159,6 @@ let add (a : int) (b : int) : int =
   });
 
   it("builds harness for target with nested tuple in list parameter (repro_variant_list)", () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune executable not found in environment");
-      return;
-    }
-
     const targetFile = path.join(tempDir, "repro_variant_list.ml");
     fs.writeFileSync(
       targetFile,
@@ -196,12 +183,6 @@ let test_ops (ops : (buffer_op * int) list) : int =
   });
 
   it("builds harness for target with variant list parameter", () => {
-    const duneBin = OxcamlCompiler.resolveDune();
-    if (!duneBin) {
-      pending("Dune executable not found in environment");
-      return;
-    }
-
     const targetFile = path.join(tempDir, "simple_variant_list.ml");
     fs.writeFileSync(
       targetFile,

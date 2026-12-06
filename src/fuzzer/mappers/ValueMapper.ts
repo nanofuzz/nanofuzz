@@ -6,6 +6,7 @@ import * as RustValueMapper from "./rust/RustValueMapper";
 import * as OxcamlValueMapper from "./oxcaml/OxcamlValueMapper";
 import * as JavaValueMapper from "./java/JavaValueMapper";
 import * as GoValueMapper from "./go/GoValueMapper";
+import * as VirgilValueMapper from "./virgil/VirgilValueMapper";
 
 export function toLang(
   lang: Omit<ProgramLanguage, "*">,
@@ -25,6 +26,8 @@ export function toLang(
       return JavaValueMapper.toJava(val, argDef);
     case "go":
       return GoValueMapper.toGo(val, argDef);
+    case "virgil":
+      return VirgilValueMapper.toVirgil(val, argDef);
   }
   throw new Error(`Unknown language: ${lang}`);
 }
@@ -43,6 +46,8 @@ export function fromLang<T>(lang: Omit<ProgramLanguage, "*">, text: string): T {
       return JavaValueMapper.fromJava(text);
     case "go":
       return GoValueMapper.fromGo(text);
+    case "virgil":
+      return VirgilValueMapper.fromVirgil(text);
   }
   throw new Error(`Unknown language: ${lang}`);
 }

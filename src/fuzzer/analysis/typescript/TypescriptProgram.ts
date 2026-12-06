@@ -378,6 +378,29 @@ export class TypescriptProgram extends AbstractProgram {
   public resolveTypeRef(typeRef: TypeRef): TypeRef {
     // Handle any resolved or partially-resolved type references
     if (typeRef.type) {
+      if (
+        typeRef.type.type === ArgTag.OBJECT &&
+        typeRef.type.isIntersection &&
+        !typeRef.type.resolved
+      ) {
+        const origDims = typeRef.type.dims;
+        const mergedRef = this._resolveIntersection(typeRef.type.children);
+        typeRef.type = structuredClone(mergedRef.type);
+        if (typeRef.type) {
+          typeRef.type.dims = origDims + (mergedRef.type?.dims ?? 0);
+        }
+        typeRef.dims += mergedRef.dims;
+        typeRef.optional = typeRef.optional || mergedRef.optional;
+        if (mergedRef.baseTypeRef !== undefined) {
+          typeRef.baseTypeRef = mergedRef.baseTypeRef;
+        }
+        if (typeRef.type) {
+          delete typeRef.type.isIntersection;
+          typeRef.type.children.forEach((child) => this.resolveTypeRef(child));
+          typeRef.type.resolved = true;
+        }
+        return typeRef;
+      }
       if (typeRef.type.resolved) {
         // Base case: We found a fully-resolved type reference
         return typeRef; // Return resolved type
@@ -750,10 +773,27 @@ export class TypescriptProgram extends AbstractProgram {
         case ArgTag.UNION:
         case ArgTag.OBJECT:
         case ArgTag.TUPLE: {
+          let innerTypeNode: Node = typeNode;
+          while (
+            innerTypeNode &&
+            (innerTypeNode.type === "TSTypeAnnotation" ||
+              innerTypeNode.type === "TypeAnnotation" ||
+              innerTypeNode.type === "TSParenthesizedType" ||
+              innerTypeNode.type === "TSArrayType")
+          ) {
+            if (innerTypeNode.type === "TSArrayType") {
+              innerTypeNode = innerTypeNode.elementType;
+            } else {
+              innerTypeNode = innerTypeNode.typeAnnotation;
+            }
+          }
+          const isIntersectionNode =
+            innerTypeNode.type === "TSIntersectionType";
           thisType.type = {
             dims: dims,
             type: type,
             children: this._getChildrenFromNode(typeNode),
+            ...(isIntersectionNode ? { isIntersection: true } : {}),
             ...(thisType.baseTypeRef
               ? { baseTypeRef: thisType.baseTypeRef }
               : {}),
@@ -835,6 +875,12 @@ export class TypescriptProgram extends AbstractProgram {
       }
       case "TSVoidKeyword": {
         return [ArgTag.LITERAL, 0, undefined, undefined];
+      }
+      case "TSOptionalType": {
+        return this._getTypeFromAstNode(node.typeAnnotation, options);
+      }
+      case "TSIntersectionType": {
+        return [ArgTag.OBJECT, 0];
       }
       case "TSParenthesizedType": {
         return this._getTypeFromAstNode(node.typeAnnotation, options);
@@ -1036,6 +1082,9 @@ export class TypescriptProgram extends AbstractProgram {
         return node.types.map((type) =>
           this._getTypeRefFromAstNode(type, node)
         );
+      case "TSIntersectionType": {
+        return node.types.map((t) => this._getTypeRefFromAstNode(t, node));
+      }
       case "TSTypeAnnotation": {
         // Collapse array and parenthesis annotations -- we previously handled those
         let innerNode = node.typeAnnotation;
@@ -1068,7 +1117,8 @@ export class TypescriptProgram extends AbstractProgram {
           }
 
           case "TSTupleType":
-          case "TSUnionType": {
+          case "TSUnionType":
+          case "TSIntersectionType": {
             return this._getChildrenFromNode(innerNode);
           }
 
@@ -1086,12 +1136,18 @@ export class TypescriptProgram extends AbstractProgram {
 
       case "TSTupleType": {
         return node.elementTypes.map((tupleMember) => {
+          const isOptional = tupleMember.type === "TSOptionalType";
           const type =
             // TODO: Preserve names
             tupleMember.type === "TSNamedTupleMember"
               ? tupleMember.elementType
-              : tupleMember;
+              : tupleMember.type === "TSOptionalType"
+                ? tupleMember.typeAnnotation
+                : tupleMember;
           const childRef = this._getTypeRefFromAstNode(type, node);
+          if (isOptional) {
+            childRef.optional = true;
+          }
           if (
             tupleMember.type === "TSNamedTupleMember" &&
             tupleMember.label.type === "Identifier"
@@ -1660,6 +1716,24 @@ export class TypescriptProgram extends AbstractProgram {
             });
           }
 
+          // Case 2: Rest parameter is an intersection type containing tuple types
+          if (
+            typeRef.type?.type === ArgTag.OBJECT &&
+            typeRef.type.isIntersection
+          ) {
+            const resolvedIntersection = this.resolveTypeRef(typeRef);
+            if (
+              resolvedIntersection.type?.type === ArgTag.TUPLE &&
+              resolvedIntersection.type.children
+            ) {
+              return resolvedIntersection.type.children.map((child, i) => {
+                const paramChild = structuredClone(child);
+                paramChild.name = child.name ?? `${paramName}_${i}`;
+                return paramChild;
+              });
+            }
+          }
+
           // Case 3: Rest parameter is a union type containing tuple types (e.g. ...args: [string] | [number, boolean] or ...args: MyTupleUnion)
           if (typeRef.type?.type === ArgTag.UNION && typeRef.type.children) {
             // Resolve any unresolved children in the union
@@ -1731,28 +1805,14 @@ export class TypescriptProgram extends AbstractProgram {
           }
 
           // Default: Rest parameter is an array type (like ...items: number[])
-          const [typeTag, dims, typeRefName, literalValue] =
-            this._getTypeFromAstNode(typeAnnot.typeAnnotation, this._options);
-
-          const paramTypeRef: TypeRef = {
-            module: this._filename,
-            name: paramName,
-            dims: 0,
-            optional: false,
-            isExported: false,
-          };
-
-          if (typeTag === ArgTag.UNRESOLVED) {
-            paramTypeRef.dims = dims > 0 ? dims : 1;
-            paramTypeRef.typeRefName = typeRefName;
+          const annotNode = typeAnnot.typeAnnotation;
+          const paramTypeRef = this._getTypeRefFromAstNode(annotNode, parent);
+          paramTypeRef.name = paramName;
+          if (paramTypeRef.type) {
+            paramTypeRef.type.dims =
+              paramTypeRef.type.dims > 0 ? paramTypeRef.type.dims : 1;
           } else {
-            paramTypeRef.type = {
-              dims: dims > 0 ? dims : 1,
-              type: typeTag,
-              children: [],
-              value: literalValue,
-              resolved: true,
-            };
+            paramTypeRef.dims = paramTypeRef.dims > 0 ? paramTypeRef.dims : 1;
           }
 
           return [paramTypeRef];
@@ -2074,6 +2134,299 @@ export class TypescriptProgram extends AbstractProgram {
 
     return callees;
   } // fn: _findCallees()
+
+  /**
+   * Resolves an array of constituent TypeRefs forming an intersection into a
+   * single merged TypeRef. Handles:
+   * - Branded primitives (single primitive + brand object literals)
+   * - Merged object records with property collision resolution
+   * - Distributive union intersections ((A | B) & C -> (A & C) | (B & C))
+   * - Element-by-element tuple intersections ([T1, T2] & [U1, U2])
+   * - Incompatible primitive combinations resulting in errors
+   *
+   * @param constituents Array of TypeRefs to intersect
+   * @returns Merged TypeRef
+   */
+  protected _resolveIntersection(constituents: TypeRef[]): TypeRef {
+    // Flatten any nested intersections and resolve local/imported type aliases
+    const flat: TypeRef[] = [];
+    for (const c of constituents) {
+      let resolved = c;
+      if (!resolved.type && resolved.typeRefName) {
+        resolved = structuredClone(this.resolveTypeRef(resolved));
+      }
+      if (
+        resolved.type?.type === ArgTag.OBJECT &&
+        resolved.type.isIntersection
+      ) {
+        const inner = this.resolveTypeRef(resolved);
+        flat.push(inner);
+      } else {
+        flat.push(resolved);
+      }
+    }
+
+    // Edge case: single constituent
+    if (flat.length === 1) {
+      return structuredClone(flat[0]);
+    }
+
+    // Edge case: empty intersection
+    if (flat.length === 0) {
+      return {
+        module: this._filename,
+        dims: 0,
+        optional: false,
+        isExported: false,
+        type: {
+          dims: 0,
+          type: ArgTag.OBJECT,
+          children: [],
+          resolved: true,
+        },
+      };
+    }
+
+    // Check for distributive union intersections: (A | B) & C => (A & C) | (B & C)
+    const unionIndex = flat.findIndex(
+      (c) => c.type?.type === ArgTag.UNION && c.type.dims === 0
+    );
+    if (unionIndex !== -1) {
+      const unionRef = flat[unionIndex];
+      const otherConstituents = flat.filter((_, idx) => idx !== unionIndex);
+      const unionChildren = (unionRef.type?.children ?? []).map((branch) => {
+        return this._resolveIntersection([branch, ...otherConstituents]);
+      });
+
+      return {
+        module: this._filename,
+        dims: 0,
+        optional: unionRef.optional,
+        isExported: false,
+        type: {
+          dims: 0,
+          type: ArgTag.UNION,
+          children: unionChildren,
+          resolved: true,
+        },
+      };
+    }
+
+    // Partition constituents into primitives, objects, and tuples
+    const primitiveTags = new Set([
+      ArgTag.STRING,
+      ArgTag.NUMBER,
+      ArgTag.BOOLEAN,
+      ArgTag.BIGINT,
+      ArgTag.BYTES,
+      ArgTag.LITERAL,
+    ]);
+
+    const primitives: TypeRef[] = [];
+    const objects: TypeRef[] = [];
+    const tuples: TypeRef[] = [];
+
+    for (const c of flat) {
+      const tag = c.type?.type;
+      if (tag === ArgTag.TUPLE && c.dims === 0 && (c.type?.dims ?? 0) === 0) {
+        tuples.push(c);
+      } else if (
+        tag === ArgTag.OBJECT &&
+        c.dims === 0 &&
+        (c.type?.dims ?? 0) === 0
+      ) {
+        objects.push(c);
+      } else if (
+        tag &&
+        primitiveTags.has(tag) &&
+        c.dims === 0 &&
+        (c.type?.dims ?? 0) === 0
+      ) {
+        primitives.push(c);
+      } else {
+        throw new Error(
+          `Unsupported type in intersection: ${tag ?? c.typeRefName ?? "unresolved"}`
+        );
+      }
+    }
+
+    // Case A: Primitive intersections
+    if (primitives.length > 0) {
+      // Check for branded primitives: 1 primitive + object brand shapes
+      if (
+        primitives.length === 1 &&
+        objects.length > 0 &&
+        tuples.length === 0
+      ) {
+        // Branded primitive: returns the underlying primitive
+        return structuredClone(primitives[0]);
+      }
+
+      // Check multiple primitives
+      if (primitives.length > 1) {
+        let current = primitives[0];
+        for (let i = 1; i < primitives.length; i++) {
+          const next = primitives[i];
+          const curTag = current.type?.type;
+          const nextTag = next.type?.type;
+
+          if (curTag === nextTag && curTag !== ArgTag.LITERAL) {
+            // Identical primitive types, idempotent
+            continue;
+          }
+
+          if (curTag === ArgTag.LITERAL && nextTag === ArgTag.LITERAL) {
+            if (current.type?.value === next.type?.value) {
+              continue;
+            }
+            throw new Error(
+              `Impossible intersection type: disjoint literals '${JSONN.stringify(
+                current.type?.value
+              )}' & '${JSONN.stringify(next.type?.value)}'`
+            );
+          }
+
+          if (curTag === ArgTag.LITERAL && nextTag !== ArgTag.LITERAL) {
+            // Literal & primitive
+            const val = current.type?.value;
+            const matches =
+              (nextTag === ArgTag.STRING && typeof val === "string") ||
+              (nextTag === ArgTag.NUMBER && typeof val === "number") ||
+              (nextTag === ArgTag.BOOLEAN && typeof val === "boolean") ||
+              (nextTag === ArgTag.BIGINT && typeof val === "bigint");
+            if (matches) {
+              continue; // current literal is subtype of next primitive
+            }
+            throw new Error(
+              `Impossible intersection type: literal '${JSONN.stringify(
+                val
+              )}' & '${nextTag}'`
+            );
+          }
+
+          if (curTag !== ArgTag.LITERAL && nextTag === ArgTag.LITERAL) {
+            const val = next.type?.value;
+            const matches =
+              (curTag === ArgTag.STRING && typeof val === "string") ||
+              (curTag === ArgTag.NUMBER && typeof val === "number") ||
+              (curTag === ArgTag.BOOLEAN && typeof val === "boolean") ||
+              (curTag === ArgTag.BIGINT && typeof val === "bigint");
+            if (matches) {
+              current = next; // narrow to literal
+              continue;
+            }
+            throw new Error(
+              `Impossible intersection type: '${curTag}' & literal '${JSONN.stringify(
+                val
+              )}'`
+            );
+          }
+
+          // Incompatible distinct primitives
+          throw new Error(
+            `Impossible intersection type: conflicting primitives '${curTag}' & '${nextTag}'`
+          );
+        }
+
+        return structuredClone(current);
+      }
+
+      // Single primitive without objects
+      return structuredClone(primitives[0]);
+    }
+
+    // Case B: Tuples intersection
+    if (tuples.length > 0) {
+      if (objects.length > 0) {
+        throw new Error(
+          "Impossible intersection type: cannot intersect tuple with object"
+        );
+      }
+
+      // Intersect tuples element-by-element
+      const maxLen = Math.max(
+        ...tuples.map((t) => t.type?.children?.length ?? 0)
+      );
+      const minLen = Math.min(
+        ...tuples.map((t) => t.type?.children?.length ?? 0)
+      );
+      if (maxLen !== minLen) {
+        throw new Error(
+          `Impossible intersection type: tuple length mismatch (${minLen} vs ${maxLen})`
+        );
+      }
+
+      const mergedChildren: TypeRef[] = [];
+      for (let i = 0; i < maxLen; i++) {
+        const slotConstituents = tuples.map((t) => t.type!.children![i]);
+        const mergedSlot = this._resolveIntersection(slotConstituents);
+        // If any tuple required this slot, it is required
+        mergedSlot.optional = slotConstituents.every((c) => c.optional);
+        const nameCandidate = slotConstituents.find((c) => c.name)?.name;
+        if (nameCandidate) {
+          mergedSlot.name = nameCandidate;
+        }
+        mergedChildren.push(mergedSlot);
+      }
+
+      return {
+        module: this._filename,
+        dims: 0,
+        optional: tuples.some((t) => t.optional),
+        isExported: false,
+        type: {
+          dims: 0,
+          type: ArgTag.TUPLE,
+          children: mergedChildren,
+          resolved: true,
+        },
+      };
+    }
+
+    // Case C: Objects intersection
+    const propMap = new Map<string, TypeRef[]>();
+    for (const obj of objects) {
+      for (const child of obj.type?.children ?? []) {
+        const propName = child.name ?? "";
+        if (!propMap.has(propName)) {
+          propMap.set(propName, []);
+        }
+        propMap.get(propName)!.push(child);
+      }
+    }
+
+    const mergedProps: TypeRef[] = [];
+    for (const [propName, childList] of propMap.entries()) {
+      if (childList.length === 1) {
+        mergedProps.push(structuredClone(childList[0]));
+      } else {
+        // Multiple definitions for the same property: intersect recursively without property names
+        const unnamedChildren = childList.map((c) => {
+          const clone = structuredClone(c);
+          delete clone.name;
+          return clone;
+        });
+        const mergedChild = this._resolveIntersection(unnamedChildren);
+        mergedChild.name = propName;
+        // Intersection of optional and required is required (optional if and only if all are optional)
+        mergedChild.optional = childList.every((c) => c.optional);
+        mergedProps.push(mergedChild);
+      }
+    }
+
+    return {
+      module: this._filename,
+      dims: 0,
+      optional: objects.some((o) => o.optional),
+      isExported: false,
+      type: {
+        dims: 0,
+        type: ArgTag.OBJECT,
+        children: mergedProps,
+        resolved: true,
+      },
+    };
+  } // fn: _resolveIntersection()
 } // class: TypescriptProgram
 
 /**

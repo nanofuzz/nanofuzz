@@ -4,6 +4,7 @@ import { RustCompiler } from "./rust/RustCompiler";
 import { OxcamlCompiler } from "./oxcaml/OxcamlCompiler";
 import { JavaCompiler } from "./java/JavaCompiler";
 import { GoCompiler } from "./go/GoCompiler";
+import { VirgilCompiler } from "./virgil/VirgilCompiler";
 import { Instrumenter } from "./Instrumenter";
 
 export {
@@ -12,6 +13,7 @@ export {
   OxcamlCompiler,
   JavaCompiler,
   GoCompiler,
+  VirgilCompiler,
 };
 
 // TODO: Create an AbstractCompiler class & a matching strategy
@@ -28,6 +30,8 @@ export function fromSourcefile(fqSrcFile: string): Compiler | undefined {
       return new JavaCompiler(fqSrcFile);
     case "go":
       return new GoCompiler(fqSrcFile);
+    case "virgil":
+      return new VirgilCompiler(fqSrcFile);
     case "python":
     case "*":
     default:
@@ -42,7 +46,8 @@ export function needsCompilation(fqSrcFile: string): boolean {
     lang === "rust" ||
     lang === "oxcaml" ||
     lang === "java" ||
-    lang === "go"
+    lang === "go" ||
+    lang === "virgil"
   );
 } // fn: needsCompilation
 
@@ -56,6 +61,7 @@ export function clean(): void {
   OxcamlCompiler.clean();
   JavaCompiler.clean();
   GoCompiler.clean();
+  VirgilCompiler.clean();
 } // fn: clean
 
 export type Compiler =
@@ -63,4 +69,5 @@ export type Compiler =
   | RustCompiler
   | OxcamlCompiler
   | JavaCompiler
-  | GoCompiler;
+  | GoCompiler
+  | VirgilCompiler;

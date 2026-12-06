@@ -214,6 +214,68 @@ export class MabScheduler extends AbstractInputScheduler {
       });
     }
   } // fn: _ensureHistory
+
+  /**
+   * Returns current selection probabilities over all candidate subgenerators.
+   */
+  public getCurrentDistribution(ctx: InputSchedulerNextContext): number[] {
+    this._ensureHistory(ctx.subgens.length, ctx.measures.length);
+    const candidateIndices = this._getAvailableCandidateIndices(ctx);
+    const distribution: number[] = Array(ctx.subgens.length).fill(0);
+    if (candidateIndices.length === 0) {
+      return distribution;
+    }
+
+    const productivity: number[] = [];
+    let totalProductivity = 0;
+
+    for (let g = 0; g < ctx.subgens.length; g++) {
+      let cost = 0;
+      this._history[g].cost.forEach((e) => {
+        cost += e || 0;
+      });
+      let progress = 0;
+      ctx.measures.forEach((e, m) => {
+        this._history[g].progress[m].forEach((pe) => {
+          progress += (pe || 0) * ctx.measures[m].weight;
+        });
+      });
+      productivity[g] = Math.max(0, cost ? progress / cost : 0);
+      const isNextable = ctx.subgens[g].nextable();
+      const isAvailableNow = !!ctx.activeSubgens[g] && isNextable === "now";
+      if (isAvailableNow) {
+        totalProductivity += productivity[g];
+      }
+    }
+
+    const addlChanceSpace =
+      totalProductivity > 0 ? totalProductivity * this._P : 1;
+    const addlChance = addlChanceSpace / candidateIndices.length;
+    const denominator = totalProductivity + addlChanceSpace;
+
+    for (const idx of candidateIndices) {
+      distribution[idx] = (productivity[idx] + addlChance) / denominator;
+    }
+
+    return distribution;
+  } // fn: getCurrentDistribution
+
+  /**
+   * Returns count of recorded inputs for a given subgenerator within the lookback window.
+   */
+  public getPicksInWindow(subgenIndex: number): number {
+    const h = this._history[subgenIndex];
+    if (!h) {
+      return 0;
+    }
+    let count = 0;
+    for (const c of h.cost) {
+      if (c !== undefined) {
+        count++;
+      }
+    }
+    return count;
+  } // fn: getPicksInWindow
 } // class: MabScheduler
 
 /**

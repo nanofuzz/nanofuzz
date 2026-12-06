@@ -42,11 +42,8 @@ import {
   resolveFullProvenance,
 } from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
-import {
-  AbstractRunner,
-  RunnerCoverage,
-  RunnerResult,
-} from "./runners/AbstractRunner";
+import { AbstractRunner } from "./runners/AbstractRunner";
+import { RunnerCoverage, RunnerResult } from "./runners/Types";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
 import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { CompilerStaleness } from "./compilers/Types";
