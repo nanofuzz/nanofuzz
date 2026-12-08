@@ -1,12 +1,6 @@
 import { JavascriptRunner } from "./JavascriptRunner";
 import { FileCoverageData } from "istanbul-lib-coverage";
-import {
-  FuzzEnv,
-  FuzzGeneratorStatsBase,
-  FuzzStopReason,
-  FuzzTestResult,
-  FuzzTestResults,
-} from "../../Types";
+import { FuzzEnv, FuzzTestResult } from "../../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
@@ -15,6 +9,7 @@ import {
   CoverageMeasure,
   isCoverageMapData,
 } from "../../measures/CoverageMeasure";
+import { resultsStub as makeResultsStub } from "../../measures/CoverageMeasureTestHelper";
 import * as ts from "typescript";
 import * as fs from "fs";
 import * as path from "path";
@@ -966,117 +961,36 @@ export function x(
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: {
-          inputsGenerated: 0,
-          dupesGenerated: 0,
-          dupeTicks: [],
-          interestingInputs: 0,
-        },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env: {
-          options: {
-            argDefaults: ArgDef.getDefaultOptions(),
-            maxTests: 1,
-            maxDupeInputs: 1,
-            maxFailures: 0,
-            fnTimeout: 100,
-            suiteTimeout: 1000,
-            useImplicit: true,
-            useHuman: false,
-            useProperty: false,
-            useTransformer: false,
-            measures: {
-              FailedTestMeasure: { enabled: false, weight: 0 },
-              CoverageMeasure: { enabled: true, weight: 1 },
-            },
-            generators: {
-              RandomInputGenerator: { enabled: true },
-              MutationInputGenerator: { enabled: false },
-              AiInputGenerator: { enabled: false },
-              UserInputGenerator: { enabled: false },
-            },
-          },
-          executionOptions: getDefaultFuzzExecutionOptions(),
-          function: ProgramFactory.fromSource(
-            () => tsCode,
-            "typescript",
-            tsPath
-          ).functionsExported["x"],
-          validators: [],
-          transformers: [],
-          userGenerators: [],
-        },
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
+      const resultsStub = makeResultsStub({
+        options: {
+          argDefaults: ArgDef.getDefaultOptions(),
+          maxTests: 1,
+          maxDupeInputs: 1,
+          maxFailures: 0,
+          fnTimeout: 100,
+          suiteTimeout: 1000,
+          useImplicit: true,
+          useHuman: false,
+          useProperty: false,
+          useTransformer: false,
+          measures: {
+            FailedTestMeasure: { enabled: false, weight: 0 },
+            CoverageMeasure: { enabled: true, weight: 1 },
           },
           generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-            SeedInputGenerator: dummyGenStats,
+            RandomInputGenerator: { enabled: true },
+            MutationInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
           },
-          measures: {},
         },
-      };
+        executionOptions: getDefaultFuzzExecutionOptions(),
+        function: ProgramFactory.fromSource(() => tsCode, "typescript", tsPath)
+          .functionsExported["x"],
+        validators: [],
+        transformers: [],
+        userGenerators: [],
+      });
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();
@@ -1356,117 +1270,36 @@ export function x(): number {
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: {
-          inputsGenerated: 0,
-          dupesGenerated: 0,
-          dupeTicks: [],
-          interestingInputs: 0,
-        },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env: {
-          options: {
-            argDefaults: ArgDef.getDefaultOptions(),
-            maxTests: 1,
-            maxDupeInputs: 1,
-            maxFailures: 0,
-            fnTimeout: 100,
-            suiteTimeout: 1000,
-            useImplicit: true,
-            useHuman: false,
-            useProperty: false,
-            useTransformer: false,
-            measures: {
-              FailedTestMeasure: { enabled: false, weight: 0 },
-              CoverageMeasure: { enabled: true, weight: 1 },
-            },
-            generators: {
-              RandomInputGenerator: { enabled: true },
-              MutationInputGenerator: { enabled: false },
-              AiInputGenerator: { enabled: false },
-              UserInputGenerator: { enabled: false },
-            },
-          },
-          executionOptions: getDefaultFuzzExecutionOptions(),
-          function: ProgramFactory.fromSource(
-            () => tsCode,
-            "typescript",
-            tsPath
-          ).functionsExported["x"],
-          validators: [],
-          transformers: [],
-          userGenerators: [],
-        },
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
+      const resultsStub = makeResultsStub({
+        options: {
+          argDefaults: ArgDef.getDefaultOptions(),
+          maxTests: 1,
+          maxDupeInputs: 1,
+          maxFailures: 0,
+          fnTimeout: 100,
+          suiteTimeout: 1000,
+          useImplicit: true,
+          useHuman: false,
+          useProperty: false,
+          useTransformer: false,
+          measures: {
+            FailedTestMeasure: { enabled: false, weight: 0 },
+            CoverageMeasure: { enabled: true, weight: 1 },
           },
           generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-            SeedInputGenerator: dummyGenStats,
+            RandomInputGenerator: { enabled: true },
+            MutationInputGenerator: { enabled: false },
+            AiInputGenerator: { enabled: false },
+            UserInputGenerator: { enabled: false },
           },
-          measures: {},
         },
-      };
+        executionOptions: getDefaultFuzzExecutionOptions(),
+        function: ProgramFactory.fromSource(() => tsCode, "typescript", tsPath)
+          .functionsExported["x"],
+        validators: [],
+        transformers: [],
+        userGenerators: [],
+      });
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();

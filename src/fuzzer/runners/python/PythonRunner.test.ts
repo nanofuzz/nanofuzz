@@ -1,14 +1,9 @@
 import { PythonRunner } from "./PythonRunner";
 import { RunnerResultItem } from "../Types";
-import {
-  FuzzEnv,
-  FuzzGeneratorStatsBase,
-  FuzzStopReason,
-  FuzzTestResult,
-  FuzzTestResults,
-} from "../../Types";
+import { FuzzEnv, FuzzTestResult } from "../../Types";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import { CoverageMeasure } from "../../measures/CoverageMeasure";
+import { resultsStub as makeResultsStub } from "../../measures/CoverageMeasureTestHelper";
 import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
@@ -1808,85 +1803,7 @@ def x(val: int) -> int:
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: {
-          inputsGenerated: 0,
-          dupesGenerated: 0,
-          dupeTicks: [],
-          interestingInputs: 0,
-        },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env,
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-            SeedInputGenerator: dummyGenStats,
-          },
-          measures: {},
-        },
-      };
+      const resultsStub = makeResultsStub(env);
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();
@@ -2071,85 +1988,7 @@ def x(val: int) -> int:
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: {
-          inputsGenerated: 0,
-          dupesGenerated: 0,
-          dupeTicks: [],
-          interestingInputs: 0,
-        },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env,
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-            SeedInputGenerator: dummyGenStats,
-          },
-          measures: {},
-        },
-      };
+      const resultsStub = makeResultsStub(env);
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();

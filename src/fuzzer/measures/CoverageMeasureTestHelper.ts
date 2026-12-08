@@ -11,6 +11,7 @@ import {
 import { ArgDef } from "../analysis/ArgDef";
 import { FunctionDef } from "../analysis/FunctionDef";
 import { getDefaultFuzzExecutionOptions } from "../FuzzerFactory";
+import { FuzzStats } from "../FuzzStats";
 
 /**
  * Shared test helpers and stubs for CoverageMeasure test suites.
@@ -143,76 +144,17 @@ export function coveredCounts(map: CoverageMap): {
   };
 } // fn: coveredCounts
 
-export function resultsStub(): FuzzTestResults {
-  return {
-    toolVersion: "0.0.0",
-    env: anyEnv,
-    stopReason: FuzzStopReason.MAXTESTS,
-    interesting: { inputs: [] },
-    results: [],
-    stats: {
-      counters: {
-        testingRuns: 1,
-        inputsGenerated: 3,
-        dupesGenerated: 0,
-        inputsInjected: 0,
-        erroredTests: 0,
-        passedTests: 0,
-        inputsSkipped: 0,
-        inputsInterrupted: 0,
-        failedTests: 0,
-      },
-      outcomes: {
-        total: 0,
-        oracles: {
-          heuristic: {
-            pass: 0,
-            fail: 0,
-            unknown: 0,
-          },
-          human: {
-            fail: 0,
-            unknown: 0,
-            pass: 0,
-          },
-          property: {
-            fail: 0,
-            unknown: 0,
-            pass: 0,
-          },
-        },
-        exceptions: 0,
-        timeouts: 0,
-        categories: {
-          ok: 0,
-          badValue: 0,
-          timeout: 0,
-          exception: 0,
-          skip: 0,
-          disagree: 0,
-          failure: 0,
-        },
-      },
-      timers: {
-        total: 21,
-        compile: 5,
-        instrument: 0,
-        transform: 0,
-        put: 10,
-        val: 1,
-        gen: 2,
-        measure: 3,
-      },
-      generators: {
-        RandomInputGenerator: anyGeneratorStats(),
-        MutationInputGenerator: anyGeneratorStats(),
-        AiInputGenerator: anyGeneratorStats(),
-        UserInputGenerator: anyGeneratorStats(),
-        SeedInputGenerator: anyGeneratorStats(),
-      },
-      measures: {},
-    },
-  };
+export function resultsStub(env: FuzzEnv = anyEnv): FuzzTestResults {
+  const results = FuzzStats.getInitializedResults(
+    env.options,
+    env.executionOptions,
+    env.function,
+    env.validators,
+    env.transformers,
+    env.userGenerators
+  );
+  results.stopReason = FuzzStopReason.MAXTESTS;
+  return results;
 } // fn: resultsStub
 
 export async function statsOf(

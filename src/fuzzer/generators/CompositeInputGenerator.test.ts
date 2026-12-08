@@ -18,79 +18,7 @@ import * as ValueMapper from "../mappers/ValueMapper";
 import * as Config from "../../Config";
 import { getDefaultFuzzExecutionOptions } from "../FuzzerFactory";
 import { FuzzConfigStore } from "../FuzzConfigStore";
-
-function createGenStats(): FuzzTestStats["generators"] {
-  return {
-    RandomInputGenerator: {
-      counters: {
-        inputsGenerated: 0,
-        dupesGenerated: 0,
-        dupeTicks: [],
-        interestingInputs: 0,
-      },
-      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-    },
-    MutationInputGenerator: {
-      counters: {
-        inputsGenerated: 0,
-        dupesGenerated: 0,
-        dupeTicks: [],
-        interestingInputs: 0,
-      },
-      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-    },
-    AiInputGenerator: {
-      counters: {
-        inputsGenerated: 0,
-        dupesGenerated: 0,
-        dupeTicks: [],
-        interestingInputs: 0,
-      },
-      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-    },
-    UserInputGenerator: {
-      counters: {
-        inputsGenerated: 0,
-        dupesGenerated: 0,
-        dupeTicks: [],
-        interestingInputs: 0,
-      },
-      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-    },
-    SeedInputGenerator: {
-      counters: {
-        inputsGenerated: 0,
-        dupesGenerated: 0,
-        dupeTicks: [],
-        interestingInputs: 0,
-      },
-      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-    },
-  };
-} // fn: createGenStats
-
-function createTestFuzzOptions(
-  overrides: Partial<FuzzOptions> = {}
-): FuzzOptions {
-  return {
-    ...FuzzConfigStore.getDefaultFuzzOptions(),
-    fnTimeout: 200,
-    maxDupeInputs: 1000,
-    ...overrides,
-  };
-}
-
-function createGenOptions(
-  overrides: Partial<FuzzOptions["generators"]> = {}
-): FuzzOptions["generators"] {
-  return {
-    RandomInputGenerator: { enabled: true },
-    MutationInputGenerator: { enabled: false },
-    AiInputGenerator: { enabled: false },
-    UserInputGenerator: { enabled: false },
-    ...overrides,
-  };
-}
+import { FuzzStats } from "../FuzzStats";
 
 describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
   it("checkpoint stats not tracked by default", async () => {
@@ -139,76 +67,7 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
       useTransformer: false,
     };
 
-    const mockResults: FuzzTestResults = {
-      toolVersion: "test",
-      env: {
-        options: mockFuzzOptions,
-        executionOptions: getDefaultFuzzExecutionOptions(),
-        function: fnDef,
-        validators: [],
-        transformers: [],
-        userGenerators: [],
-      },
-      results: [],
-      interesting: { inputs: [] },
-      stopReason: FuzzStopReason.MAXTESTS,
-      stats: {
-        timers: {
-          total: 0,
-          compile: 0,
-          instrument: 0,
-          put: 0,
-          val: 0,
-          gen: 0,
-          transform: 0,
-          measure: 0,
-        },
-        counters: {
-          testingRuns: 1,
-          inputsGenerated: 1,
-          dupesGenerated: 0,
-          inputsInjected: 0,
-          erroredTests: 0,
-          passedTests: 1,
-          inputsSkipped: 0,
-          inputsInterrupted: 0,
-          failedTests: 0,
-        },
-        outcomes: {
-          total: 0,
-          oracles: {
-            heuristic: {
-              pass: 0,
-              fail: 0,
-              unknown: 0,
-            },
-            human: {
-              fail: 0,
-              unknown: 0,
-              pass: 0,
-            },
-            property: {
-              fail: 0,
-              unknown: 0,
-              pass: 0,
-            },
-          },
-          exceptions: 0,
-          timeouts: 0,
-          categories: {
-            ok: 0,
-            badValue: 0,
-            timeout: 0,
-            exception: 0,
-            skip: 0,
-            disagree: 0,
-            failure: 0,
-          },
-        },
-        generators: genStats,
-        measures: {},
-      },
-    };
+    const mockResults = createMockResults(fnDef, mockFuzzOptions, genStats);
 
     await cig.onRunEnd(mockResults);
 
@@ -269,76 +128,7 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
         useTransformer: false,
       };
 
-      const mockResults: FuzzTestResults = {
-        toolVersion: "test",
-        env: {
-          options: mockFuzzOptions,
-          executionOptions: getDefaultFuzzExecutionOptions(),
-          function: fnDef,
-          validators: [],
-          transformers: [],
-          userGenerators: [],
-        },
-        results: [],
-        interesting: { inputs: [] },
-        stopReason: FuzzStopReason.MAXTESTS,
-        stats: {
-          timers: {
-            total: 0,
-            compile: 0,
-            instrument: 0,
-            put: 0,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: genStats,
-          measures: {},
-        },
-      };
+      const mockResults = createMockResults(fnDef, mockFuzzOptions, genStats);
 
       await cig.onRunEnd(mockResults);
 
@@ -417,76 +207,9 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
         useTransformer: false,
       };
 
-      const mockResults: FuzzTestResults = {
-        toolVersion: "test",
-        env: {
-          options: mockFuzzOptions,
-          executionOptions: getDefaultFuzzExecutionOptions(),
-          function: fnDef,
-          validators: [],
-          transformers: [],
-          userGenerators: [],
-        },
-        results: [],
-        interesting: { inputs: [] },
-        stopReason: FuzzStopReason.MAXTESTS,
-        stats: {
-          timers: {
-            total: 0,
-            compile: 0,
-            instrument: 0,
-            put: 0,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: chunkSize * 2,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: chunkSize * 2,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: genStats,
-          measures: {},
-        },
-      };
+      const mockResults = createMockResults(fnDef, mockFuzzOptions, genStats);
+      mockResults.stats.counters.inputsGenerated = chunkSize * 2;
+      mockResults.stats.counters.passedTests = chunkSize * 2;
 
       await cig.onRunEnd(mockResults);
 
@@ -643,76 +366,10 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
         useTransformer: false,
       };
 
-      const mockResults: FuzzTestResults = {
-        toolVersion: "test",
-        env: {
-          options: mockFuzzOptions,
-          executionOptions: getDefaultFuzzExecutionOptions(),
-          function: fnDef,
-          validators: [],
-          transformers: [],
-          userGenerators: [],
-        },
-        results: [],
-        interesting: { inputs: [] },
-        stopReason: FuzzStopReason.MAXTESTS,
-        stats: {
-          timers: {
-            total: 0,
-            compile: 0,
-            instrument: 0,
-            put: 0,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          counters: {
-            testingRuns: 2,
-            inputsGenerated: 2,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 2,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: genStats,
-          measures: {},
-        },
-      };
+      const mockResults = createMockResults(fnDef, mockFuzzOptions, genStats);
+      mockResults.stats.counters.testingRuns = 2;
+      mockResults.stats.counters.inputsGenerated = 2;
+      mockResults.stats.counters.passedTests = 2;
 
       await cig.onRunEnd(mockResults);
 
@@ -2125,3 +1782,94 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
     });
   });
 });
+
+function createGenStats(): FuzzTestStats["generators"] {
+  return {
+    RandomInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
+    MutationInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
+    AiInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
+    UserInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
+    SeedInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
+  };
+} // fn: createGenStats
+
+function createTestFuzzOptions(
+  overrides: Partial<FuzzOptions> = {}
+): FuzzOptions {
+  return {
+    ...FuzzConfigStore.getDefaultFuzzOptions(),
+    fnTimeout: 200,
+    maxDupeInputs: 1000,
+    ...overrides,
+  };
+}
+
+function createGenOptions(
+  overrides: Partial<FuzzOptions["generators"]> = {}
+): FuzzOptions["generators"] {
+  return {
+    RandomInputGenerator: { enabled: true },
+    MutationInputGenerator: { enabled: false },
+    AiInputGenerator: { enabled: false },
+    UserInputGenerator: { enabled: false },
+    ...overrides,
+  };
+}
+
+function createMockResults(
+  fnDef: FunctionDef,
+  mockFuzzOptions: FuzzOptions,
+  genStats: FuzzTestStats["generators"]
+): FuzzTestResults {
+  const results = FuzzStats.getInitializedResults(
+    mockFuzzOptions,
+    getDefaultFuzzExecutionOptions(),
+    fnDef,
+    [],
+    [],
+    []
+  );
+  results.stopReason = FuzzStopReason.MAXTESTS;
+  results.stats.generators = genStats;
+  return results;
+} // fn: createMockResults
