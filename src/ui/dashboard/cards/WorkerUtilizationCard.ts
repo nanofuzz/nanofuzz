@@ -97,9 +97,10 @@ export class WorkerUtilizationCard implements DashboardCard {
     });
 
     const parts: string[] = [];
-    if (numRun > 0) parts.push(`${numRun} run`);
-    if (numGen > 0) parts.push(`${numGen} gen`);
-    if (numTrn > 0) parts.push(`${numTrn} trn`);
+    if (numRun > 0) parts.push(`${numRun} Runner${numRun !== 1 ? "s" : ""}`);
+    if (numGen > 0) parts.push(`${numGen} Generator${numGen !== 1 ? "s" : ""}`);
+    if (numTrn > 0)
+      parts.push(`${numTrn} Transformer${numTrn !== 1 ? "s" : ""}`);
     const breakdown = parts.join(", ");
     const windowLabel = breakdown ? `${breakdown}, last 2s` : "last 2s";
 
