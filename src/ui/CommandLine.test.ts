@@ -11,8 +11,8 @@ import {
   clearCapturedConsoleLogs,
   getCapturedConsoleLogs,
 } from "./ConsoleIsolator";
+import { formatDuration } from "./FuzzTextFormatter";
 import {
-  formatDuration,
   formatRate,
   formatThroughput,
   formatTestCounts,

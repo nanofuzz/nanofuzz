@@ -182,16 +182,14 @@ export class GeneratorUtilizationCard implements DashboardCard {
 
       const avg = totals.gen > 0 ? totals.timeMs / totals.gen : 0;
       let avgMsPerInput: string;
-      if (avg >= 10) {
-        avgMsPerInput = `${avg.toFixed(0)} ms/input`;
-      } else if (avg >= 0.1) {
-        avgMsPerInput = `${avg.toFixed(1)} ms/input`;
+      if (avg >= 100) {
+        avgMsPerInput = `${avg.toFixed(0).padStart(5, " ")} ms/input`;
       } else if (avg >= 0.01) {
-        avgMsPerInput = `${avg.toFixed(2)} ms/input`;
+        avgMsPerInput = `${avg.toFixed(2).padStart(5, " ")} ms/input`;
       } else if (avg > 0) {
         avgMsPerInput = `<0.01 ms/input`;
       } else {
-        avgMsPerInput = `0.0 ms/input`;
+        avgMsPerInput = ` 0.00 ms/input`;
       }
 
       lines.push({

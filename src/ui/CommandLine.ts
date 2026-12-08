@@ -1413,8 +1413,6 @@ function parseMcpTransport(value: string, _previous: string): "stdio" | "sse" {
 
 // ------------------------------ Format Helpers ----------------------------- //
 
-export { formatDuration };
-
 export function formatThroughput(
   total: number,
   elapsedSec: number,

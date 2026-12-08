@@ -49,10 +49,16 @@ export function renderCoverageCurve(
       }
     }
     const clamped = Math.max(0, Math.min(1, isNaN(sampleVal) ? 0 : sampleVal));
-    const idx = Math.min(
-      SPARK_BARS.length - 1,
-      Math.floor(clamped * (SPARK_BARS.length - 1))
-    );
+    let idx = 0;
+    if (clamped > 0) {
+      idx = Math.max(
+        1,
+        Math.min(
+          SPARK_BARS.length - 1,
+          Math.floor(clamped * (SPARK_BARS.length - 1))
+        )
+      );
+    }
     result.push(SPARK_BARS[idx]);
   }
 
