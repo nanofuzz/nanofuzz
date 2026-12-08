@@ -61,7 +61,9 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
     expect(card.isAvailable()).toBeTrue();
 
     const modelInitial = card.extract();
-    expect(modelInitial.windowLabel).toBe("3 run, 1 gen, 1 trn, last 2s");
+    expect(modelInitial.windowLabel).toBe(
+      "3 Runners, 1 Generator, 1 Transformer, last 2s"
+    );
     expect(modelInitial.lines.length).toBe(5);
 
     // Verify ordering: R0, R1, R2, G0, T0

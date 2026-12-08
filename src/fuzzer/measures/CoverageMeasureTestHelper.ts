@@ -208,6 +208,7 @@ export function resultsStub(): FuzzTestResults {
         MutationInputGenerator: anyGeneratorStats(),
         AiInputGenerator: anyGeneratorStats(),
         UserInputGenerator: anyGeneratorStats(),
+        SeedInputGenerator: anyGeneratorStats(),
       },
       measures: {},
     },

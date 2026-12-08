@@ -585,6 +585,7 @@ export type FuzzTestStats = {
     MutationInputGenerator: FuzzGeneratorStatsBase;
     AiInputGenerator: FuzzGeneratorStatsBase & { gen?: InputGeneratorStatsAi };
     UserInputGenerator: FuzzGeneratorStatsBase;
+    SeedInputGenerator: FuzzGeneratorStatsBase;
     CompositeInputGenerator?: {
       config?: {
         scheduler: InputSchedulerType;

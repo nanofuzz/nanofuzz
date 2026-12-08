@@ -115,7 +115,9 @@ export class FuzzStats {
 
     // Accumulate Sub-Generator Timers
     let genName: string | undefined;
-    if (candidate.source.type === "generator") {
+    if (candidate.injected) {
+      genName = "SeedInputGenerator";
+    } else if (candidate.source.type === "generator") {
       genName = candidate.source.generator;
     } else if (
       candidate.source.type === "transformer" &&
@@ -138,6 +140,8 @@ export class FuzzStats {
         genStats = this._results.stats.generators.AiInputGenerator;
       } else if (genName === "UserInputGenerator") {
         genStats = this._results.stats.generators.UserInputGenerator;
+      } else if (genName === "SeedInputGenerator") {
+        genStats = this._results.stats.generators.SeedInputGenerator;
       }
 
       if (genStats) {
@@ -390,18 +394,31 @@ export class FuzzStats {
   /**
    * Retrieves an initialized FuzzTestResults object with default values.
    *
+   * @param options Fuzzing options
+   * @param executionOptions Execution options
+   * @param fnDef Target function definition
+   * @param validators Validator functions
+   * @param transformers Transformer functions
+   * @param userGenerators User generator functions
    * @returns The initialized FuzzTestResults object.
    */
-  protected _getInitializedResults(): FuzzTestResults {
+  public static getInitializedResults(
+    options: FuzzOptions,
+    executionOptions: FuzzExecutionOptions,
+    fnDef: FunctionDef,
+    validators: FunctionRef[],
+    transformers: FunctionRef[] = [],
+    userGenerators: FunctionRef[] = []
+  ): FuzzTestResults {
     return {
       toolVersion: getToolVersion(),
       env: {
-        options: structuredClone(this._options),
-        executionOptions: structuredClone(this._executionOptions),
-        function: this._function,
-        validators: structuredClone(this._validators),
-        transformers: structuredClone(this._transformers),
-        userGenerators: structuredClone(this._userGenerators),
+        options: structuredClone(options),
+        executionOptions: structuredClone(executionOptions),
+        function: fnDef,
+        validators: structuredClone(validators),
+        transformers: structuredClone(transformers),
+        userGenerators: structuredClone(userGenerators),
       },
       stopReason: FuzzStopReason.CRASH,
       stats: {
@@ -483,6 +500,15 @@ export class FuzzStats {
               interestingInputs: 0,
             },
           },
+          SeedInputGenerator: {
+            timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
+          },
         },
         measures: {},
       },
@@ -491,6 +517,22 @@ export class FuzzStats {
       },
       results: [],
     };
+  } // fn: getInitializedResults
+
+  /**
+   * Retrieves an initialized FuzzTestResults object with default values.
+   *
+   * @returns The initialized FuzzTestResults object.
+   */
+  protected _getInitializedResults(): FuzzTestResults {
+    return FuzzStats.getInitializedResults(
+      this._options,
+      this._executionOptions,
+      this._function,
+      this._validators,
+      this._transformers,
+      this._userGenerators
+    );
   } // fn: _getInitializedResults
 
   /**

@@ -52,7 +52,7 @@ import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { RunnerResult } from "./runners/Types";
 import { CompilerStaleness } from "./compilers/Types";
-import { getToolVersion } from "../ToolVersion";
+import { FuzzStats } from "./FuzzStats";
 import { GeneratorExhaustedError } from "./generators/Types";
 
 export class Tester {
@@ -175,7 +175,14 @@ export class Tester {
     );
 
     // Initialize results
-    this._results = this._getInitializedResults();
+    this._results = FuzzStats.getInitializedResults(
+      this._options,
+      this._executionOptions,
+      this._function,
+      this._validators,
+      this._transformers,
+      this._userGenerators
+    );
 
     // Generators
     this._compositeInputGenerator = new CompositeInputGenerator(
@@ -240,142 +247,6 @@ export class Tester {
     // Not stale
     return false;
   } // fn: isStale
-
-  /**
-   * Creates a new, empty set of fuzzer results
-   *
-   * @returns initialized Fuzzer Results
-   */
-  protected _getInitializedResults(): FuzzTestResults {
-    return {
-      toolVersion: getToolVersion(),
-      env: {
-        options: structuredClone(this._options),
-        executionOptions: structuredClone(this._executionOptions),
-        function: this._function,
-        validators: structuredClone(this._validators),
-        transformers: CompanionManager.getTransformers(
-          this._program,
-          this._function
-        ),
-        userGenerators: CompanionManager.getUserGenerators(
-          this._program,
-          this._function
-        ),
-      },
-      stopReason: FuzzStopReason.CRASH, // updated later
-      stats: {
-        timers: {
-          total: 0, // updated later
-          put: 0, // updated later
-          val: 0, // updated later
-          gen: 0, // updated later
-          measure: 0, // updated later
-          compile: 0, // updated later
-          instrument: 0, // updated later
-          transform: 0, // updated later
-        },
-        counters: {
-          testingRuns: 0, // updated later
-          inputsGenerated: 0, // updated later
-          dupesGenerated: 0, // updated later
-          inputsInjected: 0, // updated later
-          passedTests: 0, // updated later
-          erroredTests: 0, // updated later
-          inputsSkipped: 0, // updated later
-          inputsInterrupted: 0, // updated later
-          failedTests: 0, // updated later
-        },
-        outcomes: {
-          total: 0,
-          exceptions: 0,
-          timeouts: 0,
-          categories: {
-            ok: 0,
-            badValue: 0,
-            timeout: 0,
-            exception: 0,
-            skip: 0,
-            disagree: 0,
-            failure: 0,
-          },
-          oracles: {
-            heuristic: { pass: 0, fail: 0, unknown: 0 },
-            human: { pass: 0, fail: 0, unknown: 0 },
-            property: { pass: 0, fail: 0, unknown: 0 },
-          },
-          firstFailure: undefined,
-        },
-        generators: {
-          RandomInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              interestingInputs: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          MutationInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              interestingInputs: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          AiInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              interestingInputs: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          UserInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              interestingInputs: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-        },
-        measures: {}, // updated later
-      },
-      interesting: {
-        inputs: [],
-      },
-      results: [], // filled later
-    };
-  } // fn: _getInitializedResults
 
   /**
    * Sets the tester options
@@ -1067,6 +938,7 @@ export class Tester {
             if (pinnedTest.expectedOutput) {
               result.expectedOutput = pinnedTest.expectedOutput;
             }
+            genStats = this._results.stats.generators.SeedInputGenerator;
           }
           runStats.counters.inputsInjected++;
         } else {

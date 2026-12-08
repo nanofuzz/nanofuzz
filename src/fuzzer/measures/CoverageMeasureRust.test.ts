@@ -203,7 +203,12 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
 
     // Finalize run and verify cumulative coverage across both runs
     const dummyGenStats = {
-      counters: { inputsGenerated: 2, dupesGenerated: 0, dupeTicks: [], interestingInputs: 0 },
+      counters: {
+        inputsGenerated: 2,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     };
     const resultsStub: FuzzTestResults = {
@@ -258,6 +263,7 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
           MutationInputGenerator: dummyGenStats,
           AiInputGenerator: dummyGenStats,
           UserInputGenerator: dummyGenStats,
+          SeedInputGenerator: dummyGenStats,
         },
         measures: {},
       },
@@ -347,7 +353,12 @@ pub fn calculate(x: i32) -> i32 {
 
     // Finalize run and verify multi-file coverage in CodeCoverageMeasureStats
     const dummyGenStats = {
-      counters: { inputsGenerated: 1, dupesGenerated: 0, dupeTicks: [], interestingInputs: 0 },
+      counters: {
+        inputsGenerated: 1,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     };
     const resultsStub: FuzzTestResults = {
@@ -402,6 +413,7 @@ pub fn calculate(x: i32) -> i32 {
           MutationInputGenerator: dummyGenStats,
           AiInputGenerator: dummyGenStats,
           UserInputGenerator: dummyGenStats,
+          SeedInputGenerator: dummyGenStats,
         },
         measures: {},
       },

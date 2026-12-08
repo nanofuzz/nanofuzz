@@ -94,6 +94,8 @@ export class GeneratorUtilizationCard implements DashboardCard {
           gen = currentGenStats.AiInputGenerator;
         else if (key === "UserInputGenerator")
           gen = currentGenStats.UserInputGenerator;
+        else if (key === "SeedInputGenerator")
+          gen = currentGenStats.SeedInputGenerator;
         if (!gen) continue;
 
         const prev = this._lastStats.get(key);

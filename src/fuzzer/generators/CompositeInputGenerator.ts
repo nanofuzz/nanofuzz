@@ -622,6 +622,11 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         );
         this._allInputs.set(hash, true);
       }
+      const stats = this._genStats["SeedInputGenerator"];
+      if (stats) {
+        stats.counters.inputsGenerated++;
+        stats.timers.gen += genCost;
+      }
     } else {
       this._dupesSequential = 0;
       this._recordGenerated(candidate, genCost);

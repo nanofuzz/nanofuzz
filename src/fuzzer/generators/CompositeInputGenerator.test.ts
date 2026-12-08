@@ -57,8 +57,17 @@ function createGenStats(): FuzzTestStats["generators"] {
       },
       timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
     },
+    SeedInputGenerator: {
+      counters: {
+        inputsGenerated: 0,
+        dupesGenerated: 0,
+        dupeTicks: [],
+        interestingInputs: 0,
+      },
+      timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
+    },
   };
-}
+} // fn: createGenStats
 
 function createTestFuzzOptions(
   overrides: Partial<FuzzOptions> = {}
