@@ -238,6 +238,101 @@ module.exports = { sample };
     }
   });
 
+  it("handles validator assert throws, tuple returns, and v0.3 boolean returns", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-validators-")
+    );
+    const jsPath = path.join(tmpDir, "validatorModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `const assert = require("node:assert");
+
+function target(x) {
+  return x * 2;
+}
+
+function assertVal(r) {
+  assert(r.out > 10, "out must be greater than 10");
+  return "pass";
+}
+
+function tupleFailVal(r) {
+  if (r.out <= 10) {
+    return ["fail", "explicit tuple failure"];
+  }
+  return "pass";
+}
+
+function boolVal(r) {
+  return r.out > 10;
+}
+
+module.exports = { target, assertVal, tupleFailVal, boolVal };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "target");
+      await runner.onRunStart();
+
+      // Case 1: x = 2 -> out = 4 <= 10. assertVal throws AssertionError, tupleFailVal returns ["fail", ...], boolVal returns false
+      const resFail = await runner.run([2], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      expect(resFail.results[0].tag).toBe("value");
+      const vFail = resFail.results[0].validators;
+      expect(vFail).toBeDefined();
+      expect(vFail!["assertVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "out must be greater than 10"],
+      });
+      expect(vFail!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "explicit tuple failure"],
+      });
+      expect(vFail!["boolVal"]).toEqual({
+        tag: "value",
+        value: false,
+      });
+
+      // Case 2: x = 10 -> out = 20 > 10. All pass
+      const resPass = await runner.run([10], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      const vPass = resPass.results[0].validators;
+      expect(vPass).toBeDefined();
+      expect(vPass!["assertVal"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(vPass!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(vPass!["boolVal"]).toEqual({
+        tag: "value",
+        value: true,
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   it("error when host returns empty or undefined or mismatched results", async () => {
     const tmpDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "nanofuzz-jsrunner-contract-")

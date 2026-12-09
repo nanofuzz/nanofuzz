@@ -9,14 +9,18 @@ import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 import { intOptions } from "../../FuzzerTestHelper";
 
-function makeTestEnv(file: string, fn: string): FuzzEnv {
+function makeTestEnv(
+  file: string,
+  fn: string,
+  validators: FuzzEnv["validators"] = []
+): FuzzEnv {
   const pgm = ProgramFactory.fromFile(file, "go");
   const fnDef = pgm.functions[fn];
   return {
     function: fnDef,
     options: intOptions,
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };
@@ -297,6 +301,58 @@ func Sample(prng func() float64) float64 {
     expect(batchRes.results[0].tag).toBe("value");
     if (batchRes.results[0].tag === "value") {
       expect(typeof batchRes.results[0].value).toBe("number");
+    }
+
+    runner.killHost();
+  });
+
+  it("captures runtime.Assert failures in Go validators and reports failure tuple with message", async () => {
+    const goPath = path.join(tempDir, "validator_assert_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func DoubleVal(x int) int {
+    return x * 2
+}
+
+func DoubleValValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    var inVal int
+    switch v := r.In[0].(type) {
+    case int:
+        inVal = v
+    case float64:
+        inVal = int(v)
+    }
+    runtime.Assert(inVal > 10, "inVal must be greater than 10")
+    return runtime.Pass
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["DoubleValValidator"];
+    const env = makeTestEnv(goPath, "DoubleVal", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "DoubleVal", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["DoubleValValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["DoubleValValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toBe("inVal must be greater than 10");
+        }
+      }
     }
 
     runner.killHost();

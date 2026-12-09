@@ -398,6 +398,54 @@ def doubleValidator(r) -> str:
       );
     });
 
+    it("captures python assert statement and returns failure tuple with message", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def assertValidator(r) -> str:
+    assert r["out"] > 10, "out must be greater than 10"
+    return "pass"
+
+def tupleValidator(r):
+    if r["out"] <= 10:
+        return ("fail", "tuple fail explanation")
+    return "pass"
+
+def boolValidator(r) -> bool:
+    return r["out"] > 10
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "identity",
+          args: [5],
+          validators: ["assertValidator", "tupleValidator", "boolValidator"],
+        }
+      );
+      expectValue(result, 5);
+      expect(result.validators?.["assertValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail", "out must be greater than 10"],
+        })
+      );
+      expect(result.validators?.["tupleValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail", "tuple fail explanation"],
+        })
+      );
+      expect(result.validators?.["boolValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: false,
+        })
+      );
+    });
+
     it("reports a missing source root of a module of a package", async () => {
       // NaNofuzz works out the source root (see `PythonModule`) and passes it
       // to the runner host. Without it (e.g., when started by hand), the

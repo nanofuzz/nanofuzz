@@ -172,6 +172,51 @@ let doubleValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
     await runner.onRunEnd();
   });
 
+  it("captures assert_true failures in OCaml validators and reports failure tuple with message", async () => {
+    const mlPath = path.join(tempDir, "assert_validator_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let identity (x : int) : int =
+  x
+
+let assertValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  match Nanofuzz_runtime.get_in 0 result with
+  | Some (\`Int x) ->
+    Nanofuzz_runtime.assert_true ~message:"x must be greater than 10" (x > 10);
+    Nanofuzz_runtime.Pass
+  | _ -> Nanofuzz_runtime.Unknown
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    expect(validatorDef).toBeDefined();
+
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new OxcamlRunner(mlPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["assertValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toBe("x must be greater than 10");
+        }
+      }
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const mlPath = path.join(tempDir, "timeout_test.ml");
     fs.writeFileSync(

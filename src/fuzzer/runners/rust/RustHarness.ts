@@ -703,8 +703,11 @@ function generateHarnessSource(
                                     .unwrap_or_else(|| "validator panic".to_string());
                                 if msg.starts_with("assertion failed") || msg.starts_with("assertion \x60") {
                                     vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
-                                } else {
+                                } else if msg.starts_with("validator panic:") {
                                     vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
+                                } else {
+                                    // Custom panic string in assert!(cond, "message") without prefix is an assertion failure
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
                                 }
                             }
                         }

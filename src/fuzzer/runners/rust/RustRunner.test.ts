@@ -519,6 +519,51 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     await runner.onRunEnd();
   });
 
+  it("captures rust assert! failures in validators and reports failure tuple with message", async () => {
+    const rsPath = path.join(tempDir, "assert_validator_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::FuzzTestResult;
+
+pub fn identity(x: i32) -> i32 {
+    x
+}
+
+pub fn assertValidator(r: &FuzzTestResult) -> &'static str {
+    let in_val: i32 = r.get_in(0).unwrap();
+    assert!(in_val > 10, "in_val must be greater than 10");
+    "pass"
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["assertValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toContain("in_val must be greater than 10");
+        }
+      }
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const rsPath = path.join(tempDir, "timeout_test.rs");
     fs.writeFileSync(
