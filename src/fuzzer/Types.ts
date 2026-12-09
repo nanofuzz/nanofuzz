@@ -400,6 +400,19 @@ export type WorkerTelemetryItem = {
 };
 
 /**
+ * Summary item for unique failures displayed on the dashboard.
+ */
+export type FailureSummaryItem = {
+  id: number;
+  tick: number;
+  generator: string;
+  category: FuzzResultCategory;
+  inputs: string;
+  errorMessage: string;
+  shrinkStep: number;
+};
+
+/**
  * Emitted when a specific test input is being tested against the PUT.
  */
 export type FuzzTestingMessage = {
@@ -417,6 +430,7 @@ export type FuzzTestingMessage = {
   };
   generatorStats?: FuzzTestStats["generators"];
   workers: WorkerTelemetryItem[];
+  recentFailures: FailureSummaryItem[];
 };
 
 /**

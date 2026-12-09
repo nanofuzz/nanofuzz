@@ -3,6 +3,7 @@ import { HeaderCard } from "./cards/HeaderCard";
 import { CoverageCard } from "./cards/CoverageCard";
 import { GeneratorUtilizationCard } from "./cards/GeneratorUtilizationCard";
 import { WorkerUtilizationCard } from "./cards/WorkerUtilizationCard";
+import { FailedTestsCard } from "./cards/FailedTestsCard";
 import { DashboardCard } from "./DashboardCard";
 import { FuzzOptions, FuzzerEngineVersion } from "../../fuzzer/Types";
 import { InputSchedulerType } from "../../fuzzer/schedulers/Types";
@@ -42,6 +43,7 @@ export function createCliDashboard(params: CliDashboardParams): CliDashboard {
     new CoverageCard(params.options),
     new GeneratorUtilizationCard(params.options, params.activeGenerators),
     new WorkerUtilizationCard(),
+    new FailedTestsCard(),
   ];
 
   return new CliDashboard(cards, {

@@ -978,6 +978,7 @@ export class Tester {
             userGenRunner,
             transformRunner
           ),
+          recentFailures: [],
         });
 
         const provenance =

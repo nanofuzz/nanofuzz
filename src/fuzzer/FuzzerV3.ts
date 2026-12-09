@@ -1184,6 +1184,7 @@ export class FuzzerV3 {
         this._executor?.userGenRunner,
         this._executor?.transformRunner
       ),
+      recentFailures: [],
     });
   } // fn: _notify
 
