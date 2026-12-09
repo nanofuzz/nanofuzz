@@ -21,6 +21,7 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
       workers: [],
       stillInjecting: false,
       isCancelled: false,
+      recentFailures: [],
     };
     card.update(emptyMsg);
     expect(card.isAvailable()).toBeFalse();
@@ -56,6 +57,7 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
         { id: "G0", kind: "gen", busyTimeMs: 0, memoryMb: 55, restarts: [] },
         { id: "T0", kind: "trn", busyTimeMs: 0, memoryMb: 30, restarts: [] },
       ],
+      recentFailures: [],
     };
     card.update(msg1);
     expect(card.isAvailable()).toBeTrue();

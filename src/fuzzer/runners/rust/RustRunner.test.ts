@@ -539,11 +539,14 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     const runner = new RustRunner(rsPath, "loop_or_add", env);
     await runner.onRunStart();
 
+    const initialPid = runner.pid;
     // Call that times out
     const timeoutRes = await runner.run([true, 10], 100);
     expect(timeoutRes.results[0].tag).toBe("timeout");
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
 
-    // Next call spawns a fresh host and succeeds
+    // Next call succeeds on same host
     const okRes = await runner.run([false, 10], 5000);
     expect(okRes.results[0].tag).toBe("value");
     if (okRes.results[0].tag === "value") {

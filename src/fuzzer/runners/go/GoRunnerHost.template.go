@@ -132,7 +132,9 @@ func main() {
 
 		startRun := time.Now()
 
-		func() {
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
 			defer func() {
 				if r := recover(); r != nil {
 					if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
@@ -180,8 +182,34 @@ func main() {
 			}
 		}()
 
+		var isTimeout bool
+		if input.Timeout > 0 {
+			select {
+			case <-runDone:
+			case <-time.After(time.Duration(input.Timeout) * time.Millisecond):
+				isTimeout = true
+			}
+		} else {
+			<-runDone
+		}
+
 		covData := coverage.TakeMultiHits(MANIFEST)
 		runTime := float64(time.Since(startRun).Microseconds()) / 1000.0
+
+		if isTimeout {
+			resp := RunnerResultPayload{
+				Results: []RunnerResultItemPayload{
+					{
+						Tag:          "timeout",
+						CoverageData: covData,
+					},
+				},
+				Seq:     input.Seq,
+				RunTime: runTime,
+			}
+			_ = writeMsg(resp)
+			continue
+		}
 
 		if input.Repetitions > 1 {
 			if len(results) > 0 {

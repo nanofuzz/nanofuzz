@@ -283,6 +283,7 @@ describe("ui/FuzzTextFormatter", () => {
       stillInjecting: false,
       isCancelled: false,
       workers: [],
+      recentFailures: [],
     });
     expect(msg).toContain("Testing new input# 11: myTarget(42,");
     expect(msg).toContain("Passed: 9");

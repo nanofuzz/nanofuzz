@@ -1,5 +1,7 @@
 open Nanofuzz_runtime
 
+exception Put_timeout
+
 let read_exact ic len =
   let buf = Bytes.create len in
   really_input ic buf 0 len;
@@ -168,6 +170,7 @@ let () =
       in
       if msg <> Msgpck.Nil then begin
         let seq = get_int (find_key "seq" msg) in
+        let timeout_ms = get_int (find_key "timeout" msg) in
         let args = get_list (find_key "args" msg) in
         let validators =
           match find_key "validators" msg with
@@ -217,12 +220,33 @@ let () =
           send_msgpck stdout resp;
           loop ()
         | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
+          let () =
+            if timeout_ms > 0 && not Sys.win32 then begin
+              Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Put_timeout));
+              ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = (float_of_int timeout_ms) /. 1000.0 })
+            end
+          in
+
           let call_res =
             try
-              /* __NANOFUZZ_FN_CALL__ */
+              let r =
+                /* __NANOFUZZ_FN_CALL__ */
+              in
+              if timeout_ms > 0 && not Sys.win32 then
+                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+              r
             with
-            | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
+            | Put_timeout ->
+              if not Sys.win32 then
+                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+              Error `Timeout
+            | Unsatisfied_assumption skip_msg ->
+              if timeout_ms > 0 && not Sys.win32 then
+                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+              Error (`Skip skip_msg)
             | exn ->
+              if timeout_ms > 0 && not Sys.win32 then
+                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
               let bt = Printexc.get_backtrace () in
               Error (`Exn (Printexc.to_string exn, bt))
           in
@@ -231,6 +255,17 @@ let () =
 
           let response =
             match call_res with
+            | Error `Timeout ->
+              Msgpck.Map [
+                (Msgpck.String "results", Msgpck.List [
+                  Msgpck.Map [
+                    (Msgpck.String "tag", Msgpck.String "timeout");
+                    (Msgpck.String "coverageData", cov_to_msgpck ());
+                  ]
+                ]);
+                (Msgpck.String "seq", Msgpck.Int seq);
+                (Msgpck.String "runTime", Msgpck.Float run_time);
+              ]
             | Error (`Skip skip_msg) ->
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [

@@ -113,6 +113,39 @@ func MustBePositive(n int) int {
     runner.killHost();
   });
 
+  it("handles timeouts and recovers cleanly on subsequent calls without process restart", async () => {
+    const goFile = path.join(tempDir, "timeout_test.go");
+    fs.writeFileSync(
+      goFile,
+      `package timeouttest
+
+func LoopOrAdd(hang bool, a int) int {
+    if hang {
+        for {}
+    }
+    return a + 1
+}
+`
+    );
+
+    const env = makeTestEnv(goFile, "LoopOrAdd");
+    const runner = new GoRunner(goFile, "LoopOrAdd", env);
+    await runner.onRunStart();
+
+    const initialPid = runner.pid;
+    const timeoutRes = await runner.run([true, 10], 100);
+    expect(timeoutRes.results[0].tag).toBe("timeout");
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
+
+    const okRes = await runner.run([false, 10], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe(11);
+    }
+    runner.killHost();
+  });
+
   it("catches UnsatisfiedAssumptionError and reports skip rather than error", async () => {
     const goFile = path.join(tempDir, "assume_test.go");
     fs.writeFileSync(

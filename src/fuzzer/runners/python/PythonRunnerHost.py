@@ -251,7 +251,7 @@ real_stdout = (
 _tracer_running = False
 
 
-class PutTimeoutException(Exception):
+class PutTimeoutException(BaseException):
     """Raised in the main thread when a test execution times out."""
     pass
 

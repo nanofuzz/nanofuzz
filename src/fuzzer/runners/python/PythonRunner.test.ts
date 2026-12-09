@@ -946,8 +946,11 @@ def loop_timeout(n: int) -> int:
       await runner.onRunStart();
 
       // First run times out in-host
+      const initialPid = runner.pid;
       const timeoutRes = await runner.run([5], 100);
       expect(timeoutRes.results[0].tag).toBe("timeout");
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
       expect(runner.coverageInfo).toBeDefined();
 
       // Second run after timeout reuses same host and succeeds

@@ -657,8 +657,11 @@ module.exports = { loopTimeout };
       });
       await runner.onRunStart();
 
+      const initialPid = runner.pid;
       const timeoutRes = await runner.run([5], 100);
       expect(timeoutRes.results[0].tag).toBe("timeout");
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
       expect(capturedCov).toBeDefined();
 
       await runner.onRunEnd();
