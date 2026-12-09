@@ -45,7 +45,7 @@ import { CompanionManager } from "./analysis/CompanionManager";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
-import { Judgment } from "./oracles/Types";
+import { ValidatorJudgment } from "./oracles/Types";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { RunnerResult } from "./runners/Types";
@@ -1205,7 +1205,7 @@ export class Tester {
             // PROPERTY ORACLE --------------------------------------------
             // If a property validator is selected, call it to evaluate the result
             if (this._options.useProperty) {
-              let validatorJudgments: (Judgment | Error)[] = [];
+              let validatorJudgments: (ValidatorJudgment | Error)[] = [];
               try {
                 validatorJudgments = await propertyOracle.judge(
                   Object.freeze({
@@ -1253,7 +1253,7 @@ export class Tester {
                     });
                   }
                 } else {
-                  result.passedValidators.push([j]);
+                  result.passedValidators.push(j);
                 }
               });
 

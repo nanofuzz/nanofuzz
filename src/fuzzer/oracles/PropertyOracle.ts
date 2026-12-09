@@ -144,7 +144,7 @@ export class PropertyOracle {
     timeout: number | undefined = 0,
     remainingSuiteTime: number = Infinity,
     cancelFn?: () => boolean
-  ): Promise<(Judgment | Error)[]> {
+  ): Promise<(ValidatorJudgment | Error)[]> {
     return (
       await Promise.allSettled(
         this._propRunners.map((r) =>
@@ -185,17 +185,31 @@ export class PropertyOracle {
             err.name = "UnsatisfiedAssumption";
             return err;
           }
-          case "value":
-            switch (primary.value) {
+          case "value": {
+            let rawVal = primary.value;
+            let customMsg: string | undefined = undefined;
+
+            if (
+              Array.isArray(rawVal) &&
+              rawVal.length >= 2 &&
+              typeof rawVal[1] === "string"
+            ) {
+              customMsg = rawVal[1];
+              rawVal = rawVal[0];
+            }
+
+            switch (rawVal) {
               case true: // v0.3
               case "pass": // v0.4
-                return "pass";
+                return customMsg !== undefined ? ["pass", customMsg] : ["pass"];
               case false: // v0.3
               case "fail": // v0.4
-                return "fail";
+                return customMsg !== undefined ? ["fail", customMsg] : ["fail"];
               case undefined: // v0.3
               case "unknown": // v0.4
-                return "unknown";
+                return customMsg !== undefined
+                  ? ["unknown", customMsg]
+                  : ["unknown"];
               default: {
                 const err = new Error(
                   `Property validator did not return: "pass" | "fail" | "unknown"`
@@ -204,6 +218,7 @@ export class PropertyOracle {
                 return err;
               }
             }
+          }
         }
       } else {
         if (

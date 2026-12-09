@@ -124,11 +124,21 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       env: {},
     }));
 
+    const mockRunnerTupleFail = new MockPropRunner(
+      "tupleFailVal",
+      async () => ({
+        results: [{ tag: "value", value: ["fail", "tuple fail explanation"] }],
+        seq: 0,
+        env: {},
+      })
+    );
+
     const oracle = new PropertyOracle([
       mockRunnerPass,
       mockRunnerFail,
       mockRunnerTimeout,
       mockRunnerError,
+      mockRunnerTupleFail,
     ]);
 
     const res = await oracle.judge(
@@ -136,9 +146,9 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       100
     );
 
-    expect(res.length).toBe(4);
-    expect(res[0]).toBe("pass");
-    expect(res[1]).toBe("fail");
+    expect(res.length).toBe(5);
+    expect(res[0]).toEqual(["pass"]);
+    expect(res[1]).toEqual(["fail"]);
 
     const errTimeout = res[2];
     expect(errTimeout instanceof Error).toBeTrue();
@@ -155,6 +165,8 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       expect(errCustom.name).toBe("CustomError");
       expect(errCustom.message).toBe("crashed");
     }
+
+    expect(res[4]).toEqual(["fail", "tuple fail explanation"]);
   });
 
   it("handle runner semantic failure", async () => {

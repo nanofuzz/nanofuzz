@@ -74,6 +74,8 @@ export class PytestAdapter extends AbstractTestAdapter {
       `    res = validFn(result)`,
       `    if inspect.iscoroutine(res):`,
       `      res = asyncio.run(res)`,
+      `    if isinstance(res, (list, tuple)) and len(res) >= 1:`,
+      `      return res[0]`,
       `    return res`,
       `  except Exception as e:`,
       `    if e.__class__.__name__ == 'UnsatisfiedAssumption':`,

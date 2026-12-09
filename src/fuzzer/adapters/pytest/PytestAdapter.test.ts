@@ -607,4 +607,35 @@ def asyncPropValidator(result):
     expect(out).toContain("UnsatisfiedAssumption");
     expect(out).toContain("return 'unknown'");
   });
+
+  it("normalizes tuple returns from property validators so failure tuples fail pytest", () => {
+    const tests: FuzzTests = {
+      version: "0.0.0",
+      functions: {
+        myFn: {
+          options: makeOptions({ useProperty: true }),
+          validators: ["myFnValidator"],
+          tests: {
+            "0": {
+              input: [
+                {
+                  name: "x",
+                  offset: 0,
+                  value: 1,
+                  origin: { type: "user" },
+                },
+              ],
+              output: [],
+              pinned: true,
+            },
+          },
+          isVoid: false,
+        },
+      },
+    };
+
+    const out = new PytestAdapter(tests, "mymodule.py").toString();
+    expect(out).toContain("isinstance(res, (list, tuple)) and len(res) >= 1");
+    expect(out).toContain("return res[0]");
+  });
 });
