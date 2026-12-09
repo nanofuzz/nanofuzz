@@ -6,16 +6,35 @@ import { version } from "./version";
 export { version };
 
 /**
- * Simplified single Fuzzer Test Result
+ * Structured details for an uncaught exception or panic.
+ */
+export type ExceptionDetails = {
+  name: string;
+  message: string;
+  stack?: string;
+  isPanic?: true;
+  cause?: Omit<ExceptionDetails, "cause">;
+};
+
+/**
+ * Simplified single Fuzzer Test Result represented as a discriminated union on exception.
  */
 export type FuzzTestResult = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   in: any[]; // function input
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   out: any; // function output
-  exception: boolean; // true if an exception was thrown
   timeout: boolean; // true if the fn call timed out
-};
+} & (
+  | {
+      exception: true;
+      exceptionDetails: ExceptionDetails;
+    }
+  | {
+      exception: false;
+      exceptionDetails?: undefined;
+    }
+);
 
 /**
  * Throw to skip a test input due to an unsatisfied assumption.

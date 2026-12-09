@@ -105,3 +105,39 @@ func TestCoverageTracking(t *testing.T) {
 		t.Errorf("unexpected branch hits: %v", fileCov.B)
 	}
 }
+
+func TestFuzzTestResultExceptionDetails(t *testing.T) {
+	isPanic := true
+	details := &runtime.ExceptionDetails{
+		Name:    "Panic",
+		Message: "panic error",
+		IsPanic: &isPanic,
+		Cause: &runtime.ExceptionCause{
+			Name:    "UnderlyingError",
+			Message: "root cause",
+		},
+	}
+	res := runtime.FuzzTestResult{
+		In:               []any{1, 2},
+		Out:              nil,
+		Exception:        true,
+		Timeout:          false,
+		ExceptionDetails: details,
+	}
+
+	if !res.Exception {
+		t.Errorf("expected Exception to be true")
+	}
+	if res.ExceptionDetails == nil {
+		t.Fatalf("expected ExceptionDetails to not be nil")
+	}
+	if res.ExceptionDetails.Name != "Panic" {
+		t.Errorf("expected ExceptionDetails.Name to be 'Panic', got '%s'", res.ExceptionDetails.Name)
+	}
+	if res.ExceptionDetails.IsPanic == nil || !*res.ExceptionDetails.IsPanic {
+		t.Errorf("expected ExceptionDetails.IsPanic to be true")
+	}
+	if res.ExceptionDetails.Cause == nil || res.ExceptionDetails.Cause.Name != "UnderlyingError" {
+		t.Errorf("expected Cause.Name to be 'UnderlyingError'")
+	}
+}

@@ -14,9 +14,10 @@ public class FuzzTestResult {
   private final Object out;
   private final boolean exception;
   private final boolean timeout;
+  private final ExceptionDetails exceptionDetails;
 
   /**
-   * Constructs a new FuzzTestResult instance.
+   * Constructs a new FuzzTestResult instance without exception details.
    *
    * @param in        Ordered list of input arguments passed to the function under
    *                  test
@@ -30,12 +31,35 @@ public class FuzzTestResult {
       Object out,
       boolean exception,
       boolean timeout) {
+    this(in, out, exception, timeout, null);
+  }
+
+  /**
+   * Constructs a new FuzzTestResult instance with structured exception details.
+   *
+   * @param in               Ordered list of input arguments passed to the
+   *                         function under
+   *                         test
+   * @param out              Return value produced by the function under test
+   * @param exception        True if the function under test threw an uncaught
+   *                         exception
+   * @param timeout          True if the function execution exceeded the allocated
+   *                         timeout
+   * @param exceptionDetails Structured exception details when exception is true
+   */
+  public FuzzTestResult(
+      List<Object> in,
+      Object out,
+      boolean exception,
+      boolean timeout,
+      ExceptionDetails exceptionDetails) {
     this.in = in != null
         ? Collections.unmodifiableList(new ArrayList<>(in))
         : Collections.emptyList();
     this.out = out;
     this.exception = exception;
     this.timeout = timeout;
+    this.exceptionDetails = exceptionDetails;
   }
 
   /**
@@ -146,6 +170,24 @@ public class FuzzTestResult {
    */
   public boolean timeout() {
     return timeout;
+  }
+
+  /**
+   * Returns the structured exception details if an uncaught exception was thrown.
+   *
+   * @return ExceptionDetails or null
+   */
+  public ExceptionDetails getExceptionDetails() {
+    return exceptionDetails;
+  }
+
+  /**
+   * Returns the structured exception details (alias for getExceptionDetails).
+   *
+   * @return ExceptionDetails or null
+   */
+  public ExceptionDetails exceptionDetails() {
+    return exceptionDetails;
   }
 
   @Override

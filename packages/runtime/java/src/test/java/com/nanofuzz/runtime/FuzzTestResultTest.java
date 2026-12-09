@@ -48,6 +48,21 @@ public class FuzzTestResultTest {
   }
 
   @Test
+  void testExceptionDetails() {
+    ExceptionDetails cause = new ExceptionDetails("UnderlyingException", "root cause");
+    ExceptionDetails details = new ExceptionDetails("IllegalArgumentException", "invalid value", "trace...", cause);
+    FuzzTestResult result = new FuzzTestResult(List.of(-1), null, true, false, details);
+
+    assertTrue(result.isException());
+    assertNotNull(result.getExceptionDetails());
+    assertEquals("IllegalArgumentException", result.getExceptionDetails().getName());
+    assertEquals("invalid value", result.getExceptionDetails().getMessage());
+    assertNotNull(result.getExceptionDetails().getCause());
+    assertEquals("UnderlyingException", result.getExceptionDetails().getCause().getName());
+    assertNull(result.getExceptionDetails().getCause().getCause());
+  }
+
+  @Test
   void testVersionExported() {
     assertNotNull(NanofuzzRuntime.VERSION);
     assertFalse(NanofuzzRuntime.VERSION.isEmpty());

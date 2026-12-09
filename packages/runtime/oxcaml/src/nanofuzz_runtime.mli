@@ -1,15 +1,33 @@
 (** Current version of the nanofuzz_runtime library. *)
 val version : string
 
+(** Shallow underlying cause of an exception. *)
+type exception_cause = {
+  name : string;
+  message : string;
+  stack : string option;
+  is_panic : bool option;
+}
+
+(** Structured details for an uncaught exception or panic. *)
+type exception_details = {
+  name : string;
+  message : string;
+  stack : string option;
+  is_panic : bool option;
+  cause : exception_cause option;
+}
+
 (** Result of a single fuzzer execution passed to property validator functions. *)
 type fuzz_test_result = {
   inputs : Yojson.Safe.t list;
   out : Yojson.Safe.t;
   exception_ : bool;
   timeout : bool;
+  exception_details : exception_details option;
 }
 
-(** Constructs a new [fuzz_test_result]. *)
+(** Constructs a new [fuzz_test_result] without exception details. *)
 val make_fuzz_test_result :
   inputs:Yojson.Safe.t list ->
   out:Yojson.Safe.t ->
@@ -17,11 +35,23 @@ val make_fuzz_test_result :
   timeout:bool ->
   fuzz_test_result
 
+(** Constructs a new [fuzz_test_result] with structured exception details. *)
+val make_fuzz_test_result_with_details :
+  inputs:Yojson.Safe.t list ->
+  out:Yojson.Safe.t ->
+  exception_:bool ->
+  timeout:bool ->
+  exception_details:exception_details option ->
+  fuzz_test_result
+
 (** Returns the raw input JSON value at 0-based index [idx], or [None] if out of bounds. *)
 val get_in : int -> fuzz_test_result -> Yojson.Safe.t option
 
 (** Returns the return value as a raw JSON value. *)
 val get_out : fuzz_test_result -> Yojson.Safe.t
+
+(** Returns the structured exception details if present. *)
+val get_exception_details : fuzz_test_result -> exception_details option
 
 (** Converts a [fuzz_test_result] into its Yojson JSON AST representation.
     Note: the inputs list is encoded with key ["in"] matching NaNofuzz protocol. *)
