@@ -161,17 +161,17 @@ fn main() -> io::Result<()> {
 
         nanofuzz_runtime::coverage::reset();
 
-        let call_res = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<serde_json::Value>, String> {
-            let mut values = Vec::with_capacity(input.repetitions);
-            for _ in 0..input.repetitions {
-                /* __NANOFUZZ_ARG_CONVERSIONS__ */
-                let json_val = {
-                    /* __NANOFUZZ_FN_CALL__ */
-                };
-                values.push(json_val);
-            }
-            Ok(values)
-        }));
+        let call_res = catch_unwind(AssertUnwindSafe(
+            || -> Result<Vec<serde_json::Value>, String> {
+                let mut values = Vec::with_capacity(input.repetitions);
+                for _ in 0..input.repetitions {
+                    /* __NANOFUZZ_ARG_CONVERSIONS__ */
+                    let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
+                    values.push(json_val);
+                }
+                Ok(values)
+            },
+        ));
 
         let response = match call_res {
             Ok(Ok(values)) => {
@@ -185,6 +185,7 @@ fn main() -> io::Result<()> {
                         });
                     }
                 } else {
+                    let is_exception = false;
                     /* __NANOFUZZ_VALIDATORS__ */
                     let val = values.into_iter().next().unwrap_or(serde_json::Value::Null);
                     results.push(RunnerResultItemPayload::Value {
@@ -234,12 +235,15 @@ fn main() -> io::Result<()> {
                                 .map(|s| s.to_string())
                         })
                         .unwrap_or_else(|| "panic".to_string());
+                    let values: Vec<serde_json::Value> = Vec::new();
+                    let is_exception = true;
+                    /* __NANOFUZZ_VALIDATORS__ */
                     RunnerResultPayload {
                         results: vec![RunnerResultItemPayload::Error {
                             name: "Panic".to_string(),
                             message: msg,
                             source: "put",
-                            validators: None,
+                            validators: validators_res,
                             coverage_data: cov_data,
                         }],
                         seq: input.seq,

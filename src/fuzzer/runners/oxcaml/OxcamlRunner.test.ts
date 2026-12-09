@@ -217,6 +217,45 @@ let assertValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
     await runner.onRunEnd();
   });
 
+  it("executes OCaml property validators when the PUT raises an exception", async () => {
+    const mlPath = path.join(tempDir, "validator_exn_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `exception Negative_input of string
+
+let panicking_fn (x : int) : int =
+  if x < 0 then raise (Negative_input "negative input rejected")
+  else x * 2
+
+let exn_validator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  if result.exception_ then Nanofuzz_runtime.Pass
+  else Nanofuzz_runtime.Fail
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["panicking_fn"];
+    const validatorDef = program.functionsExported["exn_validator"];
+    expect(validatorDef).toBeDefined();
+
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new OxcamlRunner(mlPath, "panicking_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["exn_validator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["exn_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const mlPath = path.join(tempDir, "timeout_test.ml");
     fs.writeFileSync(

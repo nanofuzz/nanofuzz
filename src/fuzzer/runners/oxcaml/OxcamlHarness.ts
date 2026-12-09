@@ -954,7 +954,7 @@ function generateHarnessSource(
         let ftr = Nanofuzz_runtime.make_fuzz_test_result
           ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
           ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
-          ~exception_:false
+          ~exception_:is_exn
           ~timeout:false
         in
         let vr =
@@ -998,7 +998,7 @@ function generateHarnessSource(
     .replace("/* __NANOFUZZ_CALL_ARGS__ */", callArgsStr)
     .replace("/* __NANOFUZZ_CALL_ARGS_PAT__ */", callArgsPatStr)
     .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
-    .replace(
+    .replaceAll(
       "/* __NANOFUZZ_VALIDATORS__ */",
       validatorLines.join("\n              ")
     );

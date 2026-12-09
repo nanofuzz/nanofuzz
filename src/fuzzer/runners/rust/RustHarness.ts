@@ -682,7 +682,7 @@ function generateHarnessSource(
                     let ftr = nanofuzz_runtime::FuzzTestResult::new(
                         input.args.clone(),
                         values.get(0).cloned().unwrap_or(serde_json::Value::Null),
-                        false,
+                        is_exception,
                         false,
                     );
                     let v_res = catch_unwind(AssertUnwindSafe(|| {

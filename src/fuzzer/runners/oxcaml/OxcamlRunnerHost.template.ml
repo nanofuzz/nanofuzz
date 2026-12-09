@@ -236,21 +236,30 @@ let () =
                 (Msgpck.String "seq", Msgpck.Int seq);
               ]
             | Error (`Exn (exn_msg, bt)) ->
+              let val_results = ref [] in
+              let out_msgpck = Msgpck.Nil in
+              let is_exn = true in
+              /* __NANOFUZZ_VALIDATORS__ */
+              let val_assoc =
+                if !val_results = [] then []
+                else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+              in
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
+                  Msgpck.Map ([
                     (Msgpck.String "tag", Msgpck.String "error");
                     (Msgpck.String "name", Msgpck.String "Exception");
                     (Msgpck.String "message", Msgpck.String exn_msg);
                     (Msgpck.String "stack", Msgpck.String bt);
                     (Msgpck.String "source", Msgpck.String "put");
                     (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
+                  ] @ val_assoc)
                 ]);
                 (Msgpck.String "seq", Msgpck.Int seq);
               ]
             | Ok out_msgpck ->
               let val_results = ref [] in
+              let is_exn = false in
               /* __NANOFUZZ_VALIDATORS__ */
               let val_assoc =
                 if !val_results = [] then []

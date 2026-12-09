@@ -660,6 +660,50 @@ pub fn assertValidator(r: &FuzzTestResult) -> &'static str {
     await runner.onRunEnd();
   });
 
+  it("executes Rust property validators when the PUT panics", async () => {
+    const rsPath = path.join(tempDir, "validator_panic_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::FuzzTestResult;
+
+pub fn panicking_fn(x: i32) -> i32 {
+    if x < 0 {
+        panic!("negative input rejected");
+    }
+    x * 2
+}
+
+pub fn panic_validator(r: &FuzzTestResult) -> &'static str {
+    if r.exception {
+        "pass"
+    } else {
+        "fail"
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["panicking_fn"];
+    const validatorDef = program.functionsExported["panic_validator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "panicking_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["panic_validator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["panic_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("provenance environment: propagates extra env variables into rust host environment", async () => {
     const rsPath = path.join(tempDir, "prov.rs");
     fs.writeFileSync(

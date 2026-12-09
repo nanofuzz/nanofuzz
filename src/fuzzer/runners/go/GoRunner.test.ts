@@ -358,6 +358,50 @@ func DoubleValValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     runner.killHost();
   });
 
+  it("executes Go property validators when the PUT panics", async () => {
+    const goPath = path.join(tempDir, "validator_panic_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func PanickingFn(x int) int {
+    if x < 0 {
+        panic("negative input rejected")
+    }
+    return x * 2
+}
+
+func PanickingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    if r.Exception {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["PanickingFnValidator"];
+    const env = makeTestEnv(goPath, "PanickingFn", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "PanickingFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["PanickingFnValidator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["PanickingFnValidator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    runner.killHost();
+  });
+
   it("provenance environment: propagates extra env variables into go host environment", async () => {
     const goPath = path.join(tempDir, "prov.go");
     fs.writeFileSync(

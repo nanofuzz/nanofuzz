@@ -204,6 +204,9 @@ func main() {
 			continue
 		}
 
+		var validatorsRes map[string]ValidatorResult
+		/* __NANOFUZZ_VALIDATORS__ */
+
 		if panicked != nil {
 			resp := RunnerResultPayload{
 				Results: []RunnerResultItemPayload{
@@ -212,6 +215,7 @@ func main() {
 						Name:         "Panic",
 						Message:      fmt.Sprint(panicked),
 						Source:       "put",
+						Validators:   validatorsRes,
 						CoverageData: covData,
 					},
 				},
@@ -220,9 +224,6 @@ func main() {
 			_ = writeMsg(resp)
 			continue
 		}
-
-		var validatorsRes map[string]ValidatorResult
-		/* __NANOFUZZ_VALIDATORS__ */
 
 		var singleVal any
 		if len(values) > 0 {
