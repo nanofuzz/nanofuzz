@@ -38,50 +38,24 @@ export class PropertyOracle {
 
       switch (vOut.tag) {
         case "value": {
-          let rawVal = vOut.value;
-          let customMsg: string | undefined = undefined;
-
-          if (
-            Array.isArray(rawVal) &&
-            rawVal.length >= 2 &&
-            typeof rawVal[1] === "string"
-          ) {
-            customMsg = rawVal[1];
-            rawVal = rawVal[0];
-          }
-
-          switch (rawVal) {
-            case true:
-            case "pass":
-              judgments.push(
-                customMsg !== undefined ? ["pass", customMsg] : ["pass"]
-              );
-              break;
-            case false:
-            case "fail":
-              judgments.push(
-                customMsg !== undefined ? ["fail", customMsg] : ["fail"]
-              );
-              break;
-            case undefined:
-            case "unknown":
-              judgments.push(
-                customMsg !== undefined ? ["unknown", customMsg] : ["unknown"]
-              );
-              break;
-            default: {
-              judgments.push(["unknown"]);
-              harnessErrors.push({
-                kind: "exception",
-                stage: "validator",
-                fnName,
-                message:
-                  'Property validator did not return: "pass" | "fail" | "unknown"',
-                display: `(${fnName} PropertyValidatorReturnValueError) Property validator did not return: "pass" | "fail" | "unknown"`,
-                stack: "<no stack>",
-              });
-              break;
-            }
+          const evaluated = PropertyOracle.parseValidatorOutput(vOut.value);
+          if (evaluated.ok) {
+            judgments.push(
+              evaluated.message !== undefined
+                ? [evaluated.judgment, evaluated.message]
+                : [evaluated.judgment]
+            );
+          } else {
+            judgments.push(["unknown"]);
+            harnessErrors.push({
+              kind: "exception",
+              stage: "validator",
+              fnName,
+              message:
+                'Property validator did not return: "pass" | "fail" | "unknown"',
+              display: `(${fnName} PropertyValidatorReturnValueError) Property validator did not return: "pass" | "fail" | "unknown"`,
+              stack: "<no stack>",
+            });
           }
           break;
         }
@@ -186,37 +160,19 @@ export class PropertyOracle {
             return err;
           }
           case "value": {
-            let rawVal = primary.value;
-            let customMsg: string | undefined = undefined;
-
-            if (
-              Array.isArray(rawVal) &&
-              rawVal.length >= 2 &&
-              typeof rawVal[1] === "string"
-            ) {
-              customMsg = rawVal[1];
-              rawVal = rawVal[0];
-            }
-
-            switch (rawVal) {
-              case true: // v0.3
-              case "pass": // v0.4
-                return customMsg !== undefined ? ["pass", customMsg] : ["pass"];
-              case false: // v0.3
-              case "fail": // v0.4
-                return customMsg !== undefined ? ["fail", customMsg] : ["fail"];
-              case undefined: // v0.3
-              case "unknown": // v0.4
-                return customMsg !== undefined
-                  ? ["unknown", customMsg]
-                  : ["unknown"];
-              default: {
-                const err = new Error(
-                  `Property validator did not return: "pass" | "fail" | "unknown"`
-                );
-                err.name = "PropertyValidatorReturnValueError";
-                return err;
-              }
+            const evaluated = PropertyOracle.parseValidatorOutput(
+              primary.value
+            );
+            if (evaluated.ok) {
+              return evaluated.message !== undefined
+                ? [evaluated.judgment, evaluated.message]
+                : [evaluated.judgment];
+            } else {
+              const err = new Error(
+                `Property validator did not return: "pass" | "fail" | "unknown"`
+              );
+              err.name = "PropertyValidatorReturnValueError";
+              return err;
             }
           }
         }
@@ -262,4 +218,40 @@ export class PropertyOracle {
     }
     return summary;
   } // fn: summarize
+
+  /**
+   * Evaluates raw validator return values and assigns a strongly-typed verdict and optional message.
+   *
+   * @param raw Raw value returned from validator execution
+   * @returns Evaluated validator output
+   */
+  public static parseValidatorOutput(
+    raw: unknown
+  ): { ok: true; judgment: Judgment; message?: string } | { ok: false } {
+    let rawVal = raw;
+    let customMsg: string | undefined = undefined;
+
+    if (
+      Array.isArray(rawVal) &&
+      rawVal.length >= 2 &&
+      typeof rawVal[1] === "string"
+    ) {
+      customMsg = rawVal[1];
+      rawVal = rawVal[0];
+    }
+
+    switch (rawVal) {
+      case true:
+      case "pass":
+        return { ok: true, judgment: "pass", message: customMsg };
+      case false:
+      case "fail":
+        return { ok: true, judgment: "fail", message: customMsg };
+      case undefined:
+      case "unknown":
+        return { ok: true, judgment: "unknown", message: customMsg };
+      default:
+        return { ok: false };
+    }
+  } // fn: parseValidatorOutput
 }
