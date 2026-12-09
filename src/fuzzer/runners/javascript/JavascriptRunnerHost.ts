@@ -262,10 +262,7 @@ async function main() {
       ) {
         const fuzzResultObj = {
           in: hydratedArgs,
-          out:
-            exec.tag === "value"
-              ? sanitizeOutput(exec.value)
-              : "timeout or exception",
+          out: exec.tag === "value" ? sanitizeOutput(exec.value) : undefined,
           exception: exec.tag === "error",
           timeout: exec.tag === "timeout",
         };

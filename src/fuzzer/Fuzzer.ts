@@ -1212,7 +1212,7 @@ export class Tester {
                     in: result.input.map((i) => i.value), // inputs
                     out:
                       result.output.length === 0
-                        ? "timeout or exception"
+                        ? undefined
                         : result.output[0].value,
                     exception: result.exception,
                     timeout: result.timeout,

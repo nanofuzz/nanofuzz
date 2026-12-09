@@ -1046,7 +1046,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
     if skip is None and req_validators and repetitions == 1:
         fuzz_result_dict = {
             "in": list(input["args"]),
-            "out": value if not is_timeout and error is None else "timeout or exception",
+            "out": value if not is_timeout and error is None else None,
             "exception": error is not None,
             "timeout": is_timeout,
         }
