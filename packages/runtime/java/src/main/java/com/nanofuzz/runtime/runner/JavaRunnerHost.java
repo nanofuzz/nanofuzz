@@ -43,6 +43,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -352,7 +353,7 @@ public class JavaRunnerHost {
     final Method finalMethod = targetMethod;
     final Object[] finalArgs = convertedArgs;
 
-    // Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals
+    // Batch generator invocations to reduce IPC bridge roundtrips
     int repetitions = 1;
     if (req.containsKey("repetitions") && req.get("repetitions") instanceof Number num) {
       repetitions = Math.max(1, num.intValue());
@@ -436,7 +437,8 @@ public class JavaRunnerHost {
       Map<String, Object> valMap = new LinkedHashMap<>();
       if (!validators.isEmpty() && !"skip".equals(item.get("tag"))) {
         boolean isException = caughtException != null;
-        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException, "timeout".equals(item.get("tag")));
+        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
+            "timeout".equals(item.get("tag")));
         for (String vName : validators) {
           valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
         }
@@ -544,6 +546,12 @@ public class JavaRunnerHost {
       } else if (res instanceof String s) {
         vRes.put("tag", "value");
         vRes.put("value", s);
+      } else if (res instanceof List<?> list && !list.isEmpty()) {
+        vRes.put("tag", "value");
+        vRes.put("value", list);
+      } else if (res instanceof Object[] arr && arr.length > 0) {
+        vRes.put("tag", "value");
+        vRes.put("value", Arrays.asList(arr));
       } else {
         vRes.put("tag", "value");
         vRes.put("value", "unknown");
@@ -553,6 +561,10 @@ public class JavaRunnerHost {
       if (cause instanceof UnsatisfiedAssumptionException uae) {
         vRes.put("tag", "skip");
         vRes.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
+      } else if (cause instanceof AssertionError ae) {
+        vRes.put("tag", "value");
+        String msg = ae.getMessage() != null ? ae.getMessage() : "assertion failed";
+        vRes.put("value", List.of("fail", msg));
       } else {
         vRes.put("tag", "error");
         vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());

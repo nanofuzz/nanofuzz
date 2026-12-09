@@ -701,7 +701,11 @@ function generateHarnessSource(
                                 let msg = e.downcast_ref::<String>().cloned()
                                     .or_else(|| e.downcast_ref::<&'static str>().map(|s| s.to_string()))
                                     .unwrap_or_else(|| "validator panic".to_string());
-                                vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
+                                if msg.starts_with("assertion failed") || msg.starts_with("assertion \x60") {
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
+                                } else {
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
+                                }
                             }
                         }
                     }

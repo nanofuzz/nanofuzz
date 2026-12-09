@@ -1,4 +1,4 @@
-import { Judgment } from "./Types";
+import { Judgment, ValidatorJudgment } from "./Types";
 import { HarnessError, Result } from "../Types";
 import { isError } from "../Util";
 import { AbstractRunner } from "../runners/AbstractRunner";
@@ -23,8 +23,8 @@ export class PropertyOracle {
     validatorResults: Record<string, ValidatorResult> = {},
     validators: { name: string }[],
     fnTimeout: number
-  ): { judgments: Judgment[]; harnessErrors: HarnessError[] } {
-    const judgments: Judgment[] = [];
+  ): { judgments: ValidatorJudgment[]; harnessErrors: HarnessError[] } {
+    const judgments: ValidatorJudgment[] = [];
     const harnessErrors: HarnessError[] = [];
 
     validators.forEach((vRef, i) => {
@@ -32,27 +32,45 @@ export class PropertyOracle {
       const vOut = validatorResults[fnName];
 
       if (!vOut) {
-        judgments.push("unknown");
+        judgments.push(["unknown"]);
         return;
       }
 
       switch (vOut.tag) {
-        case "value":
-          switch (vOut.value) {
+        case "value": {
+          let rawVal = vOut.value;
+          let customMsg: string | undefined = undefined;
+
+          if (
+            Array.isArray(rawVal) &&
+            rawVal.length >= 2 &&
+            typeof rawVal[1] === "string"
+          ) {
+            customMsg = rawVal[1];
+            rawVal = rawVal[0];
+          }
+
+          switch (rawVal) {
             case true:
             case "pass":
-              judgments.push("pass");
+              judgments.push(
+                customMsg !== undefined ? ["pass", customMsg] : ["pass"]
+              );
               break;
             case false:
             case "fail":
-              judgments.push("fail");
+              judgments.push(
+                customMsg !== undefined ? ["fail", customMsg] : ["fail"]
+              );
               break;
             case undefined:
             case "unknown":
-              judgments.push("unknown");
+              judgments.push(
+                customMsg !== undefined ? ["unknown", customMsg] : ["unknown"]
+              );
               break;
             default: {
-              judgments.push("unknown");
+              judgments.push(["unknown"]);
               harnessErrors.push({
                 kind: "exception",
                 stage: "validator",
@@ -66,9 +84,10 @@ export class PropertyOracle {
             }
           }
           break;
+        }
 
         case "timeout":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "timeout",
             stage: "validator",
@@ -79,7 +98,7 @@ export class PropertyOracle {
           break;
 
         case "skip":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "exception",
             stage: "validator",
@@ -95,7 +114,7 @@ export class PropertyOracle {
           break;
 
         case "error":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "exception",
             stage: "validator",
@@ -214,9 +233,12 @@ export class PropertyOracle {
    * @param `judgments` array of individual property-based judgments
    * @returns summarized judgment
    */
-  public static summarize(judgments: Judgment[]): Judgment {
+  public static summarize(
+    judgments: (ValidatorJudgment | Judgment)[]
+  ): Judgment {
     let summary: Judgment = "unknown";
-    for (const j of judgments) {
+    for (const item of judgments) {
+      const j: Judgment = Array.isArray(item) ? item[0] : item;
       if (summary === "unknown" && j === "pass") {
         summary = "pass";
       } else if (j === "fail") {

@@ -6,7 +6,10 @@ import {
   ProgramLanguage,
 } from "./analysis/Types";
 import { FunctionDef } from "./analysis/FunctionDef";
-import { Judgment as _Judgment } from "./oracles/Types";
+import {
+  Judgment as _Judgment,
+  ValidatorJudgment as _ValidatorJudgment,
+} from "./oracles/Types";
 import { RunnerResult } from "./runners/Types";
 import {
   ScoredInput,
@@ -52,7 +55,7 @@ export type FuzzTestResult = {
   passedImplicit: Judgment; // "pass" if output passed implicit oracle
   passedHuman: Judgment; // "pass" if actual output matches human-expected output
   passedValidator: Judgment; // "pass" if passed all property oracles
-  passedValidators: Judgment[]; // "pass" if passed all property oracles
+  passedValidators: ValidatorJudgment[]; // "pass" if passed all property oracles
   harnessErrors: HarnessError[]; // errors occurring in test harness (transformers/validators)
   timers: {
     gen: number; // time to generate the input in ms
@@ -471,6 +474,7 @@ export class UnsatisfiedAssumption extends Error {
 }
 
 export type Judgment = _Judgment;
+export type ValidatorJudgment = _ValidatorJudgment;
 
 /**
  * Fuzzer Environment required to fuzz a function.

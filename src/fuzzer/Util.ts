@@ -161,7 +161,9 @@ export function isSameJudgments(a: FuzzTestResult, b: FuzzTestResult): boolean {
     return false;
   }
   for (let i = 0; i < aVals.length; i++) {
-    if (aVals[i] !== bVals[i]) {
+    const [aJ, aMsg] = aVals[i];
+    const [bJ, bMsg] = bVals[i];
+    if (aJ !== bJ || aMsg !== bMsg) {
       return false;
     }
   }

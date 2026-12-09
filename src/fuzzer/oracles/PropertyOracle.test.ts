@@ -248,15 +248,15 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     );
 
     expect(judgments.length).toBe(9);
-    expect(judgments[0]).toBe("pass");
-    expect(judgments[1]).toBe("fail");
-    expect(judgments[2]).toBe("pass");
-    expect(judgments[3]).toBe("fail");
-    expect(judgments[4]).toBe("unknown");
-    expect(judgments[5]).toBe("unknown");
-    expect(judgments[6]).toBe("unknown");
-    expect(judgments[7]).toBe("unknown");
-    expect(judgments[8]).toBe("unknown");
+    expect(judgments[0]).toEqual(["pass"]);
+    expect(judgments[1]).toEqual(["fail"]);
+    expect(judgments[2]).toEqual(["pass"]);
+    expect(judgments[3]).toEqual(["fail"]);
+    expect(judgments[4]).toEqual(["unknown"]);
+    expect(judgments[5]).toEqual(["unknown"]);
+    expect(judgments[6]).toEqual(["unknown"]);
+    expect(judgments[7]).toEqual(["unknown"]);
+    expect(judgments[8]).toEqual(["unknown"]);
 
     expect(harnessErrors.length).toBe(4);
     expect(harnessErrors[0].kind).toBe("timeout");
@@ -268,6 +268,82 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(harnessErrors[2].message).toBe("something went wrong");
     expect(harnessErrors[3].kind).toBe("exception");
     expect(harnessErrors[3].fnName).toBe("vBadReturn");
+  });
+
+  it("mapJudgments supports 2-tuples with failure messages and summarizes them", () => {
+    const validators = [
+      { name: "vFailTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vBoolFailTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vPassTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vBoolPassTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vUnknownTuple", module: "mod", startOffset: 0, endOffset: 0 },
+    ];
+
+    const validatorResults = {
+      vFailTuple: {
+        tag: "value" as const,
+        value: ["fail", "Round-trip failed"],
+      },
+      vBoolFailTuple: {
+        tag: "value" as const,
+        value: [false, "Inversion violated"],
+      },
+      vPassTuple: { tag: "value" as const, value: ["pass", "All good"] },
+      vBoolPassTuple: {
+        tag: "value" as const,
+        value: [true, "All good boolean"],
+      },
+      vUnknownTuple: {
+        tag: "value" as const,
+        value: ["unknown", "Inconclusive"],
+      },
+    };
+
+    const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+      validatorResults,
+      validators,
+      200
+    );
+
+    expect(judgments.length).toBe(5);
+    expect(judgments[0]).toEqual(["fail", "Round-trip failed"]);
+    expect(judgments[1]).toEqual(["fail", "Inversion violated"]);
+    expect(judgments[2]).toEqual(["pass", "All good"]);
+    expect(judgments[3]).toEqual(["pass", "All good boolean"]);
+    expect(judgments[4]).toEqual(["unknown", "Inconclusive"]);
+    expect(harnessErrors.length).toBe(0);
+
+    expect(PropertyOracle.summarize(judgments)).toBe("fail");
+  });
+
+  it("mapJudgments preserves backwards compatibility with v0.3.x boolean and undefined returns", () => {
+    const validators = [
+      { name: "vTrue", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vFalse", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vUndefined", module: "mod", startOffset: 0, endOffset: 0 },
+    ];
+
+    const validatorResults = {
+      vTrue: { tag: "value" as const, value: true },
+      vFalse: { tag: "value" as const, value: false },
+      vUndefined: { tag: "value" as const, value: undefined },
+    };
+
+    const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+      validatorResults,
+      validators,
+      200
+    );
+
+    expect(judgments.length).toBe(3);
+    expect(judgments[0]).toEqual(["pass"]);
+    expect(judgments[1]).toEqual(["fail"]);
+    expect(judgments[2]).toEqual(["unknown"]);
+    expect(harnessErrors.length).toBe(0);
+
+    expect(PropertyOracle.summarize(judgments)).toBe("fail");
+    expect(PropertyOracle.summarize([judgments[0], judgments[2]])).toBe("pass");
+    expect(PropertyOracle.summarize([judgments[2]])).toBe("unknown");
   });
 });
 

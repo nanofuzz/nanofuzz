@@ -589,6 +589,16 @@ function generateGoHarnessSource(
 \t\t\t\t\t\t} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
 \t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
 \t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: u.Message}
+\t\t\t\t\t\t} else if a, ok := r.(runtime.AssertionError); ok {
+\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\t\t\t\t\tmsg := a.Message
+\t\t\t\t\t\t\tif msg == "" { msg = "assertion failed" }
+\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
+\t\t\t\t\t\t} else if a, ok := r.(*runtime.AssertionError); ok && a != nil {
+\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\t\t\t\t\tmsg := a.Message
+\t\t\t\t\t\t\tif msg == "" { msg = "assertion failed" }
+\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
 \t\t\t\t\t\t} else {
 \t\t\t\t\t\t\trStr := fmt.Sprint(r)
 \t\t\t\t\t\t\tlower := strings.ToLower(rStr)
@@ -602,6 +612,16 @@ function generateGoHarnessSource(
 \t\t\t\t\t\t\t\t\tmsg = rStr
 \t\t\t\t\t\t\t\t}
 \t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: msg}
+\t\t\t\t\t\t\t} else if strings.HasPrefix(lower, "assertion failed") {
+\t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\t\t\t\t\t\tprefix := "assertion failed:"
+\t\t\t\t\t\t\t\tvar msg string
+\t\t\t\t\t\t\t\tif strings.HasPrefix(lower, prefix) {
+\t\t\t\t\t\t\t\t\tmsg = strings.TrimSpace(rStr[len(prefix):])
+\t\t\t\t\t\t\t\t} else {
+\t\t\t\t\t\t\t\t\tmsg = rStr
+\t\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
 \t\t\t\t\t\t\t} else {
 \t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
 \t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: rStr}

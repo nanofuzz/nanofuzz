@@ -855,7 +855,10 @@ function generateHarnessSource(
   const retType = retArg ? OxcamlProgram.getTypeAnnotation(retArg) : "int";
   const serExpr = isGenerator
     ? (() => {
-        const targetFn = CompanionManager.getUserGeneratorTarget(fnName, "oxcaml");
+        const targetFn = CompanionManager.getUserGeneratorTarget(
+          fnName,
+          "oxcaml"
+        );
         const genTargetDef =
           env?.function?.getName() === targetFn
             ? env?.function
@@ -962,6 +965,11 @@ function generateHarnessSource(
           with
           | Unsatisfied_assumption msg ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
+          | Assert_failure (file, line, col) ->
+            let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
+          | Assertion_failure msg ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
           | exn ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
         in

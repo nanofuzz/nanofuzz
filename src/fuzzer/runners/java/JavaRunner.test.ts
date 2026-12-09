@@ -419,6 +419,47 @@ public class ValidatorTest {
     await runner.onRunEnd();
   });
 
+  it("captures java assert statements and reports them as fail tuple", async () => {
+    const javaPath = path.join(tempDir, "AssertValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class AssertValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String assertValidator(FuzzTestResult r) {
+        int inVal = r.getIn(0);
+        assert inVal > 10 : "inVal must be greater than 10";
+        return "pass";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with BigInteger, byte[], Set, and Map across MessagePack IPC", async () => {
     const javaPath = path.join(tempDir, "DataTypes.java");
     fs.writeFileSync(

@@ -684,14 +684,16 @@ def program_files(
         raise ValueError(
             f"Invalid coverage_scope '{coverage_scope}'. Allowed values: {VALID_COVERAGE_SCOPES}"
         )
-    root = os.path.realpath(source_root) if source_root else os.path.dirname(filename)
+    root = os.path.realpath(
+        source_root) if source_root else os.path.dirname(filename)
 
     # Explicit file whitelist override (e.g. CLI or benchmark harness targeting a specific PUT file)
     include_env = os.environ.get("NANOFUZZ_COVERAGE_INCLUDE_FILES")
     if include_env:
         raw_includes = json.loads(include_env)
         target_files = [
-            os.path.realpath(f) if os.path.isabs(f) else os.path.realpath(os.path.join(root, f))
+            os.path.realpath(f) if os.path.isabs(
+                f) else os.path.realpath(os.path.join(root, f))
             for f in raw_includes
         ]
         existing_targets = [f for f in target_files if os.path.exists(f)]
@@ -987,8 +989,10 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 try:
                     with redirect_stdout(io.StringIO()) as f:
                         with isolate_put_environment():
-                            single_val = call_with_timeout(fn, args, timeout_ms)
-                            r_val = sanitize_output(single_val) if single_val is not None else None
+                            single_val = call_with_timeout(
+                                fn, args, timeout_ms)
+                            r_val = sanitize_output(
+                                single_val) if single_val is not None else None
                 except PutTimeoutException:
                     r_timeout = True
                 except Exception as e:
@@ -1001,7 +1005,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             if r_timeout:
                 results.append({"tag": "timeout", "validators": {}})
             elif r_skip is not None:
-                results.append({"tag": "skip", "message": str(r_skip), "validators": {}})
+                results.append(
+                    {"tag": "skip", "message": str(r_skip), "validators": {}})
             elif r_error is not None:
                 results.append({
                     "tag": "error",
@@ -1012,7 +1017,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                     "validators": {},
                 })
             else:
-                results.append({"tag": "value", "value": r_val, "validators": {}})
+                results.append(
+                    {"tag": "value", "value": r_val, "validators": {}})
     else:
         if error is None:
             try:
@@ -1023,7 +1029,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                                 fn.hypothesis.inner_test, args, timeout_ms)
                             value = sanitize_output(single_val)
                         else:
-                            single_val = call_with_timeout(fn, args, timeout_ms)
+                            single_val = call_with_timeout(
+                                fn, args, timeout_ms)
                             value = sanitize_output(single_val)
             except PutTimeoutException:
                 is_timeout = True
@@ -1091,12 +1098,19 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 validator_results[v_name] = {
                     "tag": "skip", "message": str(v_skip)}
             elif v_error is not None:
-                validator_results[v_name] = {
-                    "tag": "error",
-                    "name": v_error.__class__.__name__,
-                    "message": str(v_error),
-                    "stack": "".join(traceback.format_exception(v_error)),
-                }
+                if v_error.__class__.__name__ == "AssertionError":
+                    msg = str(v_error) if str(v_error) else "assertion failed"
+                    validator_results[v_name] = {
+                        "tag": "value",
+                        "value": ["fail", msg],
+                    }
+                else:
+                    validator_results[v_name] = {
+                        "tag": "error",
+                        "name": v_error.__class__.__name__,
+                        "message": str(v_error),
+                        "stack": "".join(traceback.format_exception(v_error)),
+                    }
             else:
                 validator_results[v_name] = {
                     "tag": "value",

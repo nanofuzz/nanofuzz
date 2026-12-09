@@ -185,7 +185,7 @@ export function formatFailureBlock(
   const getFailedValidatorsStr = (): string => {
     const failedNames: string[] = [];
     if (result.passedValidators) {
-      result.passedValidators.forEach((j, i) => {
+      result.passedValidators.forEach(([j], i) => {
         if (j === "fail" && validators[i]) {
           failedNames.push(validators[i].name);
         }

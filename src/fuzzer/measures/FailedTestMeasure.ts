@@ -52,7 +52,7 @@ export class FailedTestMeasure extends AbstractMeasure {
     const judgments = [
       result.passedImplicit,
       result.passedHuman,
-      ...result.passedValidators,
+      ...result.passedValidators.map(([j]) => j),
     ];
 
     // Init bugs data

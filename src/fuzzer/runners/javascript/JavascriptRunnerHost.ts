@@ -200,8 +200,7 @@ async function main() {
       continue;
     }
 
-    const repetitions =
-      typeof input.repetitions === "number" ? Math.max(1, input.repetitions) : 1;
+    const repetitions = Math.max(1, input.repetitions);
 
     const results: Array<{
       tag: "value" | "timeout" | "skip" | "error";
@@ -225,7 +224,11 @@ async function main() {
         if (exec.tag === "timeout") {
           results.push({ tag: "timeout", validators: {} });
         } else if (exec.tag === "skip") {
-          results.push({ tag: "skip", message: exec.errMsg ?? "", validators: {} });
+          results.push({
+            tag: "skip",
+            message: exec.errMsg ?? "",
+            validators: {},
+          });
         } else if (exec.tag === "error") {
           results.push({
             tag: "error",
@@ -238,7 +241,8 @@ async function main() {
         } else {
           results.push({
             tag: "value",
-            value: exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
+            value:
+              exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
             validators: {},
           });
         }
@@ -285,6 +289,11 @@ async function main() {
               validatorResults[vName] = {
                 tag: "skip",
                 message: vExec.errMsg ?? "",
+              };
+            } else if (vExec.errName === "AssertionError") {
+              validatorResults[vName] = {
+                tag: "value",
+                value: ["fail", vExec.errMsg ?? "assertion failed"],
               };
             } else {
               validatorResults[vName] = {

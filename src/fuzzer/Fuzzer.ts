@@ -1232,7 +1232,7 @@ export class Tester {
 
               validatorJudgments.forEach((j, i) => {
                 if (isError(j)) {
-                  result.passedValidators.push("unknown");
+                  result.passedValidators.push(["unknown"]);
                   const fnName = this._validators[i].name;
                   if (j.name === "PropertyValidatorTimeout") {
                     result.harnessErrors.push({
@@ -1253,7 +1253,7 @@ export class Tester {
                     });
                   }
                 } else {
-                  result.passedValidators.push(j);
+                  result.passedValidators.push([j]);
                 }
               });
 
