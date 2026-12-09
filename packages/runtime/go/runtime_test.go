@@ -25,6 +25,23 @@ func TestAssume(t *testing.T) {
 	runtime.Assume(false, "should fail")
 }
 
+func TestAssert(t *testing.T) {
+	// Should not panic on true
+	runtime.Assert(true, "must be true")
+
+	// Should panic with AssertionError on false
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Errorf("expected Assert(false) to panic, but it did not")
+		}
+		if _, ok := r.(runtime.AssertionError); !ok {
+			t.Errorf("expected AssertionError panic, got %T: %v", r, r)
+		}
+	}()
+	runtime.Assert(false, "should fail")
+}
+
 func TestImplicitOracle(t *testing.T) {
 	if runtime.ImplicitOracle(nil) {
 		t.Errorf("expected nil to fail ImplicitOracle")

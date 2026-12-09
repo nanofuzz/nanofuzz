@@ -41,3 +41,23 @@ func Assume(condition bool, msg ...string) {
 		panic(UnsatisfiedAssumptionError{Message: m})
 	}
 }
+
+// AssertionError is panicked when an Assert condition fails.
+type AssertionError struct {
+	Message string
+}
+
+func (e AssertionError) Error() string {
+	return fmt.Sprintf("assertion failed: %s", e.Message)
+}
+
+// Assert verifies a condition. If condition is false, it panics with AssertionError.
+func Assert(condition bool, msg ...string) {
+	if !condition {
+		m := "assertion failed"
+		if len(msg) > 0 && msg[0] != "" {
+			m = msg[0]
+		}
+		panic(AssertionError{Message: m})
+	}
+}
