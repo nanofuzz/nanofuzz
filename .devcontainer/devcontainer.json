@@ -1,9 +1,9 @@
 // For format details, see https://aka.ms/devcontainer.json. For config options, see the
 // README at: https://github.com/devcontainers/templates/tree/main/src/typescript-node
 {
-  "name": "NaNofuzz (Node.js, Python & Rust)",
+  "name": "NaNofuzz Dev Container (Node.js, Typescript, Python, Rust, Java, OxCaml, Go, Virgil)",
   // Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-24-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:24-bookworm",
 
   // Features to add to the dev container. More info: https://containers.dev/features.
   "features": {
@@ -15,6 +15,13 @@
     },
     "ghcr.io/devcontainers/features/rust:1": {
       "version": "latest"
+    },
+    "ghcr.io/devcontainers/features/go:1": {
+      "version": "1.22"
+    },
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "17",
+      "installMaven": "true"
     }
   },
 
@@ -22,7 +29,7 @@
   // "forwardPorts": [],
 
   // Use 'postCreateCommand' to run commands after the container is created.
-  "postCreateCommand": "python -m venv .venv && .venv/bin/pip install -r requirements.txt && yarn install && cargo build --manifest-path packages/runtime/rust/Cargo.toml"
+  "postCreateCommand": "bash .devcontainer/setup.sh"
 
   // Configure tool-specific properties.
   // "customizations": {},
