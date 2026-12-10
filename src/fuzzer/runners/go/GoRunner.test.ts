@@ -480,6 +480,48 @@ func AssumeVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
     runner.killHost();
   });
 
+  it("executes Go property validators when the PUT times out", async () => {
+    const goPath = path.join(tempDir, "validator_timeout_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func HangingFn(x int) int {
+    for {
+    }
+}
+
+func HangingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    if r.Timeout {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["HangingFnValidator"];
+    const env = makeTestEnv(goPath, "HangingFn", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "HangingFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["HangingFnValidator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["HangingFnValidator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    runner.killHost();
+  });
+
   it("provenance environment: propagates extra env variables into go host environment", async () => {
     const goPath = path.join(tempDir, "prov.go");
     fs.writeFileSync(

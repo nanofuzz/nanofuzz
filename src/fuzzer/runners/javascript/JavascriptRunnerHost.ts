@@ -291,9 +291,18 @@ async function main() {
               input.timeout
             );
             if (vExec.tag === "value") {
+              let normVal = sanitizeOutput(vExec.value);
+              // Normalize legacy boolean | undefined returns to standard verdicts
+              if (normVal === true) {
+                normVal = "pass";
+              } else if (normVal === false) {
+                normVal = "fail";
+              } else if (normVal === undefined) {
+                normVal = "unknown";
+              }
               validatorResults[vName] = {
                 tag: "value",
-                value: sanitizeOutput(vExec.value),
+                value: normVal,
               };
             } else if (vExec.tag === "timeout") {
               validatorResults[vName] = { tag: "timeout" };

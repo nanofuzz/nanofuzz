@@ -241,13 +241,10 @@ export class PropertyOracle {
     }
 
     switch (rawVal) {
-      case true:
       case "pass":
         return { ok: true, judgment: "pass", message: customMsg };
-      case false:
       case "fail":
         return { ok: true, judgment: "fail", message: customMsg };
-      case undefined:
       case "unknown":
         return { ok: true, judgment: "unknown", message: customMsg };
       default:

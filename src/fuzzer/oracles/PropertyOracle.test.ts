@@ -228,8 +228,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     const validators = [
       { name: "vPass", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vFail", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolPass", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolFail", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vTimeout", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vSkip", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vError", module: "mod", startOffset: 0, endOffset: 0 },
@@ -240,8 +238,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     const validatorResults = {
       vPass: { tag: "value" as const, value: "pass" },
       vFail: { tag: "value" as const, value: "fail" },
-      vBoolPass: { tag: "value" as const, value: true },
-      vBoolFail: { tag: "value" as const, value: false },
       vTimeout: { tag: "timeout" as const },
       vSkip: { tag: "skip" as const, message: "assumption failed" },
       vError: {
@@ -259,16 +255,14 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       200
     );
 
-    expect(judgments.length).toBe(9);
+    expect(judgments.length).toBe(7);
     expect(judgments[0]).toEqual(["pass"]);
     expect(judgments[1]).toEqual(["fail"]);
-    expect(judgments[2]).toEqual(["pass"]);
-    expect(judgments[3]).toEqual(["fail"]);
+    expect(judgments[2]).toEqual(["unknown"]);
+    expect(judgments[3]).toEqual(["unknown"]);
     expect(judgments[4]).toEqual(["unknown"]);
     expect(judgments[5]).toEqual(["unknown"]);
     expect(judgments[6]).toEqual(["unknown"]);
-    expect(judgments[7]).toEqual(["unknown"]);
-    expect(judgments[8]).toEqual(["unknown"]);
 
     expect(harnessErrors.length).toBe(4);
     expect(harnessErrors[0].kind).toBe("timeout");
@@ -285,9 +279,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
   it("mapJudgments supports 2-tuples with failure messages and summarizes them", () => {
     const validators = [
       { name: "vFailTuple", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolFailTuple", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vPassTuple", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolPassTuple", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vUnknownTuple", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
@@ -296,15 +288,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
         tag: "value" as const,
         value: ["fail", "Round-trip failed"],
       },
-      vBoolFailTuple: {
-        tag: "value" as const,
-        value: [false, "Inversion violated"],
-      },
       vPassTuple: { tag: "value" as const, value: ["pass", "All good"] },
-      vBoolPassTuple: {
-        tag: "value" as const,
-        value: [true, "All good boolean"],
-      },
       vUnknownTuple: {
         tag: "value" as const,
         value: ["unknown", "Inconclusive"],
@@ -317,28 +301,24 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       200
     );
 
-    expect(judgments.length).toBe(5);
+    expect(judgments.length).toBe(3);
     expect(judgments[0]).toEqual(["fail", "Round-trip failed"]);
-    expect(judgments[1]).toEqual(["fail", "Inversion violated"]);
-    expect(judgments[2]).toEqual(["pass", "All good"]);
-    expect(judgments[3]).toEqual(["pass", "All good boolean"]);
-    expect(judgments[4]).toEqual(["unknown", "Inconclusive"]);
+    expect(judgments[1]).toEqual(["pass", "All good"]);
+    expect(judgments[2]).toEqual(["unknown", "Inconclusive"]);
     expect(harnessErrors.length).toBe(0);
 
     expect(PropertyOracle.summarize(judgments)).toBe("fail");
   });
 
-  it("mapJudgments preserves backwards compatibility with v0.3.x boolean and undefined returns", () => {
+  it("rejects non-standard return types in PropertyOracle as unknown with HarnessError", () => {
     const validators = [
-      { name: "vTrue", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vFalse", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vUndefined", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vBool", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vNumber", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
     const validatorResults = {
-      vTrue: { tag: "value" as const, value: true },
-      vFalse: { tag: "value" as const, value: false },
-      vUndefined: { tag: "value" as const, value: undefined },
+      vBool: { tag: "value" as const, value: true },
+      vNumber: { tag: "value" as const, value: 42 },
     };
 
     const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
@@ -347,15 +327,13 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       200
     );
 
-    expect(judgments.length).toBe(3);
-    expect(judgments[0]).toEqual(["pass"]);
-    expect(judgments[1]).toEqual(["fail"]);
-    expect(judgments[2]).toEqual(["unknown"]);
-    expect(harnessErrors.length).toBe(0);
-
-    expect(PropertyOracle.summarize(judgments)).toBe("fail");
-    expect(PropertyOracle.summarize([judgments[0], judgments[2]])).toBe("pass");
-    expect(PropertyOracle.summarize([judgments[2]])).toBe("unknown");
+    expect(judgments.length).toBe(2);
+    expect(judgments[0]).toEqual(["unknown"]);
+    expect(judgments[1]).toEqual(["unknown"]);
+    expect(harnessErrors.length).toBe(2);
+    expect(harnessErrors[0].message).toContain(
+      'Property validator did not return: "pass" | "fail" | "unknown"'
+    );
   });
 });
 

@@ -785,6 +785,47 @@ pub fn crash_validator(_r: &FuzzTestResult) -> ValidatorResult {
     await runner.onRunEnd();
   });
 
+  it("executes Rust property validators when the PUT times out", async () => {
+    const rsPath = path.join(tempDir, "validator_timeout_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn hanging_fn(x: i32) -> i32 {
+    loop {}
+}
+
+pub fn hanging_validator(r: &FuzzTestResult) -> ValidatorResult {
+    if r.timeout {
+        ValidatorResult::Pass
+    } else {
+        ValidatorResult::Fail
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["hanging_fn"];
+    const validatorDef = program.functionsExported["hanging_validator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "hanging_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["hanging_validator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["hanging_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("provenance environment: propagates extra env variables into rust host environment", async () => {
     const rsPath = path.join(tempDir, "prov.rs");
     fs.writeFileSync(

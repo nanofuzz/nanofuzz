@@ -294,7 +294,7 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
       });
       expect(vFail!["boolVal"]).toEqual({
         tag: "value",
-        value: false,
+        value: "fail",
       });
 
       // Case 2: x = 10 -> out = 20 > 10. All pass
@@ -315,7 +315,7 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
       });
       expect(vPass!["boolVal"]).toEqual({
         tag: "value",
-        value: true,
+        value: "pass",
       });
 
       await runner.onRunEnd();

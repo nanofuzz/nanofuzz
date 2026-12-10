@@ -389,4 +389,42 @@ def targetGenerator(prng: () -> float) -> (int,) {
       }
     }
   );
+
+  (process.platform === "win32" ? xit : it)(
+    "executes Virgil property validators when the PUT times out",
+    async () => {
+      const v3File = path.join(tempDir, "hanging.v3");
+      fs.writeFileSync(
+        v3File,
+        `def hanging() -> void {
+    while (true) {}
+}
+
+def hangingValidator(r: FuzzTestResult) -> bool {
+    return r.is_timeout();
+}
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["hanging"];
+      const validatorDef = program.functionsExported["hangingValidator"];
+      const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new VirgilRunner(v3File, "hanging", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([], 100, ["hangingValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["hangingValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(valRes.value).toBe("pass");
+      }
+
+      await runner.onRunEnd();
+    }
+  );
 });
