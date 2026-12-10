@@ -48,9 +48,8 @@ export type FuzzTestResult = {
   input: FuzzIoElement[]; // function input (may be transformed from inputGenerated)
   output: FuzzIoElement[]; // function output
   exception: boolean; // true if an exception was thrown
-  exceptionMessage?: string; // exception message if an exception was thrown
   exceptionDisplay?: string; // exception display message if an exception was thrown
-  stack?: string; // stack trace if an exception was thrown
+  exceptionDetails?: ExceptionDetails; // structured exception details if an exception was thrown
   timeout: boolean; // true if the fn call timed out
   passedImplicit: Judgment; // "pass" if output passed implicit oracle
   passedHuman: Judgment; // "pass" if actual output matches human-expected output
@@ -71,14 +70,33 @@ export type FuzzTestResult = {
 };
 
 /**
- * Simplified single test result for writing custom validator
+ * Structured details for an uncaught exception/panic
+ */
+export type ExceptionDetails = {
+  name: string;
+  message: string;
+  stack?: string;
+  isPanic?: true;
+  cause?: Omit<ExceptionDetails, "cause">;
+};
+
+/**
+ * Simplified single test result for writing custom validator represented as a discriminated union.
  */
 export type Result = {
   in: ArgValueType[]; // function input
   out: unknown; // function output
-  exception: boolean; // true if an exception was thrown
   timeout: boolean; // true if the fn call timed out
-};
+} & (
+  | {
+      exception: true;
+      exceptionDetails: ExceptionDetails;
+    }
+  | {
+      exception: false;
+      exceptionDetails?: undefined;
+    }
+);
 
 /**
  * Fuzzer Tests - intended to be persisted a fuzzer configuration and

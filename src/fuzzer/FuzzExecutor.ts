@@ -8,11 +8,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import {
-  RunnerCoverage,
-  RunnerResult,
-  ValidatorResult,
-} from "./runners/Types";
+import { RunnerCoverage, RunnerResult, ValidatorResult } from "./runners/Types";
 import {
   FuzzOptions,
   FuzzPinnedTest,
@@ -493,9 +489,12 @@ export class FuzzExecutor {
         break;
       case "error":
         result.exception = true;
-        result.exceptionMessage = primary.message;
         result.exceptionDisplay = `(${primary.name}) ${primary.message}`;
-        result.stack = primary.stack;
+        result.exceptionDetails = {
+          name: primary.name ?? "Error",
+          message: primary.message ?? "",
+          stack: primary.stack,
+        };
         break;
       case "timeout":
         result.timeout = true;

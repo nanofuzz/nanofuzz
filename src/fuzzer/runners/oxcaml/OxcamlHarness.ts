@@ -951,11 +951,24 @@ function generateHarnessSource(
           | Msgpck.List (h :: _) -> h
           | _ -> out_msgpck
         in
-        let ftr = Nanofuzz_runtime.make_fuzz_test_result
-          ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
-          ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
-          ~exception_:is_exn
-          ~timeout:false
+        let ftr =
+          let exc_det =
+            if is_exn then
+              Some ({
+                Nanofuzz_runtime.name = "Exception";
+                message = exn_msg;
+                stack = if bt = "" then None else Some bt;
+                is_panic = None;
+                cause = None;
+              })
+            else None
+          in
+          Nanofuzz_runtime.make_fuzz_test_result_with_details
+            ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
+            ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
+            ~exception_:is_exn
+            ~timeout:false
+            ~exception_details:exc_det
         in
         let vr =
           try

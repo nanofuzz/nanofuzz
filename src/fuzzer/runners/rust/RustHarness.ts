@@ -679,11 +679,23 @@ function generateHarnessSource(
   for (const v of validators) {
     validatorBlocks.push(`
                 if input.validators.iter().any(|name| name == "${v.name}") {
-                    let ftr = nanofuzz_runtime::FuzzTestResult::new(
+                    let exc_details = if is_exception {
+                        Some(nanofuzz_runtime::ExceptionDetails {
+                            name: "Panic".to_string(),
+                            message: panic_msg_str.clone(),
+                            stack: None,
+                            is_panic: Some(true),
+                            cause: None,
+                        })
+                    } else {
+                        None
+                    };
+                    let ftr = nanofuzz_runtime::FuzzTestResult::with_exception_details(
                         input.args.clone(),
                         values.get(0).cloned().unwrap_or(serde_json::Value::Null),
                         is_exception,
                         false,
+                        exc_details,
                     );
                     let v_res = catch_unwind(AssertUnwindSafe(|| {
                         target::${v.name}(&ftr)

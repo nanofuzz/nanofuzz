@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/nanofuzz/runtime"
@@ -124,6 +125,7 @@ func main() {
 		var results []RunnerResultItemPayload
 		var values []any
 		var panicked any
+		var panicStack string
 		var isSkip bool
 		var skipMsg string
 
@@ -149,6 +151,7 @@ func main() {
 							}
 						} else {
 							panicked = r
+							panicStack = string(debug.Stack())
 						}
 					}
 				}
@@ -205,6 +208,7 @@ func main() {
 		}
 
 		var validatorsRes map[string]ValidatorResult
+		_ = panicStack
 		/* __NANOFUZZ_VALIDATORS__ */
 
 		if panicked != nil {

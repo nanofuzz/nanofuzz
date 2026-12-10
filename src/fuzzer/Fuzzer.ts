@@ -12,6 +12,7 @@ import { FunctionDef } from "./analysis/FunctionDef";
 import {
   FuzzPinnedTest,
   FuzzTestResult,
+  Result,
   FuzzResultCategoryValues,
   FuzzStopReason,
   FuzzStatusUpdater,
@@ -1160,9 +1161,12 @@ export class Tester {
                 break;
               case "error":
                 result.exception = true;
-                result.exceptionMessage = primaryExe.message;
                 result.exceptionDisplay = `(${primaryExe.name}) ${primaryExe.message}`;
-                result.stack = primaryExe.stack;
+                result.exceptionDetails = {
+                  name: primaryExe.name ?? "Error",
+                  message: primaryExe.message ?? "",
+                  stack: primaryExe.stack,
+                };
                 break;
               case "timeout":
                 result.timeout = true;
@@ -1207,16 +1211,37 @@ export class Tester {
             if (this._options.useProperty) {
               let validatorJudgments: (ValidatorJudgment | Error)[] = [];
               try {
-                validatorJudgments = await propertyOracle.judge(
-                  Object.freeze({
-                    in: result.input.map((i) => i.value), // inputs
+                let judgeResult: Result;
+                if (result.exception) {
+                  if (!result.exceptionDetails) {
+                    throw new Error(
+                      "Missing exceptionDetails on exception result"
+                    );
+                  }
+                  judgeResult = {
+                    in: result.input.map((i) => i.value),
                     out:
                       result.output.length === 0
                         ? undefined
                         : result.output[0].value,
-                    exception: result.exception,
+                    exception: true,
+                    exceptionDetails: result.exceptionDetails,
                     timeout: result.timeout,
-                  }),
+                  };
+                } else {
+                  judgeResult = {
+                    in: result.input.map((i) => i.value),
+                    out:
+                      result.output.length === 0
+                        ? undefined
+                        : result.output[0].value,
+                    exception: false,
+                    timeout: result.timeout,
+                  };
+                }
+
+                validatorJudgments = await propertyOracle.judge(
+                  Object.freeze(judgeResult),
                   Math.max(this._options.fnTimeout, 0),
                   getRemainingSuiteTime(),
                   getEffectiveCancelFn()
@@ -1286,8 +1311,9 @@ export class Tester {
           const sameJudgments = isSameJudgments(result, targetFailure);
           const sameCategory = result.category === targetFailure.category;
           const sameException =
-            !targetFailure.exceptionMessage ||
-            result.exceptionMessage === targetFailure.exceptionMessage;
+            !targetFailure.exceptionDetails?.message ||
+            result.exceptionDetails?.message ===
+              targetFailure.exceptionDetails.message;
 
           if (sameJudgments && sameCategory && sameException) {
             // Adopt smaller input as new shrink target

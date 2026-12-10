@@ -233,8 +233,8 @@ export function formatFailureBlock(
       lines.push(`   - Failed Validator(s)    : Heuristic Validator`);
 
       const { excLine, stackLines } = formatExceptionAndStack(
-        result.exceptionMessage,
-        result.stack
+        result.exceptionDetails?.message,
+        result.exceptionDetails?.stack
       );
 
       if (excLine || stackLines.length > 0) {
@@ -292,7 +292,7 @@ export function formatFailureBlock(
           : result.output.length > 0
             ? ValueMapper.toLang(lang, result.output[0]?.value)
             : result.exception
-              ? `(exception${result.exceptionMessage ? `: ${result.exceptionMessage}` : ""})`
+              ? `(exception${result.exceptionDetails?.message ? `: ${result.exceptionDetails.message}` : ""})`
               : result.timeout
                 ? `(timeout after ${fnTimeout} ms)`
                 : "(none)";

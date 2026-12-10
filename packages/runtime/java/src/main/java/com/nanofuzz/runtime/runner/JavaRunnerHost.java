@@ -437,8 +437,24 @@ public class JavaRunnerHost {
       Map<String, Object> valMap = new LinkedHashMap<>();
       if (!validators.isEmpty() && !"skip".equals(item.get("tag"))) {
         boolean isException = caughtException != null;
+        com.nanofuzz.runtime.ExceptionDetails details = null;
+        if (isException) {
+          com.nanofuzz.runtime.ExceptionDetails causeDetails = null;
+          Throwable cause = caughtException.getCause();
+          if (cause != null && cause != caughtException) {
+            causeDetails = new com.nanofuzz.runtime.ExceptionDetails(
+                cause.getClass().getName(),
+                cause.getMessage() != null ? cause.getMessage() : cause.toString(),
+                getStackTrace(cause));
+          }
+          details = new com.nanofuzz.runtime.ExceptionDetails(
+              caughtException.getClass().getName(),
+              caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString(),
+              getStackTrace(caughtException),
+              causeDetails);
+        }
         FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
-            "timeout".equals(item.get("tag")));
+            "timeout".equals(item.get("tag")), details);
         for (String vName : validators) {
           valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
         }

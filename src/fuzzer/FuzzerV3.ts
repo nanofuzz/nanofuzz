@@ -1077,8 +1077,9 @@ export class FuzzerV3 {
       const sameJudgments = isSameJudgments(result, targetFailure);
       const sameCategory = result.category === targetFailure.category;
       const sameException =
-        !targetFailure.exceptionMessage ||
-        result.exceptionMessage === targetFailure.exceptionMessage;
+        !targetFailure.exceptionDetails?.message ||
+        result.exceptionDetails?.message ===
+          targetFailure.exceptionDetails.message;
 
       if (sameJudgments && sameCategory && sameException) {
         this._fuzzerFocus = deepFreeze({

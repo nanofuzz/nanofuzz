@@ -319,7 +319,9 @@ describe("fuzzer: typescript targets", () => {
     expect(fuzzResult.stats.outcomes.exceptions).toBeGreaterThan(0);
     const firstFailure = fuzzResult.stats.outcomes.firstFailure;
     expect(firstFailure).toBeDefined();
-    expect(firstFailure?.exceptionMessage).toContain("unexported secret hit");
+    expect(firstFailure?.exceptionDetails?.message).toContain(
+      "unexported secret hit"
+    );
   });
 
   it("TypeScript unexported arrow function fuzzing via rewire accessor", async () => {
@@ -341,7 +343,9 @@ describe("fuzzer: typescript targets", () => {
     expect(fuzzResult.stats.outcomes.exceptions).toBeGreaterThan(0);
     const firstFailure = fuzzResult.stats.outcomes.firstFailure;
     expect(firstFailure).toBeDefined();
-    expect(firstFailure?.exceptionMessage).toContain("unexported arrow hit");
+    expect(firstFailure?.exceptionDetails?.message).toContain(
+      "unexported arrow hit"
+    );
   });
 
   it("Typescript transformer skip and modify", async () => {

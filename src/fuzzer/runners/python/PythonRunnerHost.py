@@ -176,58 +176,33 @@ class RunnerInput(TypedDict):
     collect: NotRequired[CollectOptions]
 
 
-class RunnerValueResult(TypedDict):
-    tag: Literal["value"]
-    values: List[Any]
+class RunnerResultItem(TypedDict, total=False):
+    tag: Literal["value", "error", "skip", "timeout"]
+    value: Any
+    name: str
+    message: str
+    stack: str
+    source: Literal["put", "host"]
+    coverageData: dict[str, List[int]]
+    coverageArcs: dict[str, List[List[int]]]
+    validators: dict[str, Any]
+
+
+class RunnerResult(TypedDict):
+    results: List[RunnerResultItem]
     seq: int
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
 
 
-class RunnerErrorResult(TypedDict):
+class RunnerErrorResult(TypedDict, total=False):
     tag: Literal["error"]
     name: str
     message: str
-    stack: NotRequired[str]
+    stack: str
     source: Literal["put", "host"]
     seq: int
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-class RunnerSkipResult(TypedDict):
-    tag: Literal["skip"]
-    message: str
-    seq: int
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-class RunnerTimeoutResult(TypedDict):
-    tag: Literal["timeout"]
-    seq: int
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-RunnerResult = Union[RunnerValueResult,
-                     RunnerErrorResult, RunnerSkipResult, RunnerTimeoutResult]
+    coverageData: dict[str, List[int]]
+    coverageArcs: dict[str, List[List[int]]]
+    validators: dict[str, Any]
 
 
 pid = os.getpid()
@@ -972,7 +947,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         error_name = "ArgumentError"
 
     repetitions = int(input.get("repetitions", 1))
-    results = []
+    results: List[RunnerResultItem] = []
 
     if repetitions > 1:
         for _ in range(repetitions):
@@ -1050,6 +1025,22 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             "exception": error is not None,
             "timeout": is_timeout,
         }
+        if error is not None:
+            cause_obj = None
+            raw_cause = getattr(error, "__cause__", None) or getattr(
+                error, "__context__", None)
+            if raw_cause is not None:
+                cause_obj = {
+                    "name": raw_cause.__class__.__name__,
+                    "message": str(raw_cause),
+                    "stack": "".join(traceback.format_exception(raw_cause)),
+                }
+            fuzz_result_dict["exception_details"] = {
+                "name": error.__class__.__name__,
+                "message": str(error),
+                "stack": "".join(traceback.format_exception(error)),
+                "cause": cause_obj,
+            }
 
         mod_name = getattr(fn, "__module__", None)
         mod = sys.modules.get(mod_name) if mod_name else None
@@ -1196,7 +1187,7 @@ def put_result(result: RunnerResult) -> None:
     logging.debug(f"[{pid}]  - Result returned")
 
 
-def send_msg(data: Union[dict[str, Any], str]) -> None:
+def send_msg(data: Any) -> None:
     try:
         msg = cast(bytes, msgpack.packb(
             data, default=default_serializer, use_bin_type=True))
@@ -1293,6 +1284,7 @@ if __name__ == "__main__":
         if sys.path[0] != source_root:
             sys.path.insert(0, source_root)
 
+        init_cov: Optional[coverage.Coverage] = None
         if is_respawn:
             # Respawn: do NOT run init_cov tracer, and skip static_coverage_all AST analysis
             logging.debug(
@@ -1329,6 +1321,7 @@ if __name__ == "__main__":
             covInfo = {}
             initialCoverage = {}
         elif collect_static:
+            assert init_cov is not None
             pgm_files = program_files(
                 filename, coverage_scope, direct_packages, source_root)
             cov = coverage.Coverage(

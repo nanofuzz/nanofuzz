@@ -260,6 +260,8 @@ let () =
             | Ok out_msgpck ->
               let val_results = ref [] in
               let is_exn = false in
+              let exn_msg = "" in
+              let bt = "" in
               /* __NANOFUZZ_VALIDATORS__ */
               let val_assoc =
                 if !val_results = [] then []

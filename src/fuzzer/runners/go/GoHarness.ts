@@ -574,11 +574,34 @@ function generateGoHarnessSource(
   for (const v of validators) {
     validatorBlocks.push(`
 \t\tif containsValidator(input.Validators, "${v.name}") {
+\t\t\tvar details *runtime.ExceptionDetails
+\t\t\tif panicked != nil {
+\t\t\t\tisP := true
+\t\t\t\tvar causeDetails *runtime.ExceptionCause
+\t\t\t\tif errVal, ok := panicked.(error); ok {
+\t\t\t\t\tif unwrap, ok := errVal.(interface{ Unwrap() error }); ok {
+\t\t\t\t\t\tif uErr := unwrap.Unwrap(); uErr != nil {
+\t\t\t\t\t\t\tcauseDetails = &runtime.ExceptionCause{
+\t\t\t\t\t\t\t\tName:    fmt.Sprintf("%T", uErr),
+\t\t\t\t\t\t\t\tMessage: uErr.Error(),
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t\tdetails = &runtime.ExceptionDetails{
+\t\t\t\t\tName:    "Panic",
+\t\t\t\t\tMessage: fmt.Sprint(panicked),
+\t\t\t\t\tStack:   &panicStack,
+\t\t\t\t\tIsPanic: &isP,
+\t\t\t\t\tCause:   causeDetails,
+\t\t\t\t}
+\t\t\t}
 \t\t\tftr := runtime.FuzzTestResult{
 \t\t\t\tIn: input.Args,
 \t\t\t\tOut: func() any { if len(values) > 0 { return values[0] }; return nil }(),
 \t\t\t\tException: panicked != nil,
 \t\t\t\tTimeout: false,
+\t\t\t\tExceptionDetails: details,
 \t\t\t}
 \t\t\tfunc() {
 \t\t\t\tdefer func() {

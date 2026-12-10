@@ -260,12 +260,27 @@ async function main() {
         input.validators &&
         input.validators.length > 0
       ) {
-        const fuzzResultObj = {
-          in: hydratedArgs,
-          out: exec.tag === "value" ? sanitizeOutput(exec.value) : undefined,
-          exception: exec.tag === "error",
-          timeout: exec.tag === "timeout",
-        };
+        const fuzzResultObj =
+          exec.tag === "error"
+            ? {
+                in: hydratedArgs,
+                out: undefined,
+                exception: true as const,
+                timeout: false,
+                exceptionDetails: {
+                  name: exec.errName ?? "Error",
+                  message: exec.errMsg ?? "",
+                  stack: exec.errStack,
+                  cause: exec.errCause,
+                },
+              }
+            : {
+                in: hydratedArgs,
+                out:
+                  exec.tag === "value" ? sanitizeOutput(exec.value) : undefined,
+                exception: false as const,
+                timeout: exec.tag === "timeout",
+              };
 
         for (const vName of input.validators) {
           try {
@@ -366,6 +381,7 @@ async function invokeWithTimeout(
   errName?: string;
   errMsg?: string;
   errStack?: string;
+  errCause?: { name: string; message: string; stack?: string };
 }> {
   try {
     const startExecTime = performance.now();
@@ -414,11 +430,28 @@ async function invokeWithTimeout(
     } else if (isError(e) && e.name === "UnsatisfiedAssumption") {
       return { tag: "skip", errMsg: e.message };
     } else if (isError(e)) {
+      let causeObj:
+        | { name: string; message: string; stack?: string }
+        | undefined;
+      const rawCause = Reflect.get(e, "cause");
+      if (isError(rawCause)) {
+        causeObj = {
+          name: rawCause.name,
+          message: rawCause.message,
+          stack: rawCause.stack,
+        };
+      } else if (rawCause !== undefined && rawCause !== null) {
+        causeObj = {
+          name: typeof rawCause === "object" ? "Object" : "Error",
+          message: String(rawCause),
+        };
+      }
       return {
         tag: "error",
         errName: e.name,
         errMsg: e.message,
         errStack: e.stack ?? "",
+        errCause: causeObj,
       };
     } else {
       return {

@@ -186,6 +186,7 @@ fn main() -> io::Result<()> {
                     }
                 } else {
                     let is_exception = false;
+                    let panic_msg_str = String::new();
                     /* __NANOFUZZ_VALIDATORS__ */
                     let val = values.into_iter().next().unwrap_or(serde_json::Value::Null);
                     results.push(RunnerResultItemPayload::Value {
@@ -237,6 +238,7 @@ fn main() -> io::Result<()> {
                         .unwrap_or_else(|| "panic".to_string());
                     let values: Vec<serde_json::Value> = Vec::new();
                     let is_exception = true;
+                    let panic_msg_str = msg.clone();
                     /* __NANOFUZZ_VALIDATORS__ */
                     RunnerResultPayload {
                         results: vec![RunnerResultItemPayload::Error {
