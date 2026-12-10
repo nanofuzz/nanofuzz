@@ -3,7 +3,7 @@
 {
   "name": "NaNofuzz Dev Container (Node.js, Typescript, Python, Rust, Java, OxCaml, Go, Virgil)",
   // Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-24-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:24-bookworm",
 
   // Features to add to the dev container. More info: https://containers.dev/features.
   "features": {
