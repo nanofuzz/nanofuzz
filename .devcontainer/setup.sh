@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PATH="/usr/local/cargo/bin:$PATH"
+
 echo "==> Setting up Python virtual environment..."
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -30,6 +32,9 @@ fi
 
 echo "==> Configuring shell profile with Virgil and Opam paths..."
 PROFILE_FILE="$HOME/.bashrc"
+if ! grep -q "cargo/bin" "$PROFILE_FILE" 2>/dev/null; then
+  echo 'export PATH="/usr/local/cargo/bin:$PATH"' >> "$PROFILE_FILE"
+fi
 if ! grep -q "VIRGIL_LOC" "$PROFILE_FILE" 2>/dev/null; then
   echo 'export VIRGIL_LOC="$HOME/.virgil"' >> "$PROFILE_FILE"
   echo 'export PATH="$HOME/.virgil/bin:$PATH"' >> "$PROFILE_FILE"
