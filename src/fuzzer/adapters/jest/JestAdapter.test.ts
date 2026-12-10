@@ -590,7 +590,7 @@ export function asyncPropValidator(result: { out: number }): string {
     };
 
     const out = new JestAdapter(tests, "mymodule.ts").toString();
-    expect(out).toContain("Array.isArray(res) ? res[0] : res");
+    expect(out).toContain("if (Array.isArray(res)) res = res[0];");
   });
 
   it("executes Jest tests with property validator asserts and tuple failures", () => {

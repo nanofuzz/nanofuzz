@@ -18,34 +18,6 @@ import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
 
-function normalizeValidators(
-  raw?: Record<string, ValidatorResult>
-): Record<string, ValidatorResult> | undefined {
-  if (!raw) return undefined;
-  const norm: Record<string, ValidatorResult> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (v.tag === "value" && typeof v.value === "boolean") {
-      norm[k] = { tag: "value", value: v.value ? "pass" : "fail" };
-    } else {
-      norm[k] = v;
-    }
-  }
-  return norm;
-} // fn: normalizeValidators
-
-export type VirgilHostResponse = {
-  results?: RunnerResultItem[];
-  tag?: "value" | "skip" | "error" | "timeout";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  seq?: number;
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: Record<string, unknown>;
-};
-
 /**
  * Test runner for compiled Virgil targets.
  */
@@ -174,7 +146,7 @@ export class VirgilRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: VirgilHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: VirgilHostPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
@@ -283,7 +255,7 @@ export class VirgilRunner extends AbstractRunner {
                 )
               );
               const vResBuf = await freshHost.getResponseBuffer(3000);
-              const vPayload = JSONN.unpack<VirgilHostResponse>(vResBuf);
+              const vPayload = JSONN.unpack<VirgilHostPayload>(vResBuf);
               timeoutValidators = normalizeValidators(
                 vPayload.results?.[0]?.validators
               );
@@ -471,3 +443,23 @@ export class VirgilRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: VirgilRunner
+
+type VirgilHostPayload = RunnerResult & {
+  validators?: Record<string, ValidatorResult>;
+  coverageData?: CoverageMapData;
+};
+
+function normalizeValidators(
+  raw?: Record<string, ValidatorResult>
+): Record<string, ValidatorResult> | undefined {
+  if (!raw) return undefined;
+  const norm: Record<string, ValidatorResult> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v.tag === "value" && typeof v.value === "boolean") {
+      norm[k] = { tag: "value", value: v.value ? "pass" : "fail" };
+    } else {
+      norm[k] = v;
+    }
+  }
+  return norm;
+} // fn: normalizeValidators

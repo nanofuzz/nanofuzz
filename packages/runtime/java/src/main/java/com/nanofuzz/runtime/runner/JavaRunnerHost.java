@@ -624,12 +624,6 @@ public class JavaRunnerHost {
       } else if (res instanceof String s) {
         vRes.put("tag", "value");
         vRes.put("value", s);
-      } else if (res instanceof List<?> list && !list.isEmpty()) {
-        vRes.put("tag", "value");
-        vRes.put("value", list);
-      } else if (res instanceof Object[] arr && arr.length > 0) {
-        vRes.put("tag", "value");
-        vRes.put("value", Arrays.asList(arr));
       } else {
         vRes.put("tag", "value");
         vRes.put("value", "unknown");

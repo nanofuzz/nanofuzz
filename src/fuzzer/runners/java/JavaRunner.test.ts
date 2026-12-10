@@ -495,10 +495,6 @@ public class ExceptionValidatorTest {
     public static String unknownValidator(FuzzTestResult r) {
         return "unknown";
     }
-
-    public static Object[] customTupleValidator(FuzzTestResult r) {
-        return new Object[] { "fail", "custom java fail message" };
-    }
 }
 `
     );
@@ -508,12 +504,10 @@ public class ExceptionValidatorTest {
     const exnVal = program.functionsExported["exnValidator"];
     const failVal = program.functionsExported["failValidator"];
     const unkVal = program.functionsExported["unknownValidator"];
-    const tupleVal = program.functionsExported["customTupleValidator"];
     const env = createTestEnv(fnDef, [
       exnVal.getRef(),
       failVal.getRef(),
       unkVal.getRef(),
-      tupleVal.getRef(),
     ]);
 
     const runner = new JavaRunner(javaPath, "throwsOnNegative", env);
@@ -523,7 +517,6 @@ public class ExceptionValidatorTest {
       "exnValidator",
       "failValidator",
       "unknownValidator",
-      "customTupleValidator",
     ]);
 
     expect(res.results[0].tag).toBe("error");
@@ -539,10 +532,6 @@ public class ExceptionValidatorTest {
     expect(res.results[0].validators!["unknownValidator"]).toEqual({
       tag: "value",
       value: "unknown",
-    });
-    expect(res.results[0].validators!["customTupleValidator"]).toEqual({
-      tag: "value",
-      value: ["fail", "custom java fail message"],
     });
 
     await runner.onRunEnd();
