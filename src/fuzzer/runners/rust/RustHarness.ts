@@ -20,8 +20,6 @@ import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 import { getSanitizerAdapter } from "./sanitizers/Registry";
 
-const HARNESS_TEMPLATE_VER = "RustHarness-0.4.3";
-
 /**
  * Builds and returns the compiled Rust harness binary for testing a target function.
  *
@@ -234,7 +232,7 @@ export function buildRustHarness(
   const cacheHash = crypto
     .createHash("md5")
     .update(
-      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${templateHash}:${rustcVer}:${sanitizerAdapter.id}`
+      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${templateHash}:${rustcVer}:${sanitizerAdapter.id}`
     )
     .digest("hex")
     .substring(0, 16);
