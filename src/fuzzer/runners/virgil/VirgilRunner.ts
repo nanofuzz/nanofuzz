@@ -6,7 +6,7 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
-  ValidatorResult,
+  RunnerResultPayload,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
@@ -17,19 +17,6 @@ import * as Config from "../../../Config";
 import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
-
-export type VirgilHostResponse = {
-  results?: RunnerResultItem[];
-  tag?: "value" | "skip" | "error" | "timeout";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  seq?: number;
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: Record<string, unknown>;
-};
 
 /**
  * Test runner for compiled Virgil targets.
@@ -141,6 +128,7 @@ export class VirgilRunner extends AbstractRunner {
     try {
       host = await this._getHost();
 
+      const startRun = performance.now();
       const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
@@ -159,7 +147,7 @@ export class VirgilRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: VirgilHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: RunnerResultPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
@@ -203,18 +191,12 @@ export class VirgilRunner extends AbstractRunner {
 
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
       let results: RunnerResultItem[] = [];
 
       if (Array.isArray(hostPayload.results)) {
         results = hostPayload.results.filter(isRunnerResultItem);
       } else if (isRunnerResultItem(hostPayload)) {
-        results = [
-          {
-            ...hostPayload,
-            ...(hostValidators ? { validators: hostValidators } : {}),
-          },
-        ];
+        results = [hostPayload];
       }
 
       if (results.length === 0) {
@@ -227,9 +209,16 @@ export class VirgilRunner extends AbstractRunner {
         ];
       }
 
+      const runTime =
+        typeof hostPayload.runTime === "number"
+          ? hostPayload.runTime
+          : performance.now() - startRun;
+      this.recordBusyTime(runTime);
+
       return {
         results,
         seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -239,10 +228,16 @@ export class VirgilRunner extends AbstractRunner {
       this.killHost();
 
       if (e instanceof Error) {
+        this.recordRestart(
+          e.name === PutTimeoutName || e.message === "PutTimeout"
+            ? "timeout"
+            : "crash"
+        );
         if (e.name === PutTimeoutName || e.message === "PutTimeout") {
           return {
             results: [{ tag: "timeout" }],
             seq: thisSeq,
+            runTime: 0,
             env: {},
           };
         }
@@ -256,6 +251,7 @@ export class VirgilRunner extends AbstractRunner {
               },
             ],
             seq: thisSeq,
+            runTime: 0,
             env: {},
           };
         }
@@ -278,6 +274,7 @@ export class VirgilRunner extends AbstractRunner {
               },
             ],
             seq: thisSeq,
+            runTime: 0,
             env: {},
           };
         }
@@ -292,6 +289,7 @@ export class VirgilRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0,
           env: {},
         };
       }

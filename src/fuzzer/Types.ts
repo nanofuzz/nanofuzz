@@ -384,6 +384,32 @@ export type FuzzInstrumentingMessage = {
   file: string;
 };
 
+export type WorkerKind = "run" | "gen" | "trn";
+
+export type WorkerRestartEvent = {
+  time: number;
+  reason: string;
+};
+
+export type WorkerTelemetryItem = {
+  id: string; // e.g. "R0", "R1", "G0", "T0"
+  kind: WorkerKind;
+  busyTimeMs: number;
+  memoryMb?: number;
+  restarts: WorkerRestartEvent[];
+};
+
+/**
+ * Summary item for unique failures displayed on the dashboard.
+ */
+export type FailureSummaryItem = {
+  id: number;
+  result: FuzzTestResult;
+  failingValidators?: string[];
+  count: number;
+  lastSeenTime: number;
+};
+
 /**
  * Emitted when a specific test input is being tested against the PUT.
  */
@@ -396,6 +422,14 @@ export type FuzzTestingMessage = {
   pct: number;
   stillInjecting: boolean;
   isCancelled: boolean;
+  coverage?: {
+    branchesCovered: number;
+    branchesTotal: number;
+  };
+  generatorStats?: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
+  recentFailures: FailureSummaryItem[];
+  recentHarnessErrors: FailureSummaryItem[];
 };
 
 /**
@@ -406,6 +440,8 @@ export type FuzzWaitingForGeneratorMessage = {
   pendingGenerators: string[];
   stats: CurrentRunStats;
   pct: number;
+  generatorStats?: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
 };
 
 /**
@@ -414,6 +450,9 @@ export type FuzzWaitingForGeneratorMessage = {
 export type FuzzProgressTickMessage = {
   type: "progress-tick";
   pct: number;
+  stats: CurrentRunStats;
+  generatorStats: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
 };
 
 /**
@@ -423,7 +462,9 @@ export type FuzzTestingCompleteMessage = {
   type: "testing-complete";
   cancelled: boolean;
   pct: number;
-  stats?: CurrentRunStats;
+  stats: CurrentRunStats;
+  recentFailures: FailureSummaryItem[];
+  recentHarnessErrors: FailureSummaryItem[];
 };
 
 /**
@@ -510,6 +551,7 @@ export type FuzzGeneratorStatsBase = {
     inputsGenerated: number; // number of inputs generated, including dupes
     dupesGenerated: number; // number of duplicate inputs generated
     dupeTicks: number[]; // ticks in which the generator produced a duplicate input
+    interestingInputs: number; // number of interesting inputs discovered
   };
   timers: {
     run: number; // elapsed time the PUT ran
@@ -561,6 +603,7 @@ export type FuzzTestStats = {
     MutationInputGenerator: FuzzGeneratorStatsBase;
     AiInputGenerator: FuzzGeneratorStatsBase & { gen?: InputGeneratorStatsAi };
     UserInputGenerator: FuzzGeneratorStatsBase;
+    SeedInputGenerator: FuzzGeneratorStatsBase;
     CompositeInputGenerator?: {
       config?: {
         scheduler: InputSchedulerType;

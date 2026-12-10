@@ -200,8 +200,11 @@ async function main() {
       continue;
     }
 
+    const startHostExec = performance.now();
     const repetitions =
-      typeof input.repetitions === "number" ? Math.max(1, input.repetitions) : 1;
+      typeof input.repetitions === "number"
+        ? Math.max(1, input.repetitions)
+        : 1;
 
     const results: Array<{
       tag: "value" | "timeout" | "skip" | "error";
@@ -225,7 +228,11 @@ async function main() {
         if (exec.tag === "timeout") {
           results.push({ tag: "timeout", validators: {} });
         } else if (exec.tag === "skip") {
-          results.push({ tag: "skip", message: exec.errMsg ?? "", validators: {} });
+          results.push({
+            tag: "skip",
+            message: exec.errMsg ?? "",
+            validators: {},
+          });
         } else if (exec.tag === "error") {
           results.push({
             tag: "error",
@@ -238,7 +245,8 @@ async function main() {
         } else {
           results.push({
             tag: "value",
-            value: exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
+            value:
+              exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
             validators: {},
           });
         }
@@ -338,6 +346,8 @@ async function main() {
       ? extractDynamicCoverage(getGlobalCoverageData() ?? {})
       : undefined;
 
+    const runTime = performance.now() - startHostExec;
+
     if (results.length > 0 && currentCoverage) {
       results[0].coverageData = currentCoverage;
     }
@@ -345,6 +355,7 @@ async function main() {
     sendMsg({
       results,
       seq: input.seq,
+      runTime,
       coverageData: currentCoverage,
     });
   }

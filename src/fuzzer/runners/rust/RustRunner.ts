@@ -5,6 +5,7 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
+  RunnerResultPayload,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
@@ -139,7 +140,7 @@ export class RustRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RustHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: RunnerResultPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
@@ -184,6 +185,10 @@ export class RustRunner extends AbstractRunner {
       const expectedCount = repetitions ?? 1;
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      this.recordBusyTime(runTime);
+
       let results: RunnerResultItem[] = [];
       if (Array.isArray(hostPayload.results)) {
         results = hostPayload.results.filter(isRunnerResultItem);
@@ -199,6 +204,7 @@ export class RustRunner extends AbstractRunner {
       return {
         results,
         seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -209,6 +215,7 @@ export class RustRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (e.name === PutTimeoutName) {
         return {
           results: [
@@ -217,6 +224,7 @@ export class RustRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       } else {
@@ -234,6 +242,7 @@ export class RustRunner extends AbstractRunner {
               },
             ],
             seq: thisSeq,
+            runTime: 0, // Host process died or timed out; no productive run time
             env: {},
           };
         }
@@ -247,6 +256,7 @@ export class RustRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -369,6 +379,13 @@ export class RustRunner extends AbstractRunner {
   } // fn: killHost
 
   /**
+   * Returns the PID of the spawned Rust host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+
+  /**
    * Cleans up the host process after test execution finishes.
    */
   public override async onRunEnd(): Promise<void> {
@@ -398,9 +415,3 @@ export class RustRunner extends AbstractRunner {
     this._abortSimulation = { stderr, exitCode };
   } // fn: simulateHostAbortForTest
 } // class: RustRunner
-
-type RustHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: CoverageMapData;
-};

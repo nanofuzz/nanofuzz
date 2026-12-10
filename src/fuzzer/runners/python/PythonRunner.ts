@@ -6,6 +6,7 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
+  RunnerResultPayload,
   TypeHint,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
@@ -148,18 +149,16 @@ export class PythonRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
+      const hostPayload: RunnerResultPayload = JSONN.unpack(rawResBuf);
 
       const expectedCount = repetitions ?? 1;
       let items: RunnerResultItem[] = [];
-      let hostSeq = thisSeq;
-      if (hostPayload && typeof hostPayload === "object") {
-        if ("seq" in hostPayload && typeof hostPayload.seq === "number") {
-          hostSeq = hostPayload.seq;
-        }
-        if ("results" in hostPayload && Array.isArray(hostPayload.results)) {
-          items = hostPayload.results.filter(isRunnerResultItem);
-        }
+      const hostSeq =
+        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      if (Array.isArray(hostPayload.results)) {
+        items = hostPayload.results.filter(isRunnerResultItem);
       }
 
       if (items.length !== expectedCount) {
@@ -169,9 +168,12 @@ export class PythonRunner extends AbstractRunner {
         );
       }
 
+      this.recordBusyTime(runTime);
+
       const result: RunnerResult = {
         results: items,
         seq: hostSeq,
+        runTime,
         env: {},
       };
 
@@ -247,6 +249,7 @@ export class PythonRunner extends AbstractRunner {
       if (!isError(e)) {
         throw e;
       }
+      this.recordRestart(e.name === PutTimeoutName ? "timeout" : "crash");
       if (this._staticCoverage) {
         this._coverageInfo = structuredClone(this._staticCoverage);
       } else {
@@ -254,7 +257,12 @@ export class PythonRunner extends AbstractRunner {
       }
       this._lastRunCoverage = undefined;
       if (e.name === PutTimeoutName) {
-        return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
+        return {
+          results: [{ tag: "timeout" }],
+          seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
+          env: {},
+        };
       } else {
         return {
           results: [
@@ -266,6 +274,7 @@ export class PythonRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -745,6 +754,13 @@ export class PythonRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: _killHost
+
+  /**
+   * Returns the PID of the spawned Python host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 } // class: PythonRunner
 
 /**

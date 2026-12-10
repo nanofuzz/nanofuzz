@@ -102,19 +102,97 @@ if (fs.existsSync(tsRuntimeDir)) {
 const rustRuntimeDir = path.resolve("./packages/runtime/rust");
 if (fs.existsSync(rustRuntimeDir)) {
   const rustTargetDeps = path.join(rustRuntimeDir, "target", "debug", "deps");
-  const hasRlib =
-    fs.existsSync(rustTargetDeps) &&
-    fs
-      .readdirSync(rustTargetDeps)
-      .some((f) => f.startsWith("libnanofuzz_runtime") && f.endsWith(".rlib"));
 
-  if (!hasRlib) {
-    const cargoBin = resolveCargo();
+  const findRlib = () => {
+    if (!fs.existsSync(rustTargetDeps)) return undefined;
+    const files = fs.readdirSync(rustTargetDeps);
+    const rlibs = files
+      .filter((f) => f.startsWith("libnanofuzz_runtime") && f.endsWith(".rlib"))
+      .sort((a, b) => {
+        const aTime = fs.statSync(path.join(rustTargetDeps, a)).mtimeMs;
+        const bTime = fs.statSync(path.join(rustTargetDeps, b)).mtimeMs;
+        return bTime - aTime;
+      });
+    return rlibs.length > 0 ? path.join(rustTargetDeps, rlibs[0]) : undefined;
+  };
+
+  const getRustcVer = (cargoBin) => {
+    try {
+      const rustcBin = path.join(
+        path.dirname(cargoBin),
+        process.platform === "win32" ? "rustc.exe" : "rustc"
+      );
+      const res = ChildProcess.spawnSync(rustcBin, ["--version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      return res.status === 0 && res.stdout ? res.stdout.trim() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const isRustRuntimeStale = (rlibPath, currentRustcVer) => {
+    if (!rlibPath || !fs.existsSync(rlibPath)) return true;
+    const stampFile = path.join(
+      rustRuntimeDir,
+      "target",
+      ".nanofuzz_rustc_stamp"
+    );
+    if (!fs.existsSync(stampFile)) return true;
+    if (
+      currentRustcVer &&
+      fs.readFileSync(stampFile, "utf8").trim() !== currentRustcVer
+    ) {
+      return true;
+    }
+    const rlibMtime = fs.statSync(rlibPath).mtimeMs;
+    const cargoToml = path.join(rustRuntimeDir, "Cargo.toml");
+    if (
+      fs.existsSync(cargoToml) &&
+      fs.statSync(cargoToml).mtimeMs > rlibMtime
+    ) {
+      return true;
+    }
+    const srcDir = path.join(rustRuntimeDir, "src");
+    if (fs.existsSync(srcDir)) {
+      const checkMtime = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (checkMtime(full)) return true;
+          } else if (fs.statSync(full).mtimeMs > rlibMtime) {
+            return true;
+          }
+        }
+        return false;
+      };
+      return checkMtime(srcDir);
+    }
+    return false;
+  };
+
+  const cargoBin = resolveCargo();
+  const currentRustcVer = cargoBin ? getRustcVer(cargoBin) : undefined;
+  let rustRlib = findRlib();
+
+  if (!rustRlib || isRustRuntimeStale(rustRlib, currentRustcVer)) {
     if (cargoBin) {
       ChildProcess.execFileSync(cargoBin, ["build"], {
         cwd: rustRuntimeDir,
         stdio: "inherit",
       });
+
+      if (currentRustcVer) {
+        const targetDir = path.join(rustRuntimeDir, "target");
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(targetDir, ".nanofuzz_rustc_stamp"),
+          currentRustcVer,
+          "utf8"
+        );
+      }
+      rustRlib = findRlib();
     } else {
       console.warn(
         "WARNING: Cargo not found. Rust runtime crate was not prebuilt (see ./CONTRIBUTING.md)"
@@ -128,6 +206,30 @@ if (fs.existsSync(rustRuntimeDir)) {
     recursive: true,
     filter: (src) => !src.includes(`${path.sep}target`),
   });
+
+  if (fs.existsSync(rustTargetDeps)) {
+    const destDeps = path.join(destRustRuntime, "target", "debug", "deps");
+    fs.mkdirSync(destDeps, { recursive: true });
+    for (const f of fs.readdirSync(rustTargetDeps)) {
+      if (
+        f.startsWith("libnanofuzz_runtime") &&
+        (f.endsWith(".rlib") || f.endsWith(".rmeta") || f.endsWith(".d"))
+      ) {
+        fs.copyFileSync(path.join(rustTargetDeps, f), path.join(destDeps, f));
+      }
+    }
+    const stampFile = path.join(
+      rustRuntimeDir,
+      "target",
+      ".nanofuzz_rustc_stamp"
+    );
+    if (fs.existsSync(stampFile)) {
+      fs.copyFileSync(
+        stampFile,
+        path.join(destRustRuntime, "target", ".nanofuzz_rustc_stamp")
+      );
+    }
+  }
   console.log("copied runtime (rust)");
 }
 

@@ -20,8 +20,6 @@ import { findInAncestor } from "../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.4";
-
 /**
  * Derives the Virgil type annotation string from a TypeRef.
  */
@@ -191,10 +189,16 @@ export function buildVirgilHarness(
     })
     .join(";");
 
+  const templateHash = crypto
+    .createHash("md5")
+    .update(getHarnessTemplate())
+    .digest("hex")
+    .slice(0, 8);
+
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}:${fileDigests}`
+      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateHash}:${targetSrc}:${fileDigests}`
     )
     .digest("hex");
 
@@ -786,7 +790,13 @@ function getVirgilTypeCodec(
     norm = inner;
   }
 
-  if (norm === "int" || norm === "i32" || norm === "u16" || norm === "i16" || norm === "u32") {
+  if (
+    norm === "int" ||
+    norm === "i32" ||
+    norm === "u16" ||
+    norm === "i16" ||
+    norm === "u32"
+  ) {
     return {
       defaultValue: "0",
       decodeFn: "decodeInt",

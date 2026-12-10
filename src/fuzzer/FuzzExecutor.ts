@@ -8,11 +8,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import {
-  RunnerCoverage,
-  RunnerResult,
-  ValidatorResult,
-} from "./runners/Types";
+import { RunnerCoverage, RunnerResult, ValidatorResult } from "./runners/Types";
 import {
   FuzzOptions,
   FuzzPinnedTest,
@@ -215,6 +211,7 @@ export class FuzzExecutor {
             },
           ],
           seq: -1,
+          runTime: 0, // Host process died or communication failed; no productive run time
           env: {},
         };
       } else {
@@ -228,6 +225,7 @@ export class FuzzExecutor {
             },
           ],
           seq: -1,
+          runTime: 0, // Host process died or communication failed; no productive run time
           env: {},
         };
       }

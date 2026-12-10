@@ -1,9 +1,12 @@
 import { getToolVersion } from "../ToolVersion";
 import { FunctionDef } from "./analysis/FunctionDef";
 import { FunctionRef } from "./analysis/Types";
+import { isSameJudgments } from "./Util";
 import {
   CurrentRunStats,
+  FailureSummaryItem,
   FuzzExecutionOptions,
+  FuzzGeneratorStatsBase,
   FuzzOptions,
   FuzzResultCategoryValues,
   FuzzStopReason,
@@ -27,6 +30,10 @@ export class FuzzStats {
   protected _currentRun: CurrentRunStats;
   protected _startGenTime = 0;
   protected _startTime = 0;
+  protected _recentFailures: FailureSummaryItem[] = [];
+  protected _recentHarnessErrors: FailureSummaryItem[] = [];
+  protected _nextFailureId = 1;
+  protected _nextHarnessErrorId = 1;
 
   public constructor(
     options: FuzzOptions,
@@ -72,9 +79,21 @@ export class FuzzStats {
     return this._startGenTime;
   } // get: startGenTime
 
+  public get recentFailures(): readonly FailureSummaryItem[] {
+    return this._recentFailures;
+  } // get: recentFailures
+
+  public get recentHarnessErrors(): readonly FailureSummaryItem[] {
+    return this._recentHarnessErrors;
+  } // get: recentHarnessErrors
+
   public startRun(): void {
     this._startTime = performance.now();
     this._startGenTime = 0;
+    this._recentFailures = [];
+    this._recentHarnessErrors = [];
+    this._nextFailureId = 1;
+    this._nextHarnessErrorId = 1;
     this._currentRun = this._getInitializedRunStats();
     this._currentRun.timers.startTime = this._startTime;
     this._results.stats.counters.testingRuns++;
@@ -103,7 +122,7 @@ export class FuzzStats {
     measureTime: number = 0,
     _fuzzerMode: "gen" | "shrink" = "gen"
   ): void {
-    // 1. Accumulate Global Timers
+    // Accumulate Global Timers
     this._results.stats.timers.put += result.timers.run;
     this._results.stats.timers.val += valTime;
     this._results.stats.timers.gen += result.timers.gen;
@@ -112,10 +131,37 @@ export class FuzzStats {
       this._results.stats.timers.transform += result.timers.transform;
     }
 
-    // 2. Accumulate Sub-Generator Timers
-    if (candidate.source.type === "generator") {
-      const genStats =
-        this._results.stats.generators[candidate.source.generator];
+    // Accumulate Sub-Generator Timers
+    let genName: string | undefined;
+    if (candidate.injected) {
+      genName = "SeedInputGenerator";
+    } else if (candidate.source.type === "generator") {
+      genName = candidate.source.generator;
+    } else if (
+      candidate.source.type === "transformer" &&
+      candidate.source.basis.source.type === "generator"
+    ) {
+      genName = candidate.source.basis.source.generator;
+    }
+
+    const isInteresting = Boolean(
+      result.interestingReasons && result.interestingReasons.length > 0
+    );
+
+    if (genName) {
+      let genStats: FuzzGeneratorStatsBase | undefined;
+      if (genName === "RandomInputGenerator") {
+        genStats = this._results.stats.generators.RandomInputGenerator;
+      } else if (genName === "MutationInputGenerator") {
+        genStats = this._results.stats.generators.MutationInputGenerator;
+      } else if (genName === "AiInputGenerator") {
+        genStats = this._results.stats.generators.AiInputGenerator;
+      } else if (genName === "UserInputGenerator") {
+        genStats = this._results.stats.generators.UserInputGenerator;
+      } else if (genName === "SeedInputGenerator") {
+        genStats = this._results.stats.generators.SeedInputGenerator;
+      }
+
       if (genStats) {
         genStats.timers.gen += result.timers.gen;
         genStats.timers.run += result.timers.run;
@@ -124,15 +170,19 @@ export class FuzzStats {
         if (result.timers.transform) {
           genStats.timers.transform += result.timers.transform;
         }
+        if (isInteresting) {
+          genStats.counters.interestingInputs =
+            (genStats.counters.interestingInputs ?? 0) + 1;
+        }
       }
     }
 
-    // 3. Counter attribution
+    // Counter attribution
     if (candidate.injected) {
       this._currentRun.counters.inputsInjected++;
     }
 
-    // 4. Update Outcomes & Category Bins
+    // Update Outcomes & Category Bins
     if (result.category !== "skip") {
       this._currentRun.outcomes.total++;
     }
@@ -181,11 +231,13 @@ export class FuzzStats {
       this._currentRun.outcomes.firstFailure = result;
     }
 
-    // 5. Result retention policy
+    // Track recent failure summaries for dashboard display
+    if (result.category !== "ok" && result.category !== "skip") {
+      this._recordFailure(result, _fuzzerMode);
+    }
+
+    // Result retention policy
     const retention = this._executionOptions.outputResults;
-    const isInteresting = Boolean(
-      result.interestingReasons && result.interestingReasons.length > 0
-    );
     const isFailure = result.category !== "ok" && result.category !== "skip";
     const shouldRetain =
       retention === "all" ||
@@ -365,18 +417,31 @@ export class FuzzStats {
   /**
    * Retrieves an initialized FuzzTestResults object with default values.
    *
+   * @param options Fuzzing options
+   * @param executionOptions Execution options
+   * @param fnDef Target function definition
+   * @param validators Validator functions
+   * @param transformers Transformer functions
+   * @param userGenerators User generator functions
    * @returns The initialized FuzzTestResults object.
    */
-  protected _getInitializedResults(): FuzzTestResults {
+  public static getInitializedResults(
+    options: FuzzOptions,
+    executionOptions: FuzzExecutionOptions,
+    fnDef: FunctionDef,
+    validators: FunctionRef[],
+    transformers: FunctionRef[] = [],
+    userGenerators: FunctionRef[] = []
+  ): FuzzTestResults {
     return {
       toolVersion: getToolVersion(),
       env: {
-        options: structuredClone(this._options),
-        executionOptions: structuredClone(this._executionOptions),
-        function: this._function,
-        validators: structuredClone(this._validators),
-        transformers: structuredClone(this._transformers),
-        userGenerators: structuredClone(this._userGenerators),
+        options: structuredClone(options),
+        executionOptions: structuredClone(executionOptions),
+        function: fnDef,
+        validators: structuredClone(validators),
+        transformers: structuredClone(transformers),
+        userGenerators: structuredClone(userGenerators),
       },
       stopReason: FuzzStopReason.CRASH,
       stats: {
@@ -424,19 +489,48 @@ export class FuzzStats {
         generators: {
           RandomInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           MutationInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           AiInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
           UserInputGenerator: {
             timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
-            counters: { dupesGenerated: 0, inputsGenerated: 0, dupeTicks: [] },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
+          },
+          SeedInputGenerator: {
+            timers: { gen: 0, run: 0, val: 0, measure: 0, transform: 0 },
+            counters: {
+              dupesGenerated: 0,
+              inputsGenerated: 0,
+              dupeTicks: [],
+              interestingInputs: 0,
+            },
           },
         },
         measures: {},
@@ -446,6 +540,22 @@ export class FuzzStats {
       },
       results: [],
     };
+  } // fn: getInitializedResults
+
+  /**
+   * Retrieves an initialized FuzzTestResults object with default values.
+   *
+   * @returns The initialized FuzzTestResults object.
+   */
+  protected _getInitializedResults(): FuzzTestResults {
+    return FuzzStats.getInitializedResults(
+      this._options,
+      this._executionOptions,
+      this._function,
+      this._validators,
+      this._transformers,
+      this._userGenerators
+    );
   } // fn: _getInitializedResults
 
   /**
@@ -492,4 +602,98 @@ export class FuzzStats {
       },
     };
   } // fn: _getInitializedRunStats
+
+  /**
+   * Records a failure record using result data into the recent failures list.
+   */
+  protected _recordFailure(
+    result: FuzzTestResult,
+    fuzzerMode: "gen" | "shrink"
+  ): void {
+    if (result.category === "failure" && result.harnessErrors.length > 0) {
+      this._nextHarnessErrorId = FuzzStats.recordFailure(
+        result,
+        fuzzerMode,
+        this._validators,
+        this._recentHarnessErrors,
+        this._nextHarnessErrorId
+      );
+    } else {
+      this._nextFailureId = FuzzStats.recordFailure(
+        result,
+        fuzzerMode,
+        this._validators,
+        this._recentFailures,
+        this._nextFailureId
+      );
+    }
+  } // fn: _recordFailure
+
+  /**
+   * Shared static implementation for recording a failure record into a recent failures list.
+   */
+  public static recordFailure(
+    result: FuzzTestResult,
+    fuzzerMode: "gen" | "shrink",
+    validators: FunctionRef[],
+    recentFailures: FailureSummaryItem[],
+    nextFailureId: number
+  ): number {
+    const now = performance.now();
+
+    // In shrink mode, update active failure in place
+    if (fuzzerMode === "shrink" && recentFailures.length > 0) {
+      const activeIdx = recentFailures.length - 1;
+      recentFailures[activeIdx] = {
+        ...recentFailures[activeIdx],
+        result,
+        lastSeenTime: now,
+      };
+      return nextFailureId;
+    }
+
+    // Match against existing failure signatures using pure data
+    const existingIdx = recentFailures.findIndex((f) => {
+      const prev = f.result;
+      return (
+        result.category === prev.category &&
+        result.exceptionMessage === prev.exceptionMessage &&
+        isSameJudgments(result, prev)
+      );
+    });
+
+    if (existingIdx >= 0) {
+      const prev = recentFailures[existingIdx];
+      recentFailures[existingIdx] = {
+        ...prev,
+        count: prev.count + 1,
+        lastSeenTime: now,
+      };
+      return nextFailureId;
+    }
+
+    const failingValidators: string[] = [];
+    if (result.passedValidators) {
+      result.passedValidators.forEach((j, i) => {
+        if (j === "fail" && validators[i]) {
+          failingValidators.push(validators[i].name);
+        }
+      });
+    }
+
+    const item: FailureSummaryItem = {
+      id: nextFailureId,
+      result,
+      failingValidators:
+        failingValidators.length > 0 ? failingValidators : undefined,
+      count: 1,
+      lastSeenTime: now,
+    };
+
+    recentFailures.push(item);
+    if (recentFailures.length > 5) {
+      recentFailures.shift();
+    }
+    return nextFailureId + 1;
+  } // fn: recordFailure
 } // class: FuzzStats

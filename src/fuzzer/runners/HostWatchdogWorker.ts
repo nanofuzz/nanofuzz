@@ -51,15 +51,18 @@ function checkMemoryUsage(): void {
     isChecking = false;
     if (err || !stats) return;
 
+    const memoryMap: Record<number, number> = {};
     for (const [pidStr, stat] of Object.entries(stats)) {
       if (!stat) continue;
       const pid = Number(pidStr);
+      memoryMap[pid] = stat.memory;
       const limit = targets.get(pid);
       if (limit !== undefined && stat.memory > limit) {
         targets.delete(pid);
         parentPort?.postMessage({ event: "exceeded", pid });
       }
     }
+    parentPort?.postMessage({ event: "sample", memory: memoryMap });
   });
 } // fn: checkMemoryUsage
 
@@ -69,7 +72,12 @@ export type WatchdogCommandMessage = {
   maxBytes?: number;
 };
 
-export type WatchdogEventMessage = {
-  event: "exceeded";
-  pid: number;
-};
+export type WatchdogEventMessage =
+  | {
+      event: "exceeded";
+      pid: number;
+    }
+  | {
+      event: "sample";
+      memory: Record<number, number>;
+    };

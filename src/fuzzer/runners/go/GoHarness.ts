@@ -49,9 +49,15 @@ export function buildGoHarness(
     tmpDir ?? path.join(fs.realpathSync(os.tmpdir()), "nanofuzz", "go");
   fs.mkdirSync(baseTmp, { recursive: true });
 
+  const templateHash = crypto
+    .createHash("md5")
+    .update(getHarnessTemplate())
+    .digest("hex")
+    .slice(0, 8);
+
   const hash = crypto
     .createHash("sha256")
-    .update(`${normTarget}:${fnName}`)
+    .update(`${normTarget}:${fnName}:${templateHash}`)
     .digest("hex")
     .slice(0, 16);
   const harnessDir = path.join(baseTmp, `harness-${hash}`);
@@ -576,43 +582,23 @@ function generateGoHarnessSource(
 \t\tif containsValidator(input.Validators, "${v.name}") {
 \t\t\tftr := runtime.FuzzTestResult{
 \t\t\t\tIn: input.Args,
-\t\t\t\tOut: func() any { if len(values) > 0 { return values[0] }; return nil }(),
-\t\t\t\tException: false,
-\t\t\t\tTimeout: false,
+\t\t\t\tOut: func() any { if isTimeout || panicked != nil { return "timeout or exception" }; return singleOut }(),
+\t\t\t\tException: panicked != nil,
+\t\t\t\tTimeout: isTimeout,
 \t\t\t}
-\t\t\tfunc() {
-\t\t\t\tdefer func() {
-\t\t\t\t\tif r := recover(); r != nil {
-\t\t\t\t\t\tif u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
-\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: u.Message}
-\t\t\t\t\t\t} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
-\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: u.Message}
-\t\t\t\t\t\t} else {
-\t\t\t\t\t\t\trStr := fmt.Sprint(r)
-\t\t\t\t\t\t\tlower := strings.ToLower(rStr)
-\t\t\t\t\t\t\tif strings.HasPrefix(lower, "unsatisfied assumption") {
-\t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\t\tprefix := "unsatisfied assumption:"
-\t\t\t\t\t\t\t\tvar msg string
-\t\t\t\t\t\t\t\tif strings.HasPrefix(lower, prefix) {
-\t\t\t\t\t\t\t\t\tmsg = strings.TrimSpace(rStr[len(prefix):])
-\t\t\t\t\t\t\t\t} else {
-\t\t\t\t\t\t\t\t\tmsg = rStr
-\t\t\t\t\t\t\t\t}
-\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: msg}
-\t\t\t\t\t\t\t} else {
-\t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: rStr}
-\t\t\t\t\t\t\t}
-\t\t\t\t\t\t}
-\t\t\t\t\t}
-\t\t\t\t}()
-\t\t\t\tvRes := ${v.name}(ftr)
-\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: vRes}
-\t\t\t}()
+\t\t\tvOut, vTimeout, vSkip, vSkipMsg, vPanicked := invokeWithTimeout(input.Timeout, func() any {
+\t\t\t\treturn ${v.name}(ftr)
+\t\t\t})
+\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\tif vTimeout {
+\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "timeout"}
+\t\t\t} else if vSkip {
+\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: vSkipMsg}
+\t\t\t} else if vPanicked != nil {
+\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: fmt.Sprint(vPanicked)}
+\t\t\t} else {
+\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: vOut}
+\t\t\t}
 \t\t}`);
   }
 
@@ -624,10 +610,7 @@ function generateGoHarnessSource(
     .join("\n");
 
   let rendered = template
-    .replaceAll(
-      "/* __NANOFUZZ_IMPORTS__ */",
-      hasPrng ? '\t"math/rand"\n\t"time"\n' : ""
-    )
+    .replaceAll("/* __NANOFUZZ_IMPORTS__ */", hasPrng ? '\t"math/rand"\n' : "")
     .replaceAll("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replaceAll("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
     .replaceAll("/* __NANOFUZZ_VALIDATORS__ */", validatorBlocks.join("\n"))
