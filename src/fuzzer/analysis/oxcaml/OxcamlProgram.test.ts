@@ -359,9 +359,10 @@ and unsupported_fn (cb : int -> int) : int =
 
     const unsupp = program.functionsNotSupported["unsupported_fn"];
     expect(unsupp).toBeDefined();
-    expect(unsupp.function.startOffset).toBeGreaterThan(0);
+    expect(unsupp.function).toBeDefined();
+    expect(unsupp.function!.startOffset).toBeGreaterThan(0);
     expect(
-      src.slice(unsupp.function.startOffset, unsupp.function.startOffset + 3)
+      src.slice(unsupp.function!.startOffset, unsupp.function!.startOffset + 3)
     ).toBe("and");
   });
 
