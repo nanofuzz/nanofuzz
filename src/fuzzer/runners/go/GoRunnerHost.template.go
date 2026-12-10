@@ -125,93 +125,47 @@ func main() {
 		/* __NANOFUZZ_ARG_CONVERSIONS__ */
 
 		var results []RunnerResultItemPayload
-		var values []any
-		var panicked any
-		var isSkip bool
-		var skipMsg string
-
 		startRun := time.Now()
 
-		runDone := make(chan struct{})
-		go func() {
-			defer close(runDone)
-			defer func() {
-				if r := recover(); r != nil {
-					if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
-						isSkip = true
-						skipMsg = u.Message
-					} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
-						isSkip = true
-						skipMsg = u.Message
-					} else {
-						rStr := fmt.Sprint(r)
-						lower := strings.ToLower(rStr)
-						if strings.HasPrefix(lower, "unsatisfied assumption") {
-							isSkip = true
-							prefix := "unsatisfied assumption:"
-							if strings.HasPrefix(lower, prefix) {
-								skipMsg = strings.TrimSpace(rStr[len(prefix):])
-							} else {
-								skipMsg = rStr
-							}
-						} else {
-							panicked = r
-						}
-					}
-				}
-			}()
+		reps := input.Repetitions
+		if reps < 1 {
+			reps = 1
+		}
 
-			reps := input.Repetitions
-			if reps < 1 {
-				reps = 1
-			}
-
-			if reps > 1 {
-				for _r := 0; _r < reps; _r++ {
+		if reps > 1 {
+			for _r := 0; _r < reps; _r++ {
+				singleOut, isTimeout, isSkip, skipMsg, panicked := invokeWithTimeout(input.Timeout, func() any {
 					var singleOut any
 					/* __NANOFUZZ_FN_CALL__ */
+					return singleOut
+				})
+				if isTimeout {
+					results = append(results, RunnerResultItemPayload{
+						Tag: "timeout",
+					})
+				} else if isSkip {
+					results = append(results, RunnerResultItemPayload{
+						Tag:     "skip",
+						Message: skipMsg,
+					})
+				} else if panicked != nil {
+					results = append(results, RunnerResultItemPayload{
+						Tag:     "error",
+						Name:    "Panic",
+						Message: fmt.Sprint(panicked),
+						Source:  "put",
+					})
+				} else {
 					results = append(results, RunnerResultItemPayload{
 						Tag:   "value",
 						Value: singleOut,
 					})
 				}
-			} else {
-				var singleOut any
-				/* __NANOFUZZ_FN_CALL__ */
-				values = append(values, singleOut)
 			}
-		}()
 
-		var isTimeout bool
-		if input.Timeout > 0 {
-			select {
-			case <-runDone:
-			case <-time.After(time.Duration(input.Timeout) * time.Millisecond):
-				isTimeout = true
-			}
-		} else {
-			<-runDone
-		}
+			covData := coverage.TakeMultiHits(MANIFEST)
+			runTime := float64(time.Since(startRun).Microseconds()) / 1000.0
 
-		covData := coverage.TakeMultiHits(MANIFEST)
-		runTime := float64(time.Since(startRun).Microseconds()) / 1000.0
-
-		if isTimeout {
-			resp := RunnerResultPayload{
-				Results: []RunnerResultItemPayload{
-					{
-						Tag:          "timeout",
-						CoverageData: covData,
-					},
-				},
-				Seq:     input.Seq,
-				RunTime: runTime,
-			}
-			_ = writeMsg(resp)
-			continue
-		}
-
-		if input.Repetitions > 1 {
 			if len(results) > 0 {
 				results[0].CoverageData = covData
 			}
@@ -223,6 +177,15 @@ func main() {
 			_ = writeMsg(resp)
 			continue
 		}
+
+		singleOut, isTimeout, isSkip, skipMsg, panicked := invokeWithTimeout(input.Timeout, func() any {
+			var singleOut any
+			/* __NANOFUZZ_FN_CALL__ */
+			return singleOut
+		})
+
+		covData := coverage.TakeMultiHits(MANIFEST)
+		runTime := float64(time.Since(startRun).Microseconds()) / 1000.0
 
 		if isSkip {
 			resp := RunnerResultPayload{
@@ -240,44 +203,109 @@ func main() {
 			continue
 		}
 
-		if panicked != nil {
-			resp := RunnerResultPayload{
-				Results: []RunnerResultItemPayload{
-					{
-						Tag:          "error",
-						Name:         "Panic",
-						Message:      fmt.Sprint(panicked),
-						Source:       "put",
-						CoverageData: covData,
-					},
-				},
-				Seq:     input.Seq,
-				RunTime: runTime,
-			}
-			_ = writeMsg(resp)
-			continue
-		}
-
 		var validatorsRes map[string]ValidatorResult
 		/* __NANOFUZZ_VALIDATORS__ */
 
 		runTime = float64(time.Since(startRun).Microseconds()) / 1000.0
-		var singleVal any
-		if len(values) > 0 {
-			singleVal = values[0]
+		var mainItem RunnerResultItemPayload
+		if isTimeout {
+			mainItem = RunnerResultItemPayload{
+				Tag:          "timeout",
+				Validators:   validatorsRes,
+				CoverageData: covData,
+			}
+		} else if panicked != nil {
+			mainItem = RunnerResultItemPayload{
+				Tag:          "error",
+				Name:         "Panic",
+				Message:      fmt.Sprint(panicked),
+				Source:       "put",
+				Validators:   validatorsRes,
+				CoverageData: covData,
+			}
+		} else {
+			mainItem = RunnerResultItemPayload{
+				Tag:          "value",
+				Value:        singleOut,
+				Validators:   validatorsRes,
+				CoverageData: covData,
+			}
 		}
 		resp := RunnerResultPayload{
-			Results: []RunnerResultItemPayload{
-				{
-					Tag:          "value",
-					Value:        singleVal,
-					Validators:   validatorsRes,
-					CoverageData: covData,
-				},
-			},
+			Results: []RunnerResultItemPayload{mainItem},
 			Seq:     input.Seq,
 			RunTime: runTime,
 		}
 		_ = writeMsg(resp)
 	}
+}
+
+func invokeWithTimeout(timeoutMs int64, fn func() any) (val any, isTimeout bool, isSkip bool, skipMsg string, panicked any) {
+	if timeoutMs <= 0 {
+		defer func() {
+			if r := recover(); r != nil {
+				if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
+					isSkip = true
+					skipMsg = u.Message
+				} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
+					isSkip = true
+					skipMsg = u.Message
+				} else {
+					rStr := fmt.Sprint(r)
+					lower := strings.ToLower(rStr)
+					if strings.HasPrefix(lower, "unsatisfied assumption") {
+						isSkip = true
+						prefix := "unsatisfied assumption:"
+						if strings.HasPrefix(lower, prefix) {
+							skipMsg = strings.TrimSpace(rStr[len(prefix):])
+						} else {
+							skipMsg = rStr
+						}
+					} else {
+						panicked = r
+					}
+				}
+			}
+		}()
+		val = fn()
+		return
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
+					isSkip = true
+					skipMsg = u.Message
+				} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
+					isSkip = true
+					skipMsg = u.Message
+				} else {
+					rStr := fmt.Sprint(r)
+					lower := strings.ToLower(rStr)
+					if strings.HasPrefix(lower, "unsatisfied assumption") {
+						isSkip = true
+						prefix := "unsatisfied assumption:"
+						if strings.HasPrefix(lower, prefix) {
+							skipMsg = strings.TrimSpace(rStr[len(prefix):])
+						} else {
+							skipMsg = rStr
+						}
+					} else {
+						panicked = r
+					}
+				}
+			}
+		}()
+		val = fn()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Duration(timeoutMs) * time.Millisecond):
+		isTimeout = true
+	}
+	return
 }

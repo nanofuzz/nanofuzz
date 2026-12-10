@@ -173,6 +173,47 @@ let doubleValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
   });
 
   (process.platform === "win32" ? xit : it)(
+    "handles hanging property validator with in-host timeout without restarting process",
+    async () => {
+      const mlPath = path.join(tempDir, "hanging_validator_test.ml");
+      fs.writeFileSync(
+        mlPath,
+        `let add_one (x : int) : int =
+  x + 1
+
+let hangingValidator (_result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  let rec loop () = loop () in loop ()
+`
+      );
+
+      const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+      const fnDef = program.functionsExported["add_one"];
+      const validatorDef = program.functionsExported["hangingValidator"];
+      expect(validatorDef).toBeDefined();
+
+      const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new OxcamlRunner(mlPath, "add_one", env);
+      await runner.onRunStart();
+
+      const initialPid = runner.pid;
+      const res = await runner.run([7], 100, ["hangingValidator"]);
+      expect(res.results[0].tag).toBe("value");
+      if (res.results[0].tag === "value") {
+        expect(res.results[0].value).toBe(8);
+        expect(res.results[0].validators).toBeDefined();
+        expect(res.results[0].validators!["hangingValidator"]).toEqual({
+          tag: "timeout",
+        });
+      }
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
+
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
     "handles timeouts and recovers cleanly on subsequent calls",
     async () => {
       const mlPath = path.join(tempDir, "timeout_test.ml");

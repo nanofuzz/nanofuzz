@@ -225,11 +225,16 @@ export function buildRustHarness(
     ? (RustCompiler.getRustcVersion(rustcBin) ?? "")
     : "";
 
-  // Compute a deterministic cache key including all project and external files, compiler version, and sanitizer
+  // Compute a deterministic cache key including all project and external files, compiler version, template, and sanitizer
+  const templateHash = crypto
+    .createHash("md5")
+    .update(getHarnessTemplate())
+    .digest("hex")
+    .substring(0, 8);
   const cacheHash = crypto
     .createHash("md5")
     .update(
-      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${rustcVer}:${sanitizerAdapter.id}`
+      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${templateHash}:${rustcVer}:${sanitizerAdapter.id}`
     )
     .digest("hex")
     .substring(0, 16);
@@ -683,27 +688,27 @@ function generateHarnessSource(
                     let ftr = nanofuzz_runtime::FuzzTestResult::new(
                         input.args.clone(),
                         values.get(0).cloned().unwrap_or(serde_json::Value::Null),
-                        false,
-                        false,
+                        is_exception,
+                        is_timeout,
                     );
-                    let v_res = catch_unwind(AssertUnwindSafe(|| {
+                    let (v_outcome, v_cov) = invoke_with_timeout(move || {
                         target::${v.name}(&ftr)
-                    }));
-                    match v_res {
-                        Ok(v_out) => {
+                    }, timeout_ms);
+                    total_cov = merge_coverage(total_cov, v_cov);
+                    match v_outcome {
+                        CallOutcome::Value(v_out) => {
                             let json_out = serde_json::to_value(&v_out)
                                 .unwrap_or_else(|_| serde_json::json!(format!("{:?}", v_out)));
                             vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: json_out });
                         }
-                        Err(e) => {
-                            if let Some(assump) = e.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>() {
-                                vm.insert("${v.name}".to_string(), ValidatorResult::Skip { message: assump.message.clone() });
-                            } else {
-                                let msg = e.downcast_ref::<String>().cloned()
-                                    .or_else(|| e.downcast_ref::<&'static str>().map(|s| s.to_string()))
-                                    .unwrap_or_else(|| "validator panic".to_string());
-                                vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
-                            }
+                        CallOutcome::Timeout => {
+                            vm.insert("${v.name}".to_string(), ValidatorResult::Timeout);
+                        }
+                        CallOutcome::Skip(msg) => {
+                            vm.insert("${v.name}".to_string(), ValidatorResult::Skip { message: msg });
+                        }
+                        CallOutcome::Error { message, .. } => {
+                            vm.insert("${v.name}".to_string(), ValidatorResult::Error { message });
                         }
                     }
                 }`);
@@ -713,8 +718,8 @@ function generateHarnessSource(
     validatorBlocks.length > 0
       ? `                let mut vm = HashMap::new();
 ${validatorBlocks.join("\n")}
-                let validators_res = if vm.is_empty() { None } else { Some(vm) };`
-      : `                let validators_res = None;`;
+                let validators_res: Option<HashMap<String, ValidatorResult>> = if vm.is_empty() { None } else { Some(vm) };`
+      : `                let validators_res: Option<HashMap<String, ValidatorResult>> = None;`;
 
   const template = getHarnessTemplate();
   const staticCovPayload = JSON.stringify(staticCovMap ?? {});

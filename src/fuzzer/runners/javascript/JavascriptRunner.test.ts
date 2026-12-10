@@ -1439,6 +1439,103 @@ module.exports = { asyncHang };
     }
   });
 
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-reps-timeout-js-")
+    );
+    const jsPath = path.join(tmpDir, "repsTimeoutModule.js");
+    const jsCode = `
+function slowOrFast(hang, a) {
+  if (hang) {
+    while (true) {}
+  }
+  const start = Date.now();
+  while (Date.now() - start < 15) {}
+  return a + 1;
+}
+module.exports = { slowOrFast };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "slowOrFast");
+      await runner.onRunStart();
+      const initialPid = runner.pid;
+
+      // 3 repetitions, each sleeps 15ms (~45ms total). With timeout=40ms per rep, none should time out because each 15ms < 40ms!
+      const res = await runner.run([false, 10], 40, [], undefined, 3);
+      expect(res.results.length).toBe(3);
+      for (const item of res.results) {
+        expect(item.tag).toBe("value");
+        if (item.tag === "value") {
+          expect(item.value).toBe(11);
+        }
+      }
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles hanging property validator with in-host timeout without restarting process", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-val-timeout-js-")
+    );
+    const jsPath = path.join(tmpDir, "valTimeoutModule.js");
+    const jsCode = `
+function addOne(n) {
+  return n + 1;
+}
+function hangingValidator(r) {
+  while (true) {}
+}
+module.exports = { addOne, hangingValidator };
+`;
+    fs.writeFileSync(jsPath, jsCode);
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "addOne");
+      await runner.onRunStart();
+      const initialPid = runner.pid;
+
+      const res = await runner.run([5], 100, ["hangingValidator"]);
+      expect(res.results[0].tag).toBe("value");
+      if (res.results[0].tag === "value") {
+        expect(res.results[0].value).toBe(6);
+      }
+      expect(res.results[0].validators?.["hangingValidator"]).toEqual({
+        tag: "timeout",
+      });
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   it("provenance environment: propagates extra env variables into javascript host environment", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-prov-js-"));
     const jsPath = path.join(tmpDir, "provModule.js");

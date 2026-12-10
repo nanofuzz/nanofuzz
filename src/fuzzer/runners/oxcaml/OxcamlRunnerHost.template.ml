@@ -220,35 +220,52 @@ let () =
           send_msgpck stdout resp;
           loop ()
         | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
-          let () =
+          let run_with_timeout fn =
             if timeout_ms > 0 && not Sys.win32 then begin
               Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Put_timeout));
               ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = (float_of_int timeout_ms) /. 1000.0 })
-            end
+            end;
+            let res =
+              try
+                let r = fn () in
+                if timeout_ms > 0 && not Sys.win32 then
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                r
+              with
+              | Put_timeout ->
+                if not Sys.win32 then
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                Error `Timeout
+              | Unsatisfied_assumption skip_msg ->
+                if timeout_ms > 0 && not Sys.win32 then
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                Error (`Skip skip_msg)
+              | exn ->
+                if timeout_ms > 0 && not Sys.win32 then
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                let bt = Printexc.get_backtrace () in
+                Error (`Exn (Printexc.to_string exn, bt))
+            in
+            res
           in
 
           let call_res =
-            try
-              let r =
-                /* __NANOFUZZ_FN_CALL__ */
-              in
-              if timeout_ms > 0 && not Sys.win32 then
-                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-              r
-            with
-            | Put_timeout ->
-              if not Sys.win32 then
-                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-              Error `Timeout
-            | Unsatisfied_assumption skip_msg ->
-              if timeout_ms > 0 && not Sys.win32 then
-                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-              Error (`Skip skip_msg)
-            | exn ->
-              if timeout_ms > 0 && not Sys.win32 then
-                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-              let bt = Printexc.get_backtrace () in
-              Error (`Exn (Printexc.to_string exn, bt))
+            run_with_timeout (fun () ->
+              /* __NANOFUZZ_FN_CALL__ */
+            )
+          in
+
+          let val_results = ref [] in
+          let () =
+            match call_res with
+            | Error (`Skip _) -> ()
+            | _ ->
+              /* __NANOFUZZ_VALIDATORS__ */
+              ()
+          in
+          let val_assoc =
+            if !val_results = [] then []
+            else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
           in
 
           let run_time = (Unix.gettimeofday () -. start_run) *. 1000.0 in
@@ -258,10 +275,10 @@ let () =
             | Error `Timeout ->
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
+                  Msgpck.Map ([
                     (Msgpck.String "tag", Msgpck.String "timeout");
                     (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
+                  ] @ val_assoc)
                 ]);
                 (Msgpck.String "seq", Msgpck.Int seq);
                 (Msgpck.String "runTime", Msgpck.Float run_time);
@@ -281,25 +298,19 @@ let () =
             | Error (`Exn (exn_msg, bt)) ->
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
+                  Msgpck.Map ([
                     (Msgpck.String "tag", Msgpck.String "error");
                     (Msgpck.String "name", Msgpck.String "Exception");
                     (Msgpck.String "message", Msgpck.String exn_msg);
                     (Msgpck.String "stack", Msgpck.String bt);
                     (Msgpck.String "source", Msgpck.String "put");
                     (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
+                  ] @ val_assoc)
                 ]);
                 (Msgpck.String "seq", Msgpck.Int seq);
                 (Msgpck.String "runTime", Msgpck.Float run_time);
               ]
             | Ok out_msgpck ->
-              let val_results = ref [] in
-              /* __NANOFUZZ_VALIDATORS__ */
-              let val_assoc =
-                if !val_results = [] then []
-                else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
-              in
               let items =
                 match out_msgpck with
                 | Msgpck.List l ->

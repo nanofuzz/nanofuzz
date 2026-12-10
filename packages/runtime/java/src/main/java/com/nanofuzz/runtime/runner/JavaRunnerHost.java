@@ -444,7 +444,7 @@ public class JavaRunnerHost {
         FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
             "timeout".equals(item.get("tag")));
         for (String vName : validators) {
-          valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
+          valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj, timeout));
         }
       }
       item.put("validators", valMap);
@@ -529,7 +529,8 @@ public class JavaRunnerHost {
       Class<?> targetClass,
       Object targetInstance,
       String validatorName,
-      FuzzTestResult resultObj) {
+      FuzzTestResult resultObj,
+      long timeout) {
     Map<String, Object> vRes = new LinkedHashMap<>();
     Method vm = findValidatorMethod(targetClass, validatorName);
     if (vm == null) {
@@ -541,7 +542,9 @@ public class JavaRunnerHost {
     try {
       vm.setAccessible(true);
       Object inst = Modifier.isStatic(vm.getModifiers()) ? null : targetInstance;
-      Object res = vm.invoke(inst, resultObj);
+      Callable<Object> vTask = () -> vm.invoke(inst, resultObj);
+      Future<Object> vFut = executor.submit(vTask);
+      Object res = timeout > 0 ? vFut.get(timeout, TimeUnit.MILLISECONDS) : vFut.get();
       if (res instanceof ValidatorResult vr) {
         vRes.put("tag", "value");
         vRes.put("value", vr.asStr());
@@ -555,8 +558,15 @@ public class JavaRunnerHost {
         vRes.put("tag", "value");
         vRes.put("value", "unknown");
       }
+    } catch (TimeoutException te) {
+      executor.shutdownNow();
+      executor = createExecutor();
+      vRes.put("tag", "timeout");
     } catch (Throwable t) {
-      Throwable cause = t instanceof InvocationTargetException ite && ite.getCause() != null ? ite.getCause() : t;
+      Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
+      if (cause instanceof InvocationTargetException ite && ite.getCause() != null) {
+        cause = ite.getCause();
+      }
       if (cause instanceof UnsatisfiedAssumptionException uae) {
         vRes.put("tag", "skip");
         vRes.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");

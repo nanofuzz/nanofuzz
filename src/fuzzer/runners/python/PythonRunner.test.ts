@@ -972,6 +972,125 @@ def loop_timeout(n: int) -> int:
     }
   });
 
+  it("handles hanging property validator with in-host timeout without restarting process", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-val-timeout-");
+    const pyPath = path.join(tmpDir, "val_timeout_test.py");
+    const pyCode = `
+def add_one(n: int) -> int:
+    return n + 1
+
+def add_oneValidator(r) -> str:
+    while True:
+        pass
+    return "pass"
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def add_one(n: int) -> int:
+    pass
+
+def add_oneValidator(r) -> str:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["add_one"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "add_one", env);
+      await runner.onRunStart();
+
+      const initialPid = runner.pid;
+      const res = await runner.run([5], 100, ["add_oneValidator"]);
+      expect(res.results[0].tag).toBe("value");
+      if (res.results[0].tag === "value") {
+        expect(res.results[0].value).toBe(6);
+      }
+      expect(res.results[0].validators?.["add_oneValidator"]).toEqual({
+        tag: "timeout",
+      });
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-reps-timeout-");
+    const pyPath = path.join(tmpDir, "reps_timeout_test.py");
+    const pyCode = `
+import time
+
+def slow_or_fast(hang: bool, a: int) -> int:
+    if hang:
+        while True:
+            pass
+    time.sleep(0.015)
+    return a + 1
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def slow_or_fast(hang: bool, a: int) -> int:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["slow_or_fast"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "slow_or_fast", env);
+      await runner.onRunStart();
+
+      const initialPid = runner.pid;
+      // 3 repetitions, each sleeps 15ms (~45ms total). With timeout=40ms per rep, none should time out because each 15ms < 40ms!
+      const res = await runner.run([false, 10], 40, [], undefined, 3);
+      expect(res.results.length).toBe(3);
+      for (const item of res.results) {
+        expect(item.tag).toBe("value");
+        if (item.tag === "value") {
+          expect(item.value).toBe(11);
+        }
+      }
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
   (process.platform === "win32" ? xit : it)(
     "kills PythonRunnerHost when memory usage exceeds configured limit",
     async () => {
@@ -2262,7 +2381,8 @@ def read_provenance() -> str:
  */
 function createFuzzEnv(
   fnDef: FunctionDef,
-  optionsOverrides?: Partial<FuzzEnv["options"]>
+  optionsOverrides?: Partial<FuzzEnv["options"]>,
+  validators: FuzzEnv["validators"] = []
 ): FuzzEnv {
   return {
     function: fnDef,
@@ -2290,7 +2410,7 @@ function createFuzzEnv(
       ...optionsOverrides,
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };

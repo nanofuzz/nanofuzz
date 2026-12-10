@@ -855,7 +855,10 @@ function generateHarnessSource(
   const retType = retArg ? OxcamlProgram.getTypeAnnotation(retArg) : "int";
   const serExpr = isGenerator
     ? (() => {
-        const targetFn = CompanionManager.getUserGeneratorTarget(fnName, "oxcaml");
+        const targetFn = CompanionManager.getUserGeneratorTarget(
+          fnName,
+          "oxcaml"
+        );
         const genTargetDef =
           env?.function?.getName() === targetFn
             ? env?.function
@@ -944,26 +947,30 @@ function generateHarnessSource(
     validatorLines.push(
       `if List.mem "${v.name}" validators then begin
         let first_out =
-          match out_msgpck with
-          | Msgpck.List (h :: _) -> h
-          | _ -> out_msgpck
+          match call_res with
+          | Ok (Msgpck.List (h :: _)) -> h
+          | Ok single -> single
+          | _ -> Msgpck.String "timeout or exception"
         in
+        let is_exn = match call_res with Error (\`Exn _) -> true | _ -> false in
+        let is_to = match call_res with Error \`Timeout -> true | _ -> false in
         let ftr = Nanofuzz_runtime.make_fuzz_test_result
           ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
           ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
-          ~exception_:false
-          ~timeout:false
+          ~exception_:is_exn
+          ~timeout:is_to
         in
         let vr =
-          try
-            let res = Target_module.${v.name} ftr in
+          match run_with_timeout (fun () -> Ok (Target_module.${v.name} ftr)) with
+          | Ok res ->
             let res_str = ${convertRes} in
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.String res_str)]
-          with
-          | Unsatisfied_assumption msg ->
+          | Error \`Timeout ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "timeout")]
+          | Error (\`Skip msg) ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
-          | exn ->
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
+          | Error (\`Exn (msg, _)) ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String msg)]
         in
         val_results := (Msgpck.String "${v.name}", vr) :: !val_results
       end;`
