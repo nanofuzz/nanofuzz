@@ -523,7 +523,7 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     const rsPath = path.join(tempDir, "assert_validator_test.rs");
     fs.writeFileSync(
       rsPath,
-      `use nanofuzz_runtime::FuzzTestResult;
+      `use nanofuzz_runtime::{FuzzTestResult, assert};
 
 pub fn identity(x: i32) -> i32 {
     x

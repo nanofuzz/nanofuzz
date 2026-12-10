@@ -833,5 +833,32 @@ describe("fuzzer: typescript targets", () => {
         expect(r.category).toBe("badValue");
       });
     });
+
+    it("TypeScript E2E property validator assertion failure captures assertion message in passedValidators tuple", async () => {
+      const results: FuzzTestResult[] = [];
+      const fuzzResult = await FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures.ts",
+        "testAssertionFailureTarget",
+        {
+          ...intOptions,
+          useProperty: true,
+          maxTests: 5,
+        },
+        { engine }
+      ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+      expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+      expect(results.length).toBeGreaterThan(0);
+      const failingResult = results.find(
+        (r) => typeof r.input[0].value === "number" && r.input[0].value >= 10
+      );
+      if (failingResult) {
+        expect(failingResult.passedValidator).toBe("fail");
+        expect(failingResult.passedValidators.length).toBe(1);
+        const [judgment, message] = failingResult.passedValidators[0];
+        expect(judgment).toBe("fail");
+        expect(message).toContain("out must be less than 10");
+      }
+    });
   });
 });

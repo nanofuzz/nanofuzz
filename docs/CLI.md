@@ -329,6 +329,7 @@ def divide_validator(r: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:
 
 <!-- prettier-ignore -->
 ```java
+import com.nanofuzz.runtime.Assert;
 import com.nanofuzz.runtime.FuzzTestResult;
 import com.nanofuzz.runtime.ValidatorResult;
 
@@ -343,14 +344,14 @@ public class MathUtil {
         int b = r.getIn(1);
 
         if (r.isException()) {
-            assert b == 0 : "Exception thrown when divisor was non-zero";
-            assert "IllegalArgumentException".equals(r.getExceptionDetails().getName());
+            Assert.that(b == 0, "Exception thrown when divisor was non-zero");
+            Assert.that("java.lang.IllegalArgumentException".equals(r.getExceptionDetails().getName()), "Expected IllegalArgumentException");
             return ValidatorResult.PASS;
         }
 
         int a = r.getIn(0);
         int out = r.getOut();
-        assert out * b <= a : "Multiplication check failed";
+        Assert.that(out * b <= a, "Multiplication check failed");
         return ValidatorResult.PASS;
     }
 }
