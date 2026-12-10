@@ -1,6 +1,10 @@
 import { FuzzBusyStatusMessage } from "../../fuzzer/Types";
 import { DashboardCard } from "./DashboardCard";
-import { renderBoxBottom, renderBoxBottomWithDivider } from "./CliRenderers";
+import {
+  padEndVisible,
+  renderBoxBottom,
+  renderBoxBottomWithDivider,
+} from "./CliRenderers";
 import { ConsoleIsolator } from "../ConsoleIsolator";
 
 /**
@@ -76,7 +80,11 @@ export class CliDashboard {
    */
   public update(msg: FuzzBusyStatusMessage): void {
     for (const card of this._cards) {
-      card.update(msg);
+      try {
+        card.update(msg);
+      } catch {
+        // Isolate update errors per-card so fuzzer never crashes
+      }
     }
   } // fn: update
 
@@ -92,11 +100,29 @@ export class CliDashboard {
         : 80;
 
     const allLines: string[] = [];
-    const activeCards = this._cards.filter((c) => c.isAvailable());
+    const activeCards = this._cards.filter((c) => {
+      try {
+        return c.isAvailable();
+      } catch {
+        return false;
+      }
+    });
 
     for (const card of activeCards) {
-      const cardLines = card.render(width);
-      allLines.push(...cardLines);
+      try {
+        const cardLines = card.render(width);
+        allLines.push(...cardLines);
+      } catch (err: unknown) {
+        const errName = err instanceof Error ? err.name : "Error";
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const innerWidth = Math.max(0, width - 2);
+        allLines.push(
+          `├─ ${card.id} ${"─".repeat(Math.max(0, innerWidth - card.id.length - 4))}┤`
+        );
+        allLines.push(
+          `│ ${padEndVisible(`[${errName}: ${errMsg}]`, innerWidth - 2)} │`
+        );
+      }
     }
 
     if (activeCards.length === 1 && activeCards[0].id === "header") {

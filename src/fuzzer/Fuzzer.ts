@@ -29,6 +29,7 @@ import {
   FuzzTestResults,
   FuzzTestStats,
   CurrentRunStats,
+  FailureSummaryItem,
 } from "./Types";
 import { MeasureFactory } from "./measures/MeasureFactory";
 import { CoverageMeasure } from "./measures/CoverageMeasure";
@@ -86,6 +87,8 @@ export class Tester {
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
   protected _savedGeneratorOptions?: FuzzOptions["generators"];
+  protected _recentFailures: FailureSummaryItem[] = [];
+  protected _nextFailureId = 1;
   protected getFuzzerFocus(): FuzzerFocus {
     return this._fuzzerFocus;
   }
@@ -978,7 +981,7 @@ export class Tester {
             userGenRunner,
             transformRunner
           ),
-          recentFailures: [],
+          recentFailures: [...this._recentFailures],
         });
 
         const provenance =
@@ -1299,6 +1302,11 @@ export class Tester {
             break;
         }
 
+        // Track recent failure summaries for dashboard display
+        if (result.category !== "ok" && result.category !== "skip") {
+          this._recordFailureSummary(result);
+        }
+
         // Take measurements for this test run
         {
           const startMeasureTime = performance.now(); // start timer
@@ -1372,6 +1380,22 @@ export class Tester {
       }
     }
   } // fn: _run
+
+  /**
+   * Records a failure summary into the bounded recent failures ring buffer.
+   */
+  protected _recordFailureSummary(result: FuzzTestResult): void {
+    const nextId = FuzzStats.recordFailureSummary(
+      result,
+      result.inputGenerated,
+      this._fuzzerFocus.mode,
+      this._function,
+      this._validators,
+      this._recentFailures,
+      this._nextFailureId
+    );
+    this._nextFailureId = nextId;
+  } // fn: _recordFailureSummary
 
   /**
    * Returns diagnostic messages from the composite input generator.

@@ -181,6 +181,8 @@ export class GeneratorUtilizationCard implements DashboardCard {
       const execd = Math.max(0, totals.gen - totals.dupe);
       const execdPct =
         totals.gen > 0 ? Math.round((execd / totals.gen) * 100) : 100;
+      const dupePct =
+        totals.gen > 0 ? Math.round((totals.dupe / totals.gen) * 100) : 0;
 
       const avg = totals.gen > 0 ? totals.timeMs / totals.gen : 0;
       let avgMsPerInput: string;
@@ -199,6 +201,7 @@ export class GeneratorUtilizationCard implements DashboardCard {
         sharePct,
         shareRatio,
         execdPct,
+        dupePct,
         interesting: totalInteresting,
         avgMsPerInput,
         isEnabled,
@@ -270,10 +273,11 @@ export function renderGeneratorUtilizationCardLines(
     const bar = renderBar(item.shareRatio, barWidth, item.isExhausted);
 
     const execdStr = `exec'd: ${`${item.execdPct}%`.padStart(4, " ")}`;
+    const dupeStr = `dupe: ${`${item.dupePct}%`.padStart(3, " ")}`;
     const interestingStr = `interesting: ${String(item.interesting).padStart(3, " ")}`;
     const avgStr = item.avgMsPerInput.padStart(15, " ");
 
-    const details = `${execdStr} | ${interestingStr} | ${avgStr}`;
+    const details = `${execdStr} | ${dupeStr} | ${interestingStr} | ${avgStr}`;
 
     const rowContent = `• ${labelPad}: ${pctStr} ${bar} ${details}`;
     lines.push(
@@ -293,6 +297,7 @@ export type GeneratorUtilizationLine = {
   sharePct: number;
   shareRatio: number;
   execdPct: number;
+  dupePct: number;
   interesting: number;
   avgMsPerInput: string;
   isEnabled: boolean;

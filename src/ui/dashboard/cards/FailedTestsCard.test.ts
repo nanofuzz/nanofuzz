@@ -15,7 +15,7 @@ describe("FailedTestsCard", () => {
 
     const lines = card.render(80);
     expect(lines.length).toBe(2);
-    expect(lines[0]).toContain("├─ Failures");
+    expect(lines[0]).toContain("├─ Unique Test Failures (0 detected)");
     expect(lines[1]).toContain("0 failures");
   });
 
@@ -28,18 +28,22 @@ describe("FailedTestsCard", () => {
         tick: 12,
         generator: "Mutation",
         category: "badValue",
-        inputs: 'fuzz_parse("{\\"a\\": [null, NaN]}")',
-        errorMessage: "Property 'valid_json' failed: Unexpected token",
+        inputs: '("{\\"a\\": [null, NaN]}")',
+        errorMessage: "Failed by property: valid_json",
         shrinkStep: 0,
+        count: 1,
+        lastSeenTime: 1000,
       },
       {
         id: 2,
         tick: 45,
         generator: "AI",
         category: "exception",
-        inputs: 'fuzz_parse("def foo():\\n    return 1/0")',
+        inputs: '("def foo():\\n    return 1/0")',
         errorMessage: "ZeroDivisionError: division by zero",
         shrinkStep: 0,
+        count: 3,
+        lastSeenTime: 1000,
       },
     ];
 
@@ -97,18 +101,15 @@ describe("FailedTestsCard", () => {
     expect(model.recentFailures.length).toBe(2);
 
     const lines = card.render(80);
-    expect(lines[0]).toContain("Failures (2 detected)");
-    expect(lines[1]).toContain("GEN");
-    expect(lines[1]).toContain("CATEGORY");
-    expect(lines[1]).toContain("INPUT / ERROR");
+    expect(lines[0]).toContain("Unique Test Failures (2 detected)");
+    expect(lines[1]).toContain("#");
+    expect(lines[1]).toContain("Input / Error");
 
     const fullRender = lines.join("\n");
-    expect(fullRender).toContain("Mutation");
-    expect(fullRender).toContain("badValue");
-    expect(fullRender).toContain("Property 'valid_json' failed");
-    expect(fullRender).toContain("AI");
-    expect(fullRender).toContain("exception");
-    expect(fullRender).toContain("ZeroDivisionError");
+    expect(fullRender).toContain("#1");
+    expect(fullRender).toContain("#2");
+    expect(fullRender).toContain("Failed by property: valid_json");
+    expect(fullRender).toContain("ZeroDivisionError: division by zero");
   });
 
   it("renders active shrinking annotations when shrinkStep > 0", () => {
@@ -118,9 +119,11 @@ describe("FailedTestsCard", () => {
         tick: 80,
         generator: "Random",
         category: "exception",
-        inputs: 'fuzz_parse("x" * 4096)',
+        inputs: '("x" * 4096)',
         errorMessage: "RecursionError: maximum recursion depth exceeded",
         shrinkStep: 14,
+        count: 1,
+        lastSeenTime: performance.now(),
       },
     ];
 
@@ -132,7 +135,6 @@ describe("FailedTestsCard", () => {
     const lines = renderFailedTestsCardLines(model, 90);
     const fullRender = lines.join("\n");
     expect(fullRender).toContain("[shrinking: step 14]");
-    expect(fullRender).toContain("Random");
     expect(fullRender).toContain("RecursionError");
   });
 
@@ -143,11 +145,12 @@ describe("FailedTestsCard", () => {
         tick: 1,
         generator: "Mutation",
         category: "badValue",
-        inputs:
-          'extremely_long_function_call_with_many_nested_arguments_and_properties("hello", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])',
+        inputs: '("hello", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])',
         errorMessage:
           "Very long error message explaining in detail what went wrong during property verification",
         shrinkStep: 0,
+        count: 1,
+        lastSeenTime: performance.now(),
       },
     ];
 

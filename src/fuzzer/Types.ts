@@ -410,6 +410,8 @@ export type FailureSummaryItem = {
   inputs: string;
   errorMessage: string;
   shrinkStep: number;
+  count: number;
+  lastSeenTime: number;
 };
 
 /**

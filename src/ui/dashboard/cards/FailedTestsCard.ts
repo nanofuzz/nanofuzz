@@ -1,5 +1,6 @@
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
 import { padEndVisible, truncate } from "../CliRenderers";
+import { formatElapsedAgo } from "./WorkerUtilizationCard";
 import {
   FailureSummaryItem,
   FuzzBusyStatusMessage,
@@ -14,9 +15,9 @@ export class FailedTestsCard implements DashboardCard {
 
   protected _failures: FailureSummaryItem[] = [];
   protected _totalFailures = 0;
-  protected _maxItemsToDisplay = 3;
+  protected _maxItemsToDisplay = 5;
 
-  public constructor(maxItemsToDisplay = 3) {
+  public constructor(maxItemsToDisplay = 5) {
     this._maxItemsToDisplay = maxItemsToDisplay;
   } // fn: constructor
 
@@ -67,10 +68,16 @@ export function renderFailedTestsCardLines(
   const innerWidth = termWidth - 2;
 
   // Title line
-  const titleText =
-    model.totalFailures > 0
-      ? `Failures (${model.totalFailures} detected)`
-      : "Failures";
+  const displayedCount = model.recentFailures.length;
+  let titleDetail: string;
+  if (model.totalFailures === 0) {
+    titleDetail = "0 detected";
+  } else if (model.totalFailures > displayedCount) {
+    titleDetail = `last ${displayedCount} of ${model.totalFailures} detected`;
+  } else {
+    titleDetail = `${model.totalFailures} detected`;
+  }
+  const titleText = `Unique Test Failures (${titleDetail})`;
   const dashesNeeded = Math.max(0, innerWidth - (titleText.length + 3));
   const topBorder = `├─ ${titleText} ${"─".repeat(dashesNeeded)}┤`;
 
@@ -81,37 +88,44 @@ export function renderFailedTestsCardLines(
     return [topBorder, contentLine];
   }
 
-  // Column headers
-  const idColWidth = 3;
-  const genColWidth = 10;
-  const catColWidth = 11;
-  const fixedPrefixWidth = idColWidth + 1 + genColWidth + 1 + catColWidth + 1;
-  const inputColWidth = Math.max(10, innerWidth - fixedPrefixWidth - 1);
+  // Underlined headers without uppercase
+  const idColWidth = 5;
+  const inputColWidth = Math.max(10, innerWidth - idColWidth - 3);
 
-  const headerRow = ` ${padEndVisible("#", idColWidth)} ${padEndVisible("GEN", genColWidth)} ${padEndVisible("CATEGORY", catColWidth)} ${padEndVisible("INPUT / ERROR", inputColWidth)}`;
+  const headerRow = ` \x1B[4m${padEndVisible("#", idColWidth)}\x1B[24m \x1B[4m${padEndVisible("Input / Error", inputColWidth)}\x1B[24m`;
   const lines: string[] = [
     topBorder,
     `│${padEndVisible(headerRow, innerWidth)}│`,
   ];
 
+  const now = performance.now();
+
   // Failure rows
   for (let idx = 0; idx < model.recentFailures.length; idx++) {
     const failure = model.recentFailures[idx];
-    const numStr = String(idx + 1);
-    const genStr = failure.generator;
-    const catStr = failure.category;
+    const numStr = `#${failure.id}`;
 
     const shrinkTag =
       failure.shrinkStep > 0 ? ` [shrinking: step ${failure.shrinkStep}]` : "";
 
-    const maxInputLen = Math.max(5, inputColWidth - shrinkTag.length);
-    const truncatedInput = truncate(failure.inputs, maxInputLen);
-    const inputWithShrink = `${truncatedInput}${shrinkTag}`;
+    const countStr =
+      failure.count && failure.count > 1 ? ` (x${failure.count})` : "";
 
-    const mainRow = ` ${padEndVisible(numStr, idColWidth)} ${padEndVisible(genStr, genColWidth)} ${padEndVisible(catStr, catColWidth)} ${padEndVisible(inputWithShrink, inputColWidth)}`;
+    let agoStr = "";
+    if (failure.lastSeenTime && failure.lastSeenTime > 0) {
+      const elapsedMs = Math.max(0, now - failure.lastSeenTime);
+      agoStr = ` (last: ${formatElapsedAgo(elapsedMs)})`;
+    }
+
+    const metaSuffix = `${shrinkTag}${countStr}${agoStr}`;
+    const maxInputLen = Math.max(5, inputColWidth - metaSuffix.length - 7);
+    const truncatedInput = truncate(failure.inputs, maxInputLen);
+    const inputWithMeta = `input: ${truncatedInput}${metaSuffix}`;
+
+    const mainRow = ` ${padEndVisible(numStr, idColWidth)} ${padEndVisible(inputWithMeta, inputColWidth)}`;
     lines.push(`│${padEndVisible(mainRow, innerWidth)}│`);
 
-    const errorPrefix = ` ${" ".repeat(idColWidth)} ${" ".repeat(genColWidth)} ${" ".repeat(catColWidth)} └─ `;
+    const errorPrefix = ` ${" ".repeat(idColWidth)} └─ `;
     const availErrorWidth = Math.max(10, innerWidth - errorPrefix.length);
     const truncatedError = truncate(failure.errorMessage, availErrorWidth);
     const errorRow = `${errorPrefix}${truncatedError}`;
