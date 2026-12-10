@@ -491,9 +491,11 @@ export class FuzzExecutor {
         result.exception = true;
         result.exceptionDisplay = `(${primary.name}) ${primary.message}`;
         result.exceptionDetails = {
-          name: primary.name ?? "Error",
-          message: primary.message ?? "",
+          name: primary.name,
+          message: primary.message,
           stack: primary.stack,
+          isPanic: primary.isPanic,
+          cause: primary.cause,
         };
         break;
       case "timeout":

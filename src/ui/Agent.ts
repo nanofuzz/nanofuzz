@@ -1524,8 +1524,8 @@ export function buildSummaryMarkdown(
         "```"
       );
 
-      if (ce.exception && ce.exceptionMessage) {
-        parts.push(`**Exception Raised**: \`${ce.exceptionMessage}\``);
+      if (ce.exception && ce.exceptionDisplay) {
+        parts.push(`**Exception Raised**: \`${ce.exceptionDisplay}\``);
       }
       if (ce.output && ce.output.length > 0 && !ce.exception && !ce.timeout) {
         const outVal = ce.output[0].value;

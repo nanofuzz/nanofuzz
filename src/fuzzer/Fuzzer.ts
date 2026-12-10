@@ -1163,9 +1163,11 @@ export class Tester {
                 result.exception = true;
                 result.exceptionDisplay = `(${primaryExe.name}) ${primaryExe.message}`;
                 result.exceptionDetails = {
-                  name: primaryExe.name ?? "Error",
-                  message: primaryExe.message ?? "",
+                  name: primaryExe.name,
+                  message: primaryExe.message,
                   stack: primaryExe.stack,
+                  isPanic: primaryExe.isPanic,
+                  cause: primaryExe.cause,
                 };
                 break;
               case "timeout":
@@ -1211,34 +1213,26 @@ export class Tester {
             if (this._options.useProperty) {
               let validatorJudgments: (ValidatorJudgment | Error)[] = [];
               try {
-                let judgeResult: Result;
-                if (result.exception) {
-                  if (!result.exceptionDetails) {
-                    throw new Error(
-                      "Missing exceptionDetails on exception result"
-                    );
-                  }
-                  judgeResult = {
-                    in: result.input.map((i) => i.value),
-                    out:
-                      result.output.length === 0
-                        ? undefined
-                        : result.output[0].value,
-                    exception: true,
-                    exceptionDetails: result.exceptionDetails,
-                    timeout: result.timeout,
-                  };
-                } else {
-                  judgeResult = {
-                    in: result.input.map((i) => i.value),
-                    out:
-                      result.output.length === 0
-                        ? undefined
-                        : result.output[0].value,
-                    exception: false,
-                    timeout: result.timeout,
-                  };
-                }
+                const judgeResult: Result = result.exception
+                  ? {
+                      in: result.input.map((i) => i.value),
+                      out:
+                        result.output.length === 0
+                          ? undefined
+                          : result.output[0].value,
+                      exception: true,
+                      exceptionDetails: result.exceptionDetails!,
+                      timeout: result.timeout,
+                    }
+                  : {
+                      in: result.input.map((i) => i.value),
+                      out:
+                        result.output.length === 0
+                          ? undefined
+                          : result.output[0].value,
+                      exception: false,
+                      timeout: result.timeout,
+                    };
 
                 validatorJudgments = await propertyOracle.judge(
                   Object.freeze(judgeResult),
@@ -1311,9 +1305,10 @@ export class Tester {
           const sameJudgments = isSameJudgments(result, targetFailure);
           const sameCategory = result.category === targetFailure.category;
           const sameException =
-            !targetFailure.exceptionDetails?.message ||
-            result.exceptionDetails?.message ===
-              targetFailure.exceptionDetails.message;
+            result.exception === targetFailure.exception &&
+            (!result.exception ||
+              result.exceptionDetails?.message ===
+                targetFailure.exceptionDetails?.message);
 
           if (sameJudgments && sameCategory && sameException) {
             // Adopt smaller input as new shrink target

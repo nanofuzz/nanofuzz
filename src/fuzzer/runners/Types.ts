@@ -1,5 +1,5 @@
 import { CoverageMapData } from "istanbul-lib-coverage";
-import { VmGlobals } from "../Types";
+import { ExceptionDetails, VmGlobals } from "../Types";
 
 /**
  * Overrides for configuring runner instances.
@@ -90,16 +90,13 @@ export type RunnerResultItem =
       coverageArcs?: Record<string, Arc[]>;
       validators?: Record<string, ValidatorResult>;
     }
-  | {
+  | ({
       tag: "error";
-      name: string;
-      message: string;
-      stack?: string;
       source?: "put" | "host"; // if the error originated within the put
       coverageData?: Record<string, number[]>;
       coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
       validators?: Record<string, ValidatorResult>;
-    }
+    } & ExceptionDetails)
   | {
       tag: "skip";
       message: string;

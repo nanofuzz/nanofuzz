@@ -904,11 +904,7 @@ async function main() {
         outputs[`output`] =
           err.display ?? `(${err.fnName} ${err.kind}) ${err.message}`;
       } else if (e.exception) {
-        outputs[`output`] =
-          e.exceptionDisplay ??
-          (e.exceptionDetails
-            ? `(${e.exceptionDetails.name}) ${e.exceptionDetails.message}`
-            : "(exception)");
+        outputs[`output`] = e.exceptionDisplay ?? "(exception)";
       }
       if (e.timeout) {
         outputs[`output`] = "(timeout)";
