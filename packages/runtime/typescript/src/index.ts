@@ -6,6 +6,16 @@ import { version } from "./version";
 export { version };
 
 /**
+ * Shallow underlying cause of an exception.
+ */
+export type ExceptionCause = {
+  name: string;
+  message: string;
+  stack?: string;
+  isPanic?: true;
+};
+
+/**
  * Structured details for an uncaught exception or panic.
  */
 export type ExceptionDetails = {
@@ -13,7 +23,7 @@ export type ExceptionDetails = {
   message: string;
   stack?: string;
   isPanic?: true;
-  cause?: Omit<ExceptionDetails, "cause">;
+  cause?: ExceptionCause;
 };
 
 /**

@@ -2398,7 +2398,12 @@ export class TypescriptProgram extends AbstractProgram {
     const mergedProps: TypeRef[] = [];
     for (const [propName, childList] of propMap.entries()) {
       if (childList.length === 1) {
-        mergedProps.push(structuredClone(childList[0]));
+        let child = structuredClone(childList[0]);
+        if (!child.type && child.typeRefName) {
+          child = structuredClone(this.resolveTypeRef(child));
+          child.name = propName;
+        }
+        mergedProps.push(child);
       } else {
         // Multiple definitions for the same property: intersect recursively without property names
         const unnamedChildren = childList.map((c) => {
