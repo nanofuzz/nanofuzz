@@ -23,7 +23,11 @@ export class WorkerUtilizationCard implements DashboardCard {
   } // fn: isAvailable
 
   public update(msg: FuzzBusyStatusMessage): void {
-    if (msg.type !== "testing" && msg.type !== "waiting-for-generator") {
+    if (
+      msg.type !== "testing" &&
+      msg.type !== "waiting-for-generator" &&
+      msg.type !== "progress-tick"
+    ) {
       return;
     }
     if (!msg.workers || msg.workers.length === 0) {

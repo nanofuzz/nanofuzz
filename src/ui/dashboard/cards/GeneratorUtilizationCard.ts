@@ -76,7 +76,11 @@ export class GeneratorUtilizationCard implements DashboardCard {
   } // fn: isAvailable
 
   public update(msg: FuzzBusyStatusMessage): void {
-    if (msg.type !== "testing" && msg.type !== "waiting-for-generator") {
+    if (
+      msg.type !== "testing" &&
+      msg.type !== "waiting-for-generator" &&
+      msg.type !== "progress-tick"
+    ) {
       return;
     }
     const now = performance.now();

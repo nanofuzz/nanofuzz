@@ -36,7 +36,10 @@ export class HarnessErrorsCard implements DashboardCard {
     if ("stats" in msg && msg.stats) {
       this._totalErrors = msg.stats.outcomes.categories.failure ?? 0;
     }
-    if ("recentHarnessErrors" in msg && Array.isArray(msg.recentHarnessErrors)) {
+    if (
+      "recentHarnessErrors" in msg &&
+      Array.isArray(msg.recentHarnessErrors)
+    ) {
       this._errors = [...msg.recentHarnessErrors];
     }
   } // fn: update

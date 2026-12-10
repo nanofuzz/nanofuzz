@@ -143,7 +143,9 @@ describe("HarnessErrorsCard", () => {
     expect(lines[0]).toContain("Test Harness Errors (1 detected)");
     expect(lines[1]).toContain("#1 input: (42)");
     expect(lines[1]).toContain("5 times");
-    expect(lines[2]).toContain("transformer 'myTransformer': Transformer error message");
+    expect(lines[2]).toContain(
+      "transformer 'myTransformer': Transformer error message"
+    );
   });
 
   it("renders multiple harness errors cleanly without competing with test failures", () => {
@@ -176,6 +178,8 @@ describe("HarnessErrorsCard", () => {
     const lines = renderHarnessErrorsCardLines(model, 80);
     expect(lines.length).toBe(3);
     expect(lines[0]).toContain("Test Harness Errors (1 detected)");
-    expect(lines[2]).toContain("validator 'myValidator': Timeout exceeding 100 ms");
+    expect(lines[2]).toContain(
+      "validator 'myValidator': Timeout exceeding 100 ms"
+    );
   });
 });

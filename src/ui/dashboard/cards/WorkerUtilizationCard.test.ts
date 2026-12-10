@@ -22,6 +22,7 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
       stillInjecting: false,
       isCancelled: false,
       recentFailures: [],
+      recentHarnessErrors: [],
     };
     card.update(emptyMsg);
     expect(card.isAvailable()).toBeFalse();
@@ -58,6 +59,7 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
         { id: "T0", kind: "trn", busyTimeMs: 0, memoryMb: 30, restarts: [] },
       ],
       recentFailures: [],
+      recentHarnessErrors: [],
     };
     card.update(msg1);
     expect(card.isAvailable()).toBeTrue();
