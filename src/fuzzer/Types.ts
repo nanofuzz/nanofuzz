@@ -459,6 +459,7 @@ export type FuzzTestingCompleteMessage = {
   cancelled: boolean;
   pct: number;
   stats?: CurrentRunStats;
+  recentFailures?: FailureSummaryItem[];
 };
 
 /**

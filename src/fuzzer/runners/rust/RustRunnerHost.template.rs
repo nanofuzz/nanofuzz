@@ -71,6 +71,8 @@ enum RunnerResultItemPayload {
     },
     #[serde(rename = "timeout")]
     Timeout {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
         coverage_data: Option<HashMap<String, nanofuzz_runtime::coverage::FileCoverage>>,
     },
@@ -201,6 +203,7 @@ fn main() -> io::Result<()> {
                     }
                     CallOutcome::Timeout => {
                         results.push(RunnerResultItemPayload::Timeout {
+                            validators: None,
                             coverage_data: None,
                         });
                     }
@@ -229,7 +232,7 @@ fn main() -> io::Result<()> {
                     RunnerResultItemPayload::Value { coverage_data, .. }
                     | RunnerResultItemPayload::Error { coverage_data, .. }
                     | RunnerResultItemPayload::Skip { coverage_data, .. }
-                    | RunnerResultItemPayload::Timeout { coverage_data } => {
+                    | RunnerResultItemPayload::Timeout { coverage_data, .. } => {
                         *coverage_data = Some(total_cov);
                     }
                 }
@@ -282,6 +285,7 @@ fn main() -> io::Result<()> {
                     let is_timeout = true;
                     /* __NANOFUZZ_VALIDATORS__ */
                     results.push(RunnerResultItemPayload::Timeout {
+                        validators: validators_res,
                         coverage_data: Some(total_cov),
                     });
                 }

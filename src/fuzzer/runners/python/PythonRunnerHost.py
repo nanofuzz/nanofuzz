@@ -294,11 +294,13 @@ def run_coroutine_with_timeout(coro: Any, timeout_ms: int) -> Any:
             pass
 
 
-def _raise_async_exception(target_thread_id: int, exception_cls: type) -> None:
-    """Injects an exception asynchronously into a CPython thread."""
+def _raise_async_exception(target_thread_id: int, exception_cls: Optional[type]) -> None:
+    """Injects an exception asynchronously into a CPython thread, or clears it if exception_cls is None."""
+    exc_obj = ctypes.py_object(
+        exception_cls) if exception_cls is not None else None
     ret = ctypes.pythonapi.PyThreadState_SetAsyncExc(
         ctypes.c_ulong(target_thread_id),
-        ctypes.py_object(exception_cls)
+        exc_obj
     )
     if ret > 1:
         # Revert if more than one thread was affected
@@ -319,20 +321,36 @@ def call_with_timeout(fn: Any, args: List[Any], timeout_ms: int) -> Any:
         return res
 
     main_thread_id = threading.get_ident()
+    timer_lock = threading.Lock()
+    timer_fired = False
+
+    def _timeout_handler():
+        nonlocal timer_fired
+        with timer_lock:
+            timer_fired = True
+            _raise_async_exception(main_thread_id, PutTimeoutException)
+
     timer = threading.Timer(
         timeout_ms / 1000.0,
-        _raise_async_exception,
-        args=(main_thread_id, PutTimeoutException)
+        _timeout_handler
     )
     timer.start()
     try:
         res = fn(*args)
         if inspect.iscoroutine(res):
-            timer.cancel()
+            with timer_lock:
+                timer.cancel()
             return run_coroutine_with_timeout(res, timeout_ms)
+        with timer_lock:
+            if timer_fired:
+                raise PutTimeoutException("Execution timed out")
+            timer.cancel()
         return res
     finally:
-        timer.cancel()
+        with timer_lock:
+            timer.cancel()
+            if timer_fired:
+                _raise_async_exception(main_thread_id, None)
 
 
 def is_module_of_package(filename: str, modulename: str) -> bool:
@@ -1110,12 +1128,19 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 validator_results[v_name] = {
                     "tag": "skip", "message": str(v_skip)}
             elif v_error is not None:
-                validator_results[v_name] = {
-                    "tag": "error",
-                    "name": v_error.__class__.__name__,
-                    "message": str(v_error),
-                    "stack": "".join(traceback.format_exception(v_error)),
-                }
+                if v_error.__class__.__name__ == "AssertionError":
+                    msg = str(v_error) if str(v_error) else "assertion failed"
+                    validator_results[v_name] = {
+                        "tag": "value",
+                        "value": ["fail", msg],
+                    }
+                else:
+                    validator_results[v_name] = {
+                        "tag": "error",
+                        "name": v_error.__class__.__name__,
+                        "message": str(v_error),
+                        "stack": "".join(traceback.format_exception(v_error)),
+                    }
             else:
                 validator_results[v_name] = {
                     "tag": "value",
@@ -1420,5 +1445,14 @@ if __name__ == "__main__":
     # Start the run loop
     while True:
         logging.debug(f"[{pid}] Top of main loop")
-        put_result(run_put(get_inputs(), filename, fnname, fn,
-                   cov, covInfo, pgm_files))  # Call the put
+        try:
+            put_result(run_put(get_inputs(), filename, fnname, fn,
+                       cov, covInfo, pgm_files))  # Call the put
+        except PutTimeoutException:
+            logging.debug(
+                f"[{pid}] Caught late PutTimeoutException in main loop")
+            err_item = {
+                "tag": "timeout",
+                "validators": {},
+            }
+            send_msg({"results": [err_item], "seq": -1, "runTime": 0})

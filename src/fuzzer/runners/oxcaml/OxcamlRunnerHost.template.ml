@@ -335,7 +335,6 @@ let () =
                   (Msgpck.Map ((Msgpck.String "coverageData", cov_msg) :: m)) :: rest
                 | other -> other
               in
-              let run_time = (Unix.gettimeofday () -. start_run) *. 1000.0 in
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List items_with_cov);
                 (Msgpck.String "seq", Msgpck.Int seq);

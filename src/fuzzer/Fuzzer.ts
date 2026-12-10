@@ -724,6 +724,7 @@ export class Tester {
             cancelled: cancelFn(),
             pct: 100,
             stats: runStats,
+            recentFailures: [...this._recentFailures],
           });
 
           this._state = "paused";

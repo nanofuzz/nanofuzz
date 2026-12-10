@@ -45,7 +45,10 @@ export class FailedTestsCard implements DashboardCard {
   public extract(): FailedTestsCardModel {
     return {
       totalFailures: this._totalFailures,
-      recentFailures: this._failures.slice(0, this._maxItemsToDisplay),
+      recentFailures:
+        this._maxItemsToDisplay > 0
+          ? this._failures.slice(-this._maxItemsToDisplay)
+          : [],
       lang: this._lang,
     };
   } // fn: extract

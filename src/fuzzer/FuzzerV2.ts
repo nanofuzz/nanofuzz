@@ -914,6 +914,7 @@ export class FuzzerV2 {
       cancelled: cancelFn(),
       pct: 100,
       stats: this._stats!.currentRun,
+      recentFailures: [...(this._stats?.recentFailures ?? [])],
     });
 
     this._leaderboardProvenance.clear();
