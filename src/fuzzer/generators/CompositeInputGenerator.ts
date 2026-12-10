@@ -196,7 +196,10 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
 
       // Deduplicate against _allInputs
       if (this._isDuplicate(candidate, this._allInputs)) {
-        if (this._handleDuplicate(candidate, genCost)) {
+        if (this._handleDuplicate(candidate, genCost) || this._cancelFn?.()) {
+          if (this._cancelFn?.()) {
+            this.suppressGenerators();
+          }
           break;
         }
         continue;
@@ -250,8 +253,17 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       // If generator is not transformable (e.g. UserInputGenerator), bypass transformer
       if (!selectedSubgen.isTransformable || !this._transformRunner) {
         if (this._isDuplicate(untransformedCandidate, this._allInputs)) {
-          if (this._handleDuplicate(untransformedCandidate, genCost)) {
+          if (
+            this._handleDuplicate(untransformedCandidate, genCost) ||
+            this._cancelFn?.()
+          ) {
+            if (this._cancelFn?.()) {
+              this.suppressGenerators();
+            }
             break;
+          }
+          if (this._dupesSequential % 500 === 0) {
+            await new Promise((resolve) => setImmediate(resolve));
           }
           continue;
         }
@@ -263,8 +275,17 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         if (
           this._isDuplicate(untransformedCandidate, this._pretransformedInputs)
         ) {
-          if (this._handleDuplicate(untransformedCandidate, genCost)) {
+          if (
+            this._handleDuplicate(untransformedCandidate, genCost) ||
+            this._cancelFn?.()
+          ) {
+            if (this._cancelFn?.()) {
+              this.suppressGenerators();
+            }
             break;
+          }
+          if (this._dupesSequential % 500 === 0) {
+            await new Promise((resolve) => setImmediate(resolve));
           }
           continue;
         }
@@ -286,8 +307,17 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
 
       // Post-transformer duplicate check
       if (this._isDuplicate(candidate, this._allInputs)) {
-        if (this._handleDuplicate(untransformedCandidate, genCost)) {
+        if (
+          this._handleDuplicate(untransformedCandidate, genCost) ||
+          this._cancelFn?.()
+        ) {
+          if (this._cancelFn?.()) {
+            this.suppressGenerators();
+          }
           break;
+        }
+        if (this._dupesSequential % 500 === 0) {
+          await new Promise((resolve) => setImmediate(resolve));
         }
         continue;
       }

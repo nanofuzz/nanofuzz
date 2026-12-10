@@ -1780,6 +1780,92 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
 
       expect(elapsed).toBeLessThan(500);
     });
+
+    it("interrupts endless dupe streaks when cancelFn activates", async () => {
+      const program = ProgramFactory.fromSource(
+        () => `export function dummyFn(x: number) {}`,
+        "typescript"
+      );
+      const fnDef = program.functionsExported["dummyFn"];
+      const genStats = createGenStats();
+      const options = {
+        RandomInputGenerator: { enabled: false },
+        MutationInputGenerator: { enabled: false },
+        AiInputGenerator: { enabled: false },
+        UserInputGenerator: { enabled: false },
+      };
+      const leaderboard = new Leaderboard<InputAndSource>();
+      const allInputs = new Map<string, unknown>();
+
+      class DupeConstantSubgen extends AbstractInputGenerator {
+        public constructor(specs: ArgDef[]) {
+          super(specs, undefined);
+        }
+        public nextable(): NextableStatus {
+          return "now";
+        }
+        public next(): InputAndSource {
+          return {
+            tick: 0,
+            value: [{ tag: "ArgValueTypeWrapped", value: 42 }],
+            source: { type: "generator", generator: "RandomInputGenerator" },
+          };
+        }
+      }
+
+      class TestCigDupeStreak extends CompositeInputGenerator {
+        public addSubgen(subgen: AbstractInputGenerator): void {
+          this._subgens.push(subgen);
+          this._activeSubgens.push(true);
+        }
+      }
+
+      const dupeSubgen = new DupeConstantSubgen(fnDef.getArgDefs());
+      const cig = new TestCigDupeStreak(
+        options,
+        fnDef,
+        "test-seed",
+        [],
+        leaderboard,
+        genStats,
+        allInputs,
+        program.src
+      );
+
+      cig.onRunStart(
+        true,
+        [],
+        undefined,
+        createTestFuzzOptions({
+          suiteTimeout: 0,
+          maxTests: 0,
+          maxDupeInputs: 10000000,
+        })
+      );
+      cig.addSubgen(dupeSubgen);
+
+      // First input is accepted
+      const first = await cig.nextTransformed();
+      expect<unknown>(first.value[0].value).toBe(42);
+
+      // Next inputs are all dupes. Cancel after 50ms while spinning in dupe streak
+      let isCancelled = false;
+      cig.cancelFn = () => isCancelled;
+
+      setTimeout(() => {
+        isCancelled = true;
+      }, 50);
+
+      const start = performance.now();
+      await expectAsync(cig.nextTransformed()).toBeRejectedWithError(
+        GeneratorExhaustedError
+      );
+      const elapsed = performance.now() - start;
+
+      expect(elapsed).toBeLessThan(1000);
+      expect(cig.dupesGenerated).toBeGreaterThan(0);
+      expect(cig.nextable()).toBe(false);
+    });
   });
 });
 
