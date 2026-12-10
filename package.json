@@ -22,7 +22,7 @@
   },
   "engines": {
     "vscode": "^1.93.0",
-    "node": "22"
+    "node": ">=24"
   },
   "categories": [
     "Testing",
@@ -1153,7 +1153,7 @@
     "@types/istanbul-lib-instrument": "^1.7.7",
     "@types/istanbul-lib-source-maps": "^4.0.4",
     "@types/jasmine": "^5.1.8",
-    "@types/node": "22",
+    "@types/node": "24",
     "@types/pidusage": "^2.0.5",
     "@types/seedrandom": "^2.4.28",
     "@types/vscode": "^1.93.0",

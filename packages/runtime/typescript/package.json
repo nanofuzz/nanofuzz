@@ -17,9 +17,9 @@
   "scripts": {
     "checkver": "node checkVer.cjs",
     "prebuild": "node checkVer.cjs && node prebuild.cjs",
-    "build": "npx tsc --project tsconfig.cjs.json && npx tsc --project tsconfig.esm.json",
+    "build": "node build.cjs",
     "package": "npm pack --dry-run",
-    "lint": "npx eslint src",
+    "lint": "node ../../../node_modules/eslint/bin/eslint.js src",
     "pretest": "yarn lint && yarn build",
     "test": "node --no-experimental-strip-types ../../../node_modules/jasmine/bin/jasmine.js --config=jasmine.json"
   },
