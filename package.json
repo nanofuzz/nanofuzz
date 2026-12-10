@@ -1104,8 +1104,8 @@
     "lint": "eslint src && pyright src/fuzzer/runners/python packages/runtime/python/src",
     "lint:errors": "eslint --quiet src && pyright src/fuzzer/runners/python packages/runtime/python/src",
     "vscode:prepublish": "yarn build",
-    "vscode:publish": "npx @vscode/vsce publish --yarn",
-    "package": "npx @vscode/vsce package --yarn",
+    "vscode:publish": "vsce publish --yarn",
+    "package": "vsce package --yarn",
     "pretest": "yarn build && yarn run lint",
     "nanofuzz": "node --max-old-space-size=8192 ./build/cli/cli.cjs"
   },
