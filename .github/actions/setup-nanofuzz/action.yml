@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 name: Setup NaNofuzz Environment
-description: Sets up Python 3.13, virtual environment, Rust, Java 17, Maven, OCaml, Node.js 22, and root dependencies
+description: Sets up Python 3.13, virtual environment, Rust, Java 17, Maven, OCaml, Node.js 24, and root dependencies
 inputs:
   registry-url:
     description: Optional npm registry URL for publishing
@@ -92,7 +92,7 @@ runs:
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: 22
+        node-version: 24
         cache: yarn
         registry-url: ${{ inputs.registry-url }}
 

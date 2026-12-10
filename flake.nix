@@ -20,7 +20,8 @@
           mkShell {
             buildInputs = [
               nixfmt-rfc-style
-              yarn
+              nodejs_24
+              (yarn.override { nodejs = nodejs_24; })
               cargo
               rustc
               jdk17
