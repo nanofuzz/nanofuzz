@@ -13,7 +13,10 @@ import * as JSONN from "../../../Jsonn";
 
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
-function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
+function createRunnerTestEnv(
+  fnDef: FunctionDef,
+  validators: FuzzEnv["validators"] = []
+): FuzzEnv {
   return {
     function: fnDef,
     options: {
@@ -25,7 +28,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       suiteTimeout: 1000,
       useImplicit: true,
       useHuman: false,
-      useProperty: false,
+      useProperty: validators.length > 0,
       useTransformer: false,
       measures: {
         CoverageMeasure: { enabled: true, weight: 1 },
@@ -39,7 +42,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       },
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };
@@ -387,6 +390,44 @@ def targetGenerator(prng: () -> float) -> (int,) {
       } finally {
         delete process.env.NANOFUZZ_COVERAGE_INCLUDE_FILES;
       }
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
+    "executes Virgil property validators when the PUT times out",
+    async () => {
+      const v3File = path.join(tempDir, "hanging.v3");
+      fs.writeFileSync(
+        v3File,
+        `def hanging() -> void {
+    while (true) {}
+}
+
+def hangingValidator(r: FuzzTestResult) -> bool {
+    return r.is_timeout();
+}
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["hanging"];
+      const validatorDef = program.functionsExported["hangingValidator"];
+      const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new VirgilRunner(v3File, "hanging", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([], 100, ["hangingValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["hangingValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(valRes.value).toBe("pass");
+      }
+
+      await runner.onRunEnd();
     }
   );
 });

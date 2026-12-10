@@ -20,8 +20,6 @@ import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 import { getSanitizerAdapter } from "./sanitizers/Registry";
 
-const HARNESS_TEMPLATE_VER = "RustHarness-0.5.0";
-
 /**
  * Builds and returns the compiled Rust harness binary for testing a target function.
  *
@@ -224,12 +222,13 @@ export function buildRustHarness(
   const rustcVer = rustcBin
     ? (RustCompiler.getRustcVersion(rustcBin) ?? "")
     : "";
+  const templateSrc = getHarnessTemplate();
 
   // Compute a deterministic cache key including all project and external files, compiler version, and sanitizer
   const cacheHash = crypto
     .createHash("md5")
     .update(
-      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${rustcVer}:${sanitizerAdapter.id}`
+      `${allProjectFiles.sort().join(",")}:${fnName}:${validators.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${rustcVer}:${sanitizerAdapter.id}`
     )
     .digest("hex")
     .substring(0, 16);
@@ -649,6 +648,9 @@ function generateHarnessSource(
                         name: "DeserializationError".to_string(),
                         message: format!("Argument ${i} deserialization error: {}", e),
                         source: "put",
+                        is_panic: None,
+                        stack: None,
+                        cause: None,
                         validators: None,
                         coverage_data: None,
                     }],
@@ -679,11 +681,23 @@ function generateHarnessSource(
   for (const v of validators) {
     validatorBlocks.push(`
                 if input.validators.iter().any(|name| name == "${v.name}") {
-                    let ftr = nanofuzz_runtime::FuzzTestResult::new(
+                    let exc_details = if is_exception {
+                        Some(nanofuzz_runtime::ExceptionDetails {
+                            name: "Panic".to_string(),
+                            message: panic_msg_str.clone(),
+                            stack: None,
+                            is_panic: Some(true),
+                            cause: None,
+                        })
+                    } else {
+                        None
+                    };
+                    let ftr = nanofuzz_runtime::FuzzTestResult::with_exception_details(
                         input.args.clone(),
                         values.get(0).cloned().unwrap_or(serde_json::Value::Null),
-                        false,
-                        false,
+                        is_exception,
+                        is_timeout,
+                        exc_details,
                     );
                     let v_res = catch_unwind(AssertUnwindSafe(|| {
                         target::${v.name}(&ftr)
@@ -697,11 +711,17 @@ function generateHarnessSource(
                         Err(e) => {
                             if let Some(assump) = e.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>() {
                                 vm.insert("${v.name}".to_string(), ValidatorResult::Skip { message: assump.message.clone() });
+                            } else if let Some(ae) = e.downcast_ref::<nanofuzz_runtime::AssertionError>() {
+                                vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", ae.message]) });
                             } else {
                                 let msg = e.downcast_ref::<String>().cloned()
                                     .or_else(|| e.downcast_ref::<&'static str>().map(|s| s.to_string()))
                                     .unwrap_or_else(|| "validator panic".to_string());
-                                vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
+                                if msg.starts_with("assertion failed") || msg.starts_with("assertion \x60") {
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
+                                } else {
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
+                                }
                             }
                         }
                     }

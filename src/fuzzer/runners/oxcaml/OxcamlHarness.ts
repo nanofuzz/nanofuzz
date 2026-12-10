@@ -18,8 +18,6 @@ import * as Config from "../../../Config";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "OxcamlHarness-0.4.0";
-
 const _instrumentCache = new Map<
   string,
   {
@@ -157,10 +155,11 @@ export function buildOxcamlHarness(
   }
 
   const validators = env?.validators.map((v) => v.name) ?? [];
+  const templateSrc = getTemplate();
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}`
+      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${targetSrc}`
     )
     .digest("hex");
 
@@ -855,7 +854,10 @@ function generateHarnessSource(
   const retType = retArg ? OxcamlProgram.getTypeAnnotation(retArg) : "int";
   const serExpr = isGenerator
     ? (() => {
-        const targetFn = CompanionManager.getUserGeneratorTarget(fnName, "oxcaml");
+        const targetFn = CompanionManager.getUserGeneratorTarget(
+          fnName,
+          "oxcaml"
+        );
         const genTargetDef =
           env?.function?.getName() === targetFn
             ? env?.function
@@ -948,11 +950,24 @@ function generateHarnessSource(
           | Msgpck.List (h :: _) -> h
           | _ -> out_msgpck
         in
-        let ftr = Nanofuzz_runtime.make_fuzz_test_result
-          ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
-          ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
-          ~exception_:false
-          ~timeout:false
+        let ftr =
+          let exc_det =
+            if is_exn then
+              Some ({
+                Nanofuzz_runtime.name = "Exception";
+                message = exn_msg;
+                stack = if bt = "" then None else Some bt;
+                is_panic = None;
+                cause = None;
+              })
+            else None
+          in
+          Nanofuzz_runtime.make_fuzz_test_result_with_details
+            ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
+            ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
+            ~exception_:is_exn
+            ~timeout:is_timeout
+            ~exception_details:exc_det
         in
         let vr =
           try
@@ -962,6 +977,11 @@ function generateHarnessSource(
           with
           | Unsatisfied_assumption msg ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
+          | Assert_failure (file, line, col) ->
+            let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
+          | Assertion_failure msg ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
           | exn ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
         in
@@ -990,7 +1010,7 @@ function generateHarnessSource(
     .replace("/* __NANOFUZZ_CALL_ARGS__ */", callArgsStr)
     .replace("/* __NANOFUZZ_CALL_ARGS_PAT__ */", callArgsPatStr)
     .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
-    .replace(
+    .replaceAll(
       "/* __NANOFUZZ_VALIDATORS__ */",
       validatorLines.join("\n              ")
     );

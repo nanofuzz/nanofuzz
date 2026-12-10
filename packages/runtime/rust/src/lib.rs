@@ -4,6 +4,30 @@ use serde_json::Value;
 /// Current version of the nanofuzz-runtime crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Shallow underlying cause of an exception.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExceptionCause {
+    pub name: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
+    #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
+    pub is_panic: Option<bool>,
+}
+
+/// Structured details for an uncaught exception or panic.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExceptionDetails {
+    pub name: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
+    #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
+    pub is_panic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ExceptionCause>,
+}
+
 /// Result of a single fuzzer execution passed to property validator functions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FuzzTestResult {
@@ -19,6 +43,10 @@ pub struct FuzzTestResult {
 
     /// True if the function execution exceeded the allocated timeout.
     pub timeout: bool,
+
+    /// Structured exception/panic details when exception is true.
+    #[serde(rename = "exceptionDetails", skip_serializing_if = "Option::is_none")]
+    pub exception_details: Option<ExceptionDetails>,
 }
 
 impl FuzzTestResult {
@@ -29,6 +57,24 @@ impl FuzzTestResult {
             out,
             exception,
             timeout,
+            exception_details: None,
+        }
+    }
+
+    /// Constructs a new `FuzzTestResult` with exception details.
+    pub fn with_exception_details(
+        inputs: Vec<Value>,
+        out: Value,
+        exception: bool,
+        timeout: bool,
+        exception_details: Option<ExceptionDetails>,
+    ) -> Self {
+        Self {
+            inputs,
+            out,
+            exception,
+            timeout,
+            exception_details,
         }
     }
 
@@ -60,6 +106,11 @@ impl FuzzTestResult {
     /// Returns a reference to the raw JSON value of the output.
     pub fn output(&self) -> &Value {
         &self.out
+    }
+
+    /// Returns a reference to the optional exception details.
+    pub fn exception_details(&self) -> Option<&ExceptionDetails> {
+        self.exception_details.as_ref()
     }
 }
 
@@ -125,6 +176,49 @@ impl std::fmt::Display for UnsatisfiedAssumption {
 }
 
 impl std::error::Error for UnsatisfiedAssumption {}
+
+/// Error panicked when an assertion condition is violated.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AssertionError {
+    pub message: String,
+}
+
+impl AssertionError {
+    /// Creates a new `AssertionError` with the given message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for AssertionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Assertion failed: {}", self.message)
+    }
+}
+
+impl std::error::Error for AssertionError {}
+
+/// Asserts that a condition is true. If false, panics with `AssertionError`.
+pub fn assert(condition: bool, message: Option<&str>) -> bool {
+    if !condition {
+        let msg = message.unwrap_or("assertion failed");
+        std::panic::panic_any(AssertionError::new(msg));
+    }
+    true
+} // fn: assert
+
+/// Macro equivalent to `assert!(condition, ...)`, panicking with `AssertionError`.
+#[macro_export]
+macro_rules! assert {
+    ($cond:expr $(,)?) => {
+        $crate::assert($cond, None)
+    };
+    ($cond:expr, $($arg:tt)+) => {
+        $crate::assert($cond, Some(&format!($($arg)+)))
+    };
+}
 
 /// Evaluates condition for truthiness. If condition is true, returns true.
 /// If condition is false, panics with `UnsatisfiedAssumption` to signal to NaNofuzz

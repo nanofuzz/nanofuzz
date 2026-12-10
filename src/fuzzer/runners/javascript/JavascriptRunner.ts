@@ -5,7 +5,6 @@ import {
   RunnerResult,
   RunnerResultItem,
   TypeHint,
-  ValidatorResult,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
@@ -147,16 +146,16 @@ export class JavascriptRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const parsedRes = deserialize(rawResBuf);
+      const hostPayload: NodeHostResponse = deserialize(rawResBuf);
 
-      if (isParsedHostResponse(parsedRes) && parsedRes.coverageData) {
-        if (isRecordOfFileCoverageData(parsedRes.coverageData)) {
-          this._lastRunCoverage = parsedRes.coverageData;
+      if (hostPayload && hostPayload.coverageData) {
+        if (isRecordOfFileCoverageData(hostPayload.coverageData)) {
+          this._lastRunCoverage = hostPayload.coverageData;
           if (!this._coverageInfo) {
             this._coverageInfo = {};
           }
-          for (const fileKey of Object.keys(parsedRes.coverageData)) {
-            const fileCov = parsedRes.coverageData[fileKey];
+          for (const fileKey of Object.keys(hostPayload.coverageData)) {
+            const fileCov = hostPayload.coverageData[fileKey];
             const normKey = normalizePathForKey(fileKey);
             let target = this._coverageInfo[normKey];
             if (!target) {
@@ -199,20 +198,15 @@ export class JavascriptRunner extends AbstractRunner {
             }
           }
         }
-        this._coverageCallback?.(parsedRes.coverageData);
+        this._coverageCallback?.(hostPayload.coverageData);
       }
 
       const expectedCount = repetitions ?? 1;
-      let results: RunnerResultItem[] = [];
-      let seq = thisSeq;
-      if (parsedRes && typeof parsedRes === "object") {
-        if ("seq" in parsedRes && typeof parsedRes.seq === "number") {
-          seq = parsedRes.seq;
-        }
-        if ("results" in parsedRes && Array.isArray(parsedRes.results)) {
-          results = parsedRes.results.filter(isRunnerResultItem);
-        }
-      }
+      const results: RunnerResultItem[] = Array.isArray(hostPayload?.results)
+        ? hostPayload.results.filter(isRunnerResultItem)
+        : [];
+      const seq =
+        typeof hostPayload?.seq === "number" ? hostPayload.seq : thisSeq;
       if (results.length !== expectedCount) {
         this.killHost();
         throw new Error(
@@ -506,21 +500,11 @@ type FileCoverageData = {
   b?: Record<string, number[]>;
 };
 
-type ParsedHostResponse = {
-  seq?: number;
-  tag?: "value" | "timeout" | "skip" | "error";
-  values?: unknown[];
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
+type NodeHostResponse = {
+  results: RunnerResultItem[];
+  seq: number;
   coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<string, ValidatorResult>;
 };
-
-function isParsedHostResponse(val: unknown): val is ParsedHostResponse {
-  return typeof val === "object" && val !== null;
-}
 
 function getModuleFilename(
   module: NodeJS.Module | string,

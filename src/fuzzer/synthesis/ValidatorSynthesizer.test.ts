@@ -73,8 +73,7 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain("let b: f64 = r.get_in(1).unwrap();");
     expect(result.skeleton).toContain("let out: i32 = r.get_out().unwrap();");
     expect(result.skeleton).toContain("ValidatorResult::Pass");
-    expect(result.skeleton).toContain("// Extract input arguments");
-    expect(result.skeleton).toContain("// Validate properties");
+    expect(result.skeleton).toContain("// Assert properties");
     expect(result.fullTemplate).toContain(
       "use nanofuzz_runtime::FuzzTestResult;\nuse nanofuzz_runtime::ValidatorResult;\n"
     );

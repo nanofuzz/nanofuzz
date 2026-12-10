@@ -43,6 +43,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -352,7 +353,7 @@ public class JavaRunnerHost {
     final Method finalMethod = targetMethod;
     final Object[] finalArgs = convertedArgs;
 
-    // Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals
+    // Batch generator invocations to reduce IPC bridge roundtrips
     int repetitions = 1;
     if (req.containsKey("repetitions") && req.get("repetitions") instanceof Number num) {
       repetitions = Math.max(1, num.intValue());
@@ -402,11 +403,17 @@ public class JavaRunnerHost {
       Object outputValue = null;
       Throwable caughtException = null;
 
+      Future<Object> future = null;
       try {
         Callable<Object> task = () -> wrapJsonn(finalMethod.invoke(finalInstance, finalArgs));
-        Future<Object> future = executor.submit(task);
+        future = executor.submit(task);
         outputValue = timeout > 0 ? future.get(timeout, TimeUnit.MILLISECONDS) : future.get();
       } catch (TimeoutException te) {
+        if (future != null) {
+          future.cancel(true);
+        }
+        executor.shutdownNow();
+        executor = createExecutor();
         item.put("tag", "timeout");
       } catch (Throwable t) {
         Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
@@ -428,6 +435,14 @@ public class JavaRunnerHost {
             caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString());
         item.put("stack", getStackTrace(caughtException));
         item.put("source", "put");
+        Throwable cause = caughtException.getCause();
+        if (cause != null && cause != caughtException) {
+          Map<String, Object> causeMap = new LinkedHashMap<>();
+          causeMap.put("name", cause.getClass().getSimpleName());
+          causeMap.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+          causeMap.put("stack", getStackTrace(cause));
+          item.put("cause", causeMap);
+        }
       } else {
         item.put("tag", "value");
         item.put("value", outputValue);
@@ -436,9 +451,26 @@ public class JavaRunnerHost {
       Map<String, Object> valMap = new LinkedHashMap<>();
       if (!validators.isEmpty() && !"skip".equals(item.get("tag"))) {
         boolean isException = caughtException != null;
-        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException, "timeout".equals(item.get("tag")));
+        com.nanofuzz.runtime.ExceptionDetails details = null;
+        if (isException) {
+          com.nanofuzz.runtime.ExceptionDetails causeDetails = null;
+          Throwable cause = caughtException.getCause();
+          if (cause != null && cause != caughtException) {
+            causeDetails = new com.nanofuzz.runtime.ExceptionDetails(
+                cause.getClass().getName(),
+                cause.getMessage() != null ? cause.getMessage() : cause.toString(),
+                getStackTrace(cause));
+          }
+          details = new com.nanofuzz.runtime.ExceptionDetails(
+              caughtException.getClass().getName(),
+              caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString(),
+              getStackTrace(caughtException),
+              causeDetails);
+        }
+        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
+            "timeout".equals(item.get("tag")), details);
         for (String vName : validators) {
-          valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
+          valMap.put(vName, executeValidatorWithTimeout(targetClass, finalInstance, vName, resultObj, timeout));
         }
       }
       item.put("validators", valMap);
@@ -509,6 +541,54 @@ public class JavaRunnerHost {
   } // fn: handleRequest
 
   /**
+   * Invokes a companion property validator method under timeout supervision.
+   *
+   * @param targetClass    The class containing the validator method
+   * @param targetInstance Instance of the target class (if non-static)
+   * @param validatorName  Name of the validator method
+   * @param resultObj      The FuzzTestResult object to validate
+   * @param timeout        Timeout in milliseconds (0 for no timeout)
+   * @return Validator result dictionary ({tag: "value"|"error"|"skip"|"timeout",
+   *         value/message})
+   */
+  private Map<String, Object> executeValidatorWithTimeout(
+      Class<?> targetClass,
+      Object targetInstance,
+      String validatorName,
+      FuzzTestResult resultObj,
+      long timeout) {
+    if (timeout <= 0) {
+      return executeValidator(targetClass, targetInstance, validatorName, resultObj);
+    }
+    Future<Map<String, Object>> vFuture = executor.submit(
+        () -> executeValidator(targetClass, targetInstance, validatorName, resultObj));
+    try {
+      return vFuture.get(timeout, TimeUnit.MILLISECONDS);
+    } catch (TimeoutException te) {
+      vFuture.cancel(true);
+      // Recycle the executor pool to dispose of any uncooperative non-terminating
+      // thread
+      executor.shutdownNow();
+      executor = createExecutor();
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "timeout");
+      return vRes;
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", "Validator interrupted");
+      return vRes;
+    } catch (ExecutionException ee) {
+      Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+      return vRes;
+    }
+  } // fn: executeValidatorWithTimeout
+
+  /**
    * Invokes a companion property validator method with the execution result.
    *
    * @param targetClass    The class containing the validator method
@@ -553,6 +633,10 @@ public class JavaRunnerHost {
       if (cause instanceof UnsatisfiedAssumptionException uae) {
         vRes.put("tag", "skip");
         vRes.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
+      } else if (cause instanceof AssertionError ae) {
+        vRes.put("tag", "value");
+        String msg = ae.getMessage() != null ? ae.getMessage() : "assertion failed";
+        vRes.put("value", List.of("fail", msg));
       } else {
         vRes.put("tag", "error");
         vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());

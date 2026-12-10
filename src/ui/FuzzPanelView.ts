@@ -20,6 +20,7 @@ import {
   Judgment,
 } from "../fuzzer/Types";
 import { getBaseOrigin } from "../Util";
+import { isRecord } from "../Util";
 import * as Parser from "../fuzzer/adapters/ParserAdapter";
 import {
   ArgValueType,
@@ -861,10 +862,19 @@ async function main() {
       //   ? { [allValidatorsLabel]: e.passedValidators }
       //   : {};
 
-      // Result for each property validator ("pass"" if passed)
+      // Result for each property validator ("pass" if passed)
       const validatorFns: Record<string, Judgment> = {};
-      e.passedValidators.forEach((j, i) => {
-        validatorFns[validators[i]] = j;
+      const validatorMessages: Record<string, string> = {};
+      const failSummaryMessages: string[] = [];
+      e.passedValidators.forEach(([j, msg], i) => {
+        const vName = validators[i];
+        validatorFns[vName] = j;
+        if (msg) {
+          validatorMessages[vName] = msg;
+          if (j === "fail") {
+            failSummaryMessages.push(msg);
+          }
+        }
       });
 
       // Name each input argument and make it clear which inputs were not provided
@@ -894,8 +904,7 @@ async function main() {
         outputs[`output`] =
           err.display ?? `(${err.fnName} ${err.kind}) ${err.message}`;
       } else if (e.exception) {
-        outputs[`output`] =
-          e.exceptionDisplay ?? "(exception) " + e.exceptionMessage;
+        outputs[`output`] = e.exceptionDisplay ?? "(exception)";
       }
       if (e.timeout) {
         outputs[`output`] = "(timeout)";
@@ -924,6 +933,8 @@ async function main() {
           ...passedHuman,
           ...pinned,
           ...expectedOutput,
+          _validatorMessages: validatorMessages,
+          _validatorSummaryMessage: failSummaryMessages.join("; "),
         });
       }
     } // for: each result
@@ -1978,7 +1989,15 @@ function drawTableBody({
             cell.classList.add("classErrorOn", "colGroupStart", "colGroupEnd");
             const span = cell.appendChild(document.createElement("span"));
             span.classList.add("codicon", "codicon-error");
-            span.setAttribute("title", "failed");
+            const summaryMsg =
+              typeof e._validatorSummaryMessage === "string" &&
+              e._validatorSummaryMessage.length > 0
+                ? e._validatorSummaryMessage
+                : undefined;
+            span.setAttribute(
+              "title",
+              summaryMsg ? `failed: ${summaryMsg}` : "failed"
+            );
           }
         } // if useProperty
       } else if (validators.indexOf(k) !== -1) {
@@ -2007,7 +2026,17 @@ function drawTableBody({
           } else {
             cell.classList.add("classErrorOn", "colGroupStart", "colGroupEnd");
             span.classList.add("codicon", "codicon-error");
-            span.setAttribute("title", "failed");
+            const vMessages = isRecord(e._validatorMessages)
+              ? e._validatorMessages
+              : undefined;
+            const specificMsg =
+              vMessages && typeof vMessages[k] === "string"
+                ? vMessages[k]
+                : undefined;
+            span.setAttribute(
+              "title",
+              specificMsg ? `failed: ${specificMsg}` : "failed"
+            );
           }
           if (columnSortOrders[type][expandLabel] === "asc") {
             cell.classList.add("hidden"); // hide individual validator columns if currently collapsed

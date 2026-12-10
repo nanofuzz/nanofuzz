@@ -25,6 +25,23 @@ func TestAssume(t *testing.T) {
 	runtime.Assume(false, "should fail")
 }
 
+func TestAssert(t *testing.T) {
+	// Should not panic on true
+	runtime.Assert(true, "must be true")
+
+	// Should panic with AssertionError on false
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Errorf("expected Assert(false) to panic, but it did not")
+		}
+		if _, ok := r.(runtime.AssertionError); !ok {
+			t.Errorf("expected AssertionError panic, got %T: %v", r, r)
+		}
+	}()
+	runtime.Assert(false, "should fail")
+}
+
 func TestImplicitOracle(t *testing.T) {
 	if runtime.ImplicitOracle(nil) {
 		t.Errorf("expected nil to fail ImplicitOracle")
@@ -86,5 +103,41 @@ func TestCoverageTracking(t *testing.T) {
 	}
 	if len(fileCov.B["0"]) != 2 || fileCov.B["0"][0] != 0 || fileCov.B["0"][1] != 1 {
 		t.Errorf("unexpected branch hits: %v", fileCov.B)
+	}
+}
+
+func TestFuzzTestResultExceptionDetails(t *testing.T) {
+	isPanic := true
+	details := &runtime.ExceptionDetails{
+		Name:    "Panic",
+		Message: "panic error",
+		IsPanic: &isPanic,
+		Cause: &runtime.ExceptionCause{
+			Name:    "UnderlyingError",
+			Message: "root cause",
+		},
+	}
+	res := runtime.FuzzTestResult{
+		In:               []any{1, 2},
+		Out:              nil,
+		Exception:        true,
+		Timeout:          false,
+		ExceptionDetails: details,
+	}
+
+	if !res.Exception {
+		t.Errorf("expected Exception to be true")
+	}
+	if res.ExceptionDetails == nil {
+		t.Fatalf("expected ExceptionDetails to not be nil")
+	}
+	if res.ExceptionDetails.Name != "Panic" {
+		t.Errorf("expected ExceptionDetails.Name to be 'Panic', got '%s'", res.ExceptionDetails.Name)
+	}
+	if res.ExceptionDetails.IsPanic == nil || !*res.ExceptionDetails.IsPanic {
+		t.Errorf("expected ExceptionDetails.IsPanic to be true")
+	}
+	if res.ExceptionDetails.Cause == nil || res.ExceptionDetails.Cause.Name != "UnderlyingError" {
+		t.Errorf("expected Cause.Name to be 'UnderlyingError'")
 	}
 }

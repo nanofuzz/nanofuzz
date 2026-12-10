@@ -419,6 +419,239 @@ public class ValidatorTest {
     await runner.onRunEnd();
   });
 
+  it("captures java assert statements and reports them as fail tuple", async () => {
+    const javaPath = path.join(tempDir, "AssertValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class AssertValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String assertValidator(FuzzTestResult r) {
+        int inVal = r.getIn(0);
+        assert inVal > 10 : "inVal must be greater than 10";
+        return "pass";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("handles Java validators validating PUT exceptions and structured exception details", async () => {
+    const javaPath = path.join(tempDir, "ExceptionValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class ExceptionValidatorTest {
+    public static int throwsOnNegative(int x) {
+        if (x < 0) {
+            throw new IllegalArgumentException("negative value rejected");
+        }
+        return x * 2;
+    }
+
+    public static ValidatorResult exnValidator(FuzzTestResult r) {
+        if (r.isException()) {
+            if (r.getExceptionDetails() != null &&
+                "java.lang.IllegalArgumentException".equals(r.getExceptionDetails().getName()) &&
+                r.getExceptionDetails().getMessage().contains("negative value rejected")) {
+                return ValidatorResult.PASS;
+            }
+            return ValidatorResult.FAIL;
+        }
+        int outVal = r.getOut();
+        return ValidatorResult.from(outVal >= 0);
+    }
+
+    public static String failValidator(FuzzTestResult r) {
+        return "fail";
+    }
+
+    public static String unknownValidator(FuzzTestResult r) {
+        return "unknown";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["throwsOnNegative"];
+    const exnVal = program.functionsExported["exnValidator"];
+    const failVal = program.functionsExported["failValidator"];
+    const unkVal = program.functionsExported["unknownValidator"];
+    const env = createTestEnv(fnDef, [
+      exnVal.getRef(),
+      failVal.getRef(),
+      unkVal.getRef(),
+    ]);
+
+    const runner = new JavaRunner(javaPath, "throwsOnNegative", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, [
+      "exnValidator",
+      "failValidator",
+      "unknownValidator",
+    ]);
+
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["exnValidator"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+    expect(res.results[0].validators!["failValidator"]).toEqual({
+      tag: "value",
+      value: "fail",
+    });
+    expect(res.results[0].validators!["unknownValidator"]).toEqual({
+      tag: "value",
+      value: "unknown",
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("captures unhandled exception in Java property validator without terminating host", async () => {
+    const javaPath = path.join(tempDir, "BuggyValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class BuggyValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String buggyValidator(FuzzTestResult r) {
+        throw new NullPointerException("unhandled validator bug");
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const buggyVal = program.functionsExported["buggyValidator"];
+    const env = createTestEnv(fnDef, [buggyVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, ["buggyValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["buggyValidator"].tag).toBe("error");
+    if (res.results[0].validators!["buggyValidator"].tag === "error") {
+      expect(res.results[0].validators!["buggyValidator"].message).toContain(
+        "unhandled validator bug"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("handles hanging Java validator with timeout without hanging host", async () => {
+    const javaPath = path.join(tempDir, "HangingValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class HangingValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String hangingValidator(FuzzTestResult r) {
+        while (true) {
+            // infinite loop in validator
+        }
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const hangingVal = program.functionsExported["hangingValidator"];
+    const env = createTestEnv(fnDef, [hangingVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 200, ["hangingValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["hangingValidator"]).toEqual({
+      tag: "timeout",
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("executes Java property validators when the PUT times out", async () => {
+    const javaPath = path.join(tempDir, "PutTimeoutTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class PutTimeoutTest {
+    public static int hanging(int x) {
+        while (true) {}
+    }
+
+    public static ValidatorResult timeoutValidator(FuzzTestResult r) {
+        return r.isTimeout() ? ValidatorResult.PASS : ValidatorResult.FAIL;
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["hanging"];
+    const valDef = program.functionsExported["timeoutValidator"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "hanging", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["timeoutValidator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with BigInteger, byte[], Set, and Map across MessagePack IPC", async () => {
     const javaPath = path.join(tempDir, "DataTypes.java");
     fs.writeFileSync(

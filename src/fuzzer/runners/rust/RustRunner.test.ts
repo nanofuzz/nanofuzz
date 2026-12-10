@@ -519,6 +519,51 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     await runner.onRunEnd();
   });
 
+  it("captures rust assert! failures in validators and reports failure tuple with message", async () => {
+    const rsPath = path.join(tempDir, "assert_validator_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, assert};
+
+pub fn identity(x: i32) -> i32 {
+    x
+}
+
+pub fn assertValidator(r: &FuzzTestResult) -> &'static str {
+    let in_val: i32 = r.get_in(0).unwrap();
+    assert!(in_val > 10, "in_val must be greater than 10");
+    "pass"
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["assertValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toContain("in_val must be greater than 10");
+        }
+      }
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const rsPath = path.join(tempDir, "timeout_test.rs");
     fs.writeFileSync(
@@ -610,6 +655,172 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     expect(res3.results[0].tag).toBe("value");
     if (res3.results[0].tag === "value") {
       expect(res3.results[0].value).toBe(11);
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("executes Rust property validators when the PUT panics", async () => {
+    const rsPath = path.join(tempDir, "validator_panic_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::FuzzTestResult;
+
+pub fn panicking_fn(x: i32) -> i32 {
+    if x < 0 {
+        panic!("negative input rejected");
+    }
+    x * 2
+}
+
+pub fn panic_validator(r: &FuzzTestResult) -> &'static str {
+    if r.exception {
+        "pass"
+    } else {
+        "fail"
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["panicking_fn"];
+    const validatorDef = program.functionsExported["panic_validator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "panicking_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["panic_validator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["panic_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("handles Rust validators with multiple companions, direct returns, and unhandled panics", async () => {
+    const rsPath = path.join(tempDir, "multi_val_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn target(x: i32) -> i32 {
+    x * 2
+}
+
+pub fn pass_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Pass
+}
+
+pub fn fail_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Fail
+}
+
+pub fn unknown_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Unknown
+}
+
+pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    panic!("validator panic: unhandled defect");
+}
+
+pub fn crash_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    let empty: Vec<i32> = Vec::new();
+    let _val = empty[99];
+    ValidatorResult::Pass
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["target"];
+    const vPass = program.functionsExported["pass_validator"];
+    const vFail = program.functionsExported["fail_validator"];
+    const vUnk = program.functionsExported["unknown_validator"];
+    const vPanic = program.functionsExported["panic_validator"];
+    const vCrash = program.functionsExported["crash_validator"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vPanic.getRef(),
+      vCrash.getRef(),
+    ]);
+
+    const runner = new RustRunner(rsPath, "target", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, [
+      "pass_validator",
+      "fail_validator",
+      "unknown_validator",
+      "panic_validator",
+      "crash_validator",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["pass_validator"]).toEqual({ tag: "value", value: "pass" });
+    expect(vals!["fail_validator"]).toEqual({ tag: "value", value: "fail" });
+    expect(vals!["unknown_validator"]).toEqual({
+      tag: "value",
+      value: "unknown",
+    });
+    expect(vals!["panic_validator"].tag).toBe("error");
+    if (vals!["panic_validator"].tag === "error") {
+      expect(vals!["panic_validator"].message).toContain(
+        "validator panic: unhandled defect"
+      );
+    }
+    // Natural crash must be detected as an error, NOT a test failure tuple
+    expect(vals!["crash_validator"].tag).toBe("error");
+
+    await runner.onRunEnd();
+  });
+
+  it("executes Rust property validators when the PUT times out", async () => {
+    const rsPath = path.join(tempDir, "validator_timeout_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn hanging_fn(x: i32) -> i32 {
+    loop {}
+}
+
+pub fn hanging_validator(r: &FuzzTestResult) -> ValidatorResult {
+    if r.timeout {
+        ValidatorResult::Pass
+    } else {
+        ValidatorResult::Fail
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["hanging_fn"];
+    const validatorDef = program.functionsExported["hanging_validator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "hanging_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["hanging_validator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["hanging_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toBe("pass");
     }
 
     await runner.onRunEnd();

@@ -12,24 +12,11 @@ import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
-import { normalizePathForKey } from "../../Util";
+import { isError, normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
 import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
-
-export type VirgilHostResponse = {
-  results?: RunnerResultItem[];
-  tag?: "value" | "skip" | "error" | "timeout";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  seq?: number;
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: Record<string, unknown>;
-};
 
 /**
  * Test runner for compiled Virgil targets.
@@ -159,7 +146,7 @@ export class VirgilRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: VirgilHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: VirgilHostPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
@@ -203,11 +190,19 @@ export class VirgilRunner extends AbstractRunner {
 
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
+      const hostValidators = normalizeValidators(hostPayload.validators);
       let results: RunnerResultItem[] = [];
 
       if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
+        results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
+          if (item.validators) {
+            return {
+              ...item,
+              validators: normalizeValidators(item.validators),
+            };
+          }
+          return item;
+        });
       } else if (isRunnerResultItem(hostPayload)) {
         results = [
           {
@@ -240,8 +235,54 @@ export class VirgilRunner extends AbstractRunner {
 
       if (e instanceof Error) {
         if (e.name === PutTimeoutName || e.message === "PutTimeout") {
+          let timeoutValidators: Record<string, ValidatorResult> | undefined;
+          if (validators && validators.length > 0) {
+            try {
+              const freshHost = await this._getHost();
+              const vReq = {
+                cmd: "validate_timeout",
+                seq: thisSeq,
+                args: inputs,
+                repetitions: 1,
+                validators: validators ?? [],
+              };
+              const vPacked = JSONN.pack(vReq);
+              freshHost.sendMessage(
+                Buffer.from(
+                  vPacked.buffer,
+                  vPacked.byteOffset,
+                  vPacked.byteLength
+                )
+              );
+              const vResBuf = await freshHost.getResponseBuffer(3000);
+              const vPayload = JSONN.unpack<VirgilHostPayload>(vResBuf);
+              timeoutValidators = normalizeValidators(
+                vPayload.results?.[0]?.validators
+              );
+            } catch (err: unknown) {
+              this.killHost();
+              const errMsg = isError(err) ? err.message : String(err);
+              timeoutValidators = {};
+              for (const vName of validators) {
+                timeoutValidators[vName] = {
+                  tag:
+                    isError(err) &&
+                    (err.name === PutTimeoutName ||
+                      err.message === "PutTimeout")
+                      ? "timeout"
+                      : "error",
+                  message: errMsg,
+                };
+              }
+            }
+          }
           return {
-            results: [{ tag: "timeout" }],
+            results: [
+              {
+                tag: "timeout",
+                ...(timeoutValidators ? { validators: timeoutValidators } : {}),
+              },
+            ],
             seq: thisSeq,
             env: {},
           };
@@ -402,3 +443,23 @@ export class VirgilRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: VirgilRunner
+
+type VirgilHostPayload = RunnerResult & {
+  validators?: Record<string, ValidatorResult>;
+  coverageData?: CoverageMapData;
+};
+
+function normalizeValidators(
+  raw?: Record<string, ValidatorResult>
+): Record<string, ValidatorResult> | undefined {
+  if (!raw) return undefined;
+  const norm: Record<string, ValidatorResult> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v.tag === "value" && typeof v.value === "boolean") {
+      norm[k] = { tag: "value", value: v.value ? "pass" : "fail" };
+    } else {
+      norm[k] = v;
+    }
+  }
+  return norm;
+} // fn: normalizeValidators

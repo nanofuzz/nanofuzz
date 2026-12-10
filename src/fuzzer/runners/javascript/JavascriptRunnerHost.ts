@@ -200,8 +200,7 @@ async function main() {
       continue;
     }
 
-    const repetitions =
-      typeof input.repetitions === "number" ? Math.max(1, input.repetitions) : 1;
+    const repetitions = Math.max(1, input.repetitions);
 
     const results: Array<{
       tag: "value" | "timeout" | "skip" | "error";
@@ -225,7 +224,11 @@ async function main() {
         if (exec.tag === "timeout") {
           results.push({ tag: "timeout", validators: {} });
         } else if (exec.tag === "skip") {
-          results.push({ tag: "skip", message: exec.errMsg ?? "", validators: {} });
+          results.push({
+            tag: "skip",
+            message: exec.errMsg ?? "",
+            validators: {},
+          });
         } else if (exec.tag === "error") {
           results.push({
             tag: "error",
@@ -238,7 +241,8 @@ async function main() {
         } else {
           results.push({
             tag: "value",
-            value: exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
+            value:
+              exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
             validators: {},
           });
         }
@@ -256,15 +260,27 @@ async function main() {
         input.validators &&
         input.validators.length > 0
       ) {
-        const fuzzResultObj = {
-          in: hydratedArgs,
-          out:
-            exec.tag === "value"
-              ? sanitizeOutput(exec.value)
-              : "timeout or exception",
-          exception: exec.tag === "error",
-          timeout: exec.tag === "timeout",
-        };
+        const fuzzResultObj =
+          exec.tag === "error"
+            ? {
+                in: hydratedArgs,
+                out: undefined,
+                exception: true as const,
+                timeout: false,
+                exceptionDetails: {
+                  name: exec.errName ?? "Error",
+                  message: exec.errMsg ?? "",
+                  stack: exec.errStack,
+                  cause: exec.errCause,
+                },
+              }
+            : {
+                in: hydratedArgs,
+                out:
+                  exec.tag === "value" ? sanitizeOutput(exec.value) : undefined,
+                exception: false as const,
+                timeout: exec.tag === "timeout",
+              };
 
         for (const vName of input.validators) {
           try {
@@ -275,9 +291,18 @@ async function main() {
               input.timeout
             );
             if (vExec.tag === "value") {
+              let normVal = sanitizeOutput(vExec.value);
+              // Normalize legacy boolean | undefined returns to standard verdicts
+              if (normVal === true) {
+                normVal = "pass";
+              } else if (normVal === false) {
+                normVal = "fail";
+              } else if (normVal === undefined) {
+                normVal = "unknown";
+              }
               validatorResults[vName] = {
                 tag: "value",
-                value: sanitizeOutput(vExec.value),
+                value: normVal,
               };
             } else if (vExec.tag === "timeout") {
               validatorResults[vName] = { tag: "timeout" };
@@ -285,6 +310,11 @@ async function main() {
               validatorResults[vName] = {
                 tag: "skip",
                 message: vExec.errMsg ?? "",
+              };
+            } else if (vExec.errName === "AssertionError") {
+              validatorResults[vName] = {
+                tag: "value",
+                value: ["fail", vExec.errMsg ?? "assertion failed"],
               };
             } else {
               validatorResults[vName] = {
@@ -360,6 +390,7 @@ async function invokeWithTimeout(
   errName?: string;
   errMsg?: string;
   errStack?: string;
+  errCause?: { name: string; message: string; stack?: string };
 }> {
   try {
     const startExecTime = performance.now();
@@ -408,11 +439,28 @@ async function invokeWithTimeout(
     } else if (isError(e) && e.name === "UnsatisfiedAssumption") {
       return { tag: "skip", errMsg: e.message };
     } else if (isError(e)) {
+      let causeObj:
+        | { name: string; message: string; stack?: string }
+        | undefined;
+      const rawCause = Reflect.get(e, "cause");
+      if (isError(rawCause)) {
+        causeObj = {
+          name: rawCause.name,
+          message: rawCause.message,
+          stack: rawCause.stack,
+        };
+      } else if (rawCause !== undefined && rawCause !== null) {
+        causeObj = {
+          name: typeof rawCause === "object" ? "Object" : "Error",
+          message: String(rawCause),
+        };
+      }
       return {
         tag: "error",
         errName: e.name,
         errMsg: e.message,
         errStack: e.stack ?? "",
+        errCause: causeObj,
       };
     } else {
       return {

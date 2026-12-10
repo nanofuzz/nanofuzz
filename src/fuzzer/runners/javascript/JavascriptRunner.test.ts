@@ -238,6 +238,304 @@ module.exports = { sample };
     }
   });
 
+  it("handles validator assert throws, tuple returns, and v0.3 boolean returns", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-validators-")
+    );
+    const jsPath = path.join(tmpDir, "validatorModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `const assert = require("node:assert");
+
+function target(x) {
+  return x * 2;
+}
+
+function assertVal(r) {
+  assert(r.out > 10, "out must be greater than 10");
+  return "pass";
+}
+
+function tupleFailVal(r) {
+  if (r.out <= 10) {
+    return ["fail", "explicit tuple failure"];
+  }
+  return "pass";
+}
+
+function boolVal(r) {
+  return r.out > 10;
+}
+
+module.exports = { target, assertVal, tupleFailVal, boolVal };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "target");
+      await runner.onRunStart();
+
+      // Case 1: x = 2 -> out = 4 <= 10. assertVal throws AssertionError, tupleFailVal returns ["fail", ...], boolVal returns false
+      const resFail = await runner.run([2], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      expect(resFail.results[0].tag).toBe("value");
+      const vFail = resFail.results[0].validators;
+      expect(vFail).toBeDefined();
+      expect(vFail!["assertVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "out must be greater than 10"],
+      });
+      expect(vFail!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "explicit tuple failure"],
+      });
+      expect(vFail!["boolVal"]).toEqual({
+        tag: "value",
+        value: "fail",
+      });
+
+      // Case 2: x = 10 -> out = 20 > 10. All pass
+      const resPass = await runner.run([10], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      const vPass = resPass.results[0].validators;
+      expect(vPass).toBeDefined();
+      expect(vPass!["assertVal"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(vPass!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(vPass!["boolVal"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles validators validating PUT exceptions and structured exceptionDetails", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-val-exn-")
+    );
+    const jsPath = path.join(tmpDir, "validatorExnModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function throwsOnNegative(x) {
+  if (x < 0) {
+    throw new TypeError("negative value rejected");
+  }
+  return x * 2;
+}
+
+function exnValidator(r) {
+  if (r.exception) {
+    if (
+      r.exceptionDetails &&
+      r.exceptionDetails.name === "TypeError" &&
+      r.exceptionDetails.message.includes("negative value rejected")
+    ) {
+      return "pass";
+    }
+    return ["fail", "unexpected exception details"];
+  }
+  return r.out >= 0 ? "pass" : "fail";
+}
+
+function stringFailValidator(r) {
+  return "fail";
+}
+
+function stringUnknownValidator(r) {
+  return "unknown";
+}
+
+module.exports = {
+  throwsOnNegative,
+  exnValidator,
+  stringFailValidator,
+  stringUnknownValidator,
+};
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "throwsOnNegative");
+      await runner.onRunStart();
+
+      // Case 1: Target throws exception on x = -5
+      const resExn = await runner.run([-5], 2000, [
+        "exnValidator",
+        "stringFailValidator",
+        "stringUnknownValidator",
+      ]);
+      expect(resExn.results[0].tag).toBe("error");
+      const vExn = resExn.results[0].validators;
+      expect(vExn).toBeDefined();
+      expect(vExn!["exnValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(vExn!["stringFailValidator"]).toEqual({
+        tag: "value",
+        value: "fail",
+      });
+      expect(vExn!["stringUnknownValidator"]).toEqual({
+        tag: "value",
+        value: "unknown",
+      });
+
+      // Case 2: Target succeeds on x = 5
+      const resOk = await runner.run([5], 2000, ["exnValidator"]);
+      expect(resOk.results[0].tag).toBe("value");
+      const vOk = resOk.results[0].validators;
+      expect(vOk).toBeDefined();
+      expect(vOk!["exnValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("executes JavaScript property validators when the PUT times out", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-put-timeout-")
+    );
+    const jsPath = path.join(tmpDir, "putTimeoutModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function hanging(x) {
+  while (true) {}
+}
+
+function timeoutValidator(r) {
+  return r.timeout ? "pass" : "fail";
+}
+
+module.exports = { hanging, timeoutValidator };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "hanging");
+      await runner.onRunStart();
+
+      const res = await runner.run([1], 100, ["timeoutValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles validator that throws an unhandled error or times out", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-val-err-")
+    );
+    const jsPath = path.join(tmpDir, "validatorErrModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function target(x) {
+  return x + 1;
+}
+
+function buggyValidator(r) {
+  throw new Error("validator internal bug");
+}
+
+function hangingValidator(r) {
+  while (true) {}
+}
+
+module.exports = { target, buggyValidator, hangingValidator };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "target");
+      await runner.onRunStart();
+
+      // Buggy validator throws unhandled Error
+      const resErr = await runner.run([1], 2000, ["buggyValidator"]);
+      expect(resErr.results[0].tag).toBe("value");
+      const vErr = resErr.results[0].validators;
+      expect(vErr).toBeDefined();
+      expect(vErr!["buggyValidator"].tag).toBe("error");
+      if (vErr!["buggyValidator"].tag === "error") {
+        expect(vErr!["buggyValidator"].message).toContain(
+          "validator internal bug"
+        );
+      }
+
+      // Hanging validator should time out
+      const resTimeout = await runner.run([1], 200, ["hangingValidator"]);
+      expect(resTimeout.results[0].tag).toBe("value");
+      const vTimeout = resTimeout.results[0].validators;
+      expect(vTimeout).toBeDefined();
+      expect(vTimeout!["hangingValidator"]).toEqual({ tag: "timeout" });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   it("error when host returns empty or undefined or mismatched results", async () => {
     const tmpDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "nanofuzz-jsrunner-contract-")

@@ -168,6 +168,7 @@ let () =
       if msg <> Msgpck.Nil then begin
         let seq = get_int (find_key "seq" msg) in
         let args = get_list (find_key "args" msg) in
+        let timeout_ms = get_int (find_key "timeout" msg) in
         let validators =
           match find_key "validators" msg with
           | Msgpck.List l ->
@@ -212,18 +213,61 @@ let () =
           send_msgpck stdout resp;
           loop ()
         | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
+          let is_timeout = ref false in
           let call_res =
-            try
-              /* __NANOFUZZ_FN_CALL__ */
-            with
-            | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
-            | exn ->
-              let bt = Printexc.get_backtrace () in
-              Error (`Exn (Printexc.to_string exn, bt))
+            let old_handler =
+              if timeout_ms > 0 then
+                Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise (Failure "Nanofuzz_PUT_Timeout")))
+              else Sys.Signal_default
+            in
+            let () =
+              if timeout_ms > 0 then begin
+                let sec = float_of_int timeout_ms /. 1000.0 in
+                ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = sec })
+              end
+            in
+            let res =
+              try
+                /* __NANOFUZZ_FN_CALL__ */
+              with
+              | Failure msg when msg = "Nanofuzz_PUT_Timeout" ->
+                is_timeout := true;
+                Error (`Timeout)
+              | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
+              | exn ->
+                let bt = Printexc.get_backtrace () in
+                Error (`Exn (Printexc.to_string exn, bt))
+            in
+            if timeout_ms > 0 then begin
+              ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+              Sys.set_signal Sys.sigalrm old_handler
+            end;
+            res
           in
 
           let response =
             match call_res with
+            | Error (`Timeout) ->
+              let val_results = ref [] in
+              let out_msgpck = Msgpck.Nil in
+              let is_exn = false in
+              let is_timeout = true in
+              let exn_msg = "" in
+              let bt = "" in
+              /* __NANOFUZZ_VALIDATORS__ */
+              let val_assoc =
+                if !val_results = [] then []
+                else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+              in
+              Msgpck.Map [
+                (Msgpck.String "results", Msgpck.List [
+                  Msgpck.Map ([
+                    (Msgpck.String "tag", Msgpck.String "timeout");
+                    (Msgpck.String "coverageData", cov_to_msgpck ());
+                  ] @ val_assoc)
+                ]);
+                (Msgpck.String "seq", Msgpck.Int seq);
+              ]
             | Error (`Skip skip_msg) ->
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [
@@ -236,21 +280,34 @@ let () =
                 (Msgpck.String "seq", Msgpck.Int seq);
               ]
             | Error (`Exn (exn_msg, bt)) ->
+              let val_results = ref [] in
+              let out_msgpck = Msgpck.Nil in
+              let is_exn = true in
+              let is_timeout = false in
+              /* __NANOFUZZ_VALIDATORS__ */
+              let val_assoc =
+                if !val_results = [] then []
+                else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+              in
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
+                  Msgpck.Map ([
                     (Msgpck.String "tag", Msgpck.String "error");
                     (Msgpck.String "name", Msgpck.String "Exception");
                     (Msgpck.String "message", Msgpck.String exn_msg);
                     (Msgpck.String "stack", Msgpck.String bt);
                     (Msgpck.String "source", Msgpck.String "put");
                     (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
+                  ] @ val_assoc)
                 ]);
                 (Msgpck.String "seq", Msgpck.Int seq);
               ]
             | Ok out_msgpck ->
               let val_results = ref [] in
+              let is_exn = false in
+              let is_timeout = false in
+              let exn_msg = "" in
+              let bt = "" in
               /* __NANOFUZZ_VALIDATORS__ */
               let val_assoc =
                 if !val_results = [] then []

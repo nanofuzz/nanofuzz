@@ -103,17 +103,14 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  # Extract input arguments and return value from the execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  # Validate properties and return "pass", "fail", or "unknown"`
+      `\n  # Assert properties\n  # assert not ${validatorArgs.resultArgName}['exception'], "<message>"`
     );
-    bodyLines.push(`  return "pass"\n`);
+    bodyLines.push(`\n  return "pass"\n`);
 
     const skeleton = `\n\ndef ${validatorName}${validatorArgs.str} -> Literal["pass", "fail", "unknown"]:\n${bodyLines.join("\n")}`;
     const importData = imports.map((i) => i.stmt).join("");
@@ -159,17 +156,14 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  // Extract input arguments and return value from the execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Validate properties and return ValidatorResult::Pass, ValidatorResult::Fail, or ValidatorResult::Unknown`
+      `\n  // Assert properties\n  // assert!(!${validatorArgs.resultArgName}.is_exception(), "<message>");`
     );
-    bodyLines.push(`  ValidatorResult::Pass\n}`);
+    bodyLines.push(`\n  ValidatorResult::Pass\n}`);
 
     const skeleton = `\n\npub fn ${validatorName}(${validatorArgs.resultArgName}: &FuzzTestResult) -> ValidatorResult {\n${bodyLines.join("\n")}`;
     const importData = imports.map((i) => i.stmt).join("");
@@ -201,17 +195,14 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  (* Extract input arguments and return value from execution result *)"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  (* Validate properties and return Nanofuzz_runtime.Pass, Fail, or Unknown *)`
+      `\n  (* Assert properties *)\n  (* assert (not ${validatorArgs.resultArgName}.exception_thrown); *)`
     );
-    bodyLines.push(`  Nanofuzz_runtime.Pass`);
+    bodyLines.push(`\n  Nanofuzz_runtime.Pass`);
 
     const skeleton = `\n\nlet ${validatorName} (${validatorArgs.resultArgName} : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =\n${bodyLines.join("\n")}\n`;
     const importData = imports.map((i) => i.stmt).join("");
@@ -256,17 +247,14 @@ export function synthesizeValidator(
       },
     ];
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  // Extract input arguments and return value from the execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Validate properties and return ValidatorResult.PASS, ValidatorResult.FAIL, or ValidatorResult.UNKNOWN`
+      `\n  // Assert properties\n  // assert !${validatorArgs.resultArgName}.isException() : "<message>";`
     );
-    bodyLines.push(`  return ValidatorResult.PASS;\n}`);
+    bodyLines.push(`\n  return ValidatorResult.PASS;\n}`);
     const skeleton = `\n\npublic static ValidatorResult ${validatorName}(FuzzTestResult ${validatorArgs.resultArgName}) {\n${bodyLines.join("\n")}`;
     const importData = imports.map((i) => i.stmt).join("");
     const fullTemplate = `${importData}${skeleton.trimStart()}`;
@@ -303,17 +291,14 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "\t// Extract input arguments and return value from execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n\t// Validate properties and return runtime.Pass, runtime.Fail, or runtime.Unknown`
+      `\n\t// Assert properties\n\t// runtime.Assert(!${validatorArgs.resultArgName}.Exception, "<message>")`
     );
-    bodyLines.push(`\treturn runtime.Pass\n}`);
+    bodyLines.push(`\n\treturn runtime.Pass\n}`);
 
     const skeleton = `\n\nfunc ${validatorName}(${validatorArgs.resultArgName} runtime.FuzzTestResult) runtime.ValidatorResult {\n${bodyLines.join("\n")}`;
     const importData = imports.map((i) => i.stmt).join("");
@@ -348,27 +333,14 @@ export function synthesizeValidator(
 
     const imports: { name: string; stmt: string }[] = [];
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  // Extract input arguments and return value from execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
-    bodyLines.push(
-      `\n  // Validate properties and return true (pass) or false (fail)`
-    );
-    bodyLines.push(`  return true;\n}`);
+    bodyLines.push(`\n  return true;\n}`);
 
     const skeleton = `\n\ndef ${validatorName}(${validatorArgs.resultArgName}: FuzzTestResult) -> bool {\n${bodyLines.join("\n")}`;
     const fullTemplate = skeleton.trimStart();
-
-    return {
-      name: validatorName,
-      skeleton,
-      imports,
-      fullTemplate,
-    };
 
     return {
       name: validatorName,
@@ -405,17 +377,14 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
-    bodyLines.push(
-      "  // Extract input arguments and return value from the execution result"
-    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Validate properties and return "pass", "fail", or "unknown"`
+      `\n  // Assert properties\n  // assert(!${validatorArgs.resultArgName}.exception, "<message>");`
     );
-    bodyLines.push(`  return "pass";\n}`);
+    bodyLines.push(`\n  return "pass";\n}`);
 
     const skeleton = `\n\nexport function ${validatorName}${validatorArgs.str}: "pass" | "fail" | "unknown" {\n${bodyLines.join("\n")}`;
     const importData = imports.map((i) => i.stmt).join("");

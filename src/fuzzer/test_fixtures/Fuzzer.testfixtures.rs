@@ -133,6 +133,14 @@ pub fn shift_pointValidator(r: &FuzzTestResult) -> &'static str {
     }
 }
 
+pub fn test_always_fail_target(x: i32) -> i32 {
+    x.wrapping_add(1)
+}
+
+pub fn test_always_fail_targetValidator(_r: &FuzzTestResult) -> &'static str {
+    "fail"
+}
+
 pub fn transform_point(p: GeoPoint) -> GeoPoint {
     GeoPoint {
         x: p.x + 1,

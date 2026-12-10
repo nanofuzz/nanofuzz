@@ -261,4 +261,66 @@ func Add(a, b int) int {
     });
     expect(res.status).toBe(0);
   });
+
+  it("generates property validator test code when validators are present", () => {
+    const goSrc = `package mathutil
+
+import "github.com/nanofuzz/runtime"
+
+func Double(x int) int {
+    return x * 2
+}
+
+func DoubleValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    inVal := r.In[0].(int)
+    outVal := r.Out.(int)
+    if outVal == inVal*2 {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`;
+    const goPath = path.join(tempDir, "prop.go");
+    fs.writeFileSync(goPath, goSrc);
+
+    const testSet: FuzzTests = {
+      version: "0.1.0",
+      functions: {
+        Double: {
+          options: {
+            ...intOptions,
+            useProperty: true,
+          },
+          validators: ["DoubleValidator"],
+          isVoid: false,
+          tests: {
+            test1: {
+              input: [
+                { name: "x", offset: 0, value: 5, origin: { type: "user" } },
+              ],
+              output: [
+                {
+                  name: "out",
+                  offset: 0,
+                  value: 10,
+                  isException: false,
+                  origin: { type: "user" },
+                },
+              ],
+              pinned: true,
+            },
+          },
+        },
+      },
+    };
+
+    const adapter = new GoTestAdapter(testSet, goPath);
+    const testCode = adapter.toString();
+    expect(testCode).toContain('"github.com/nanofuzz/runtime"');
+    expect(testCode).toContain('"fmt"');
+    expect(testCode).toContain('t.Run("case_0_prop_DoubleValidator"');
+    expect(testCode).toContain("t.Skip(u.Message)");
+    expect(testCode).toContain("res := DoubleValidator(ftr)");
+    expect(testCode).toContain("if res == runtime.Fail {");
+  });
 });

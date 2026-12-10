@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/nanofuzz/runtime"
 	"github.com/nanofuzz/runtime/coverage"
@@ -33,6 +35,9 @@ type RunnerResultItemPayload struct {
 	Message      string                           `json:"message,omitempty"`
 	Name         string                           `json:"name,omitempty"`
 	Source       string                           `json:"source,omitempty"`
+	Stack        *string                          `json:"stack,omitempty"`
+	IsPanic      *bool                            `json:"isPanic,omitempty"`
+	Cause        *runtime.ExceptionCause          `json:"cause,omitempty"`
 	Validators   map[string]ValidatorResult       `json:"validators,omitempty"`
 	CoverageData map[string]coverage.FileCoverage `json:"coverageData,omitempty"`
 }
@@ -124,10 +129,12 @@ func main() {
 		var results []RunnerResultItemPayload
 		var values []any
 		var panicked any
+		var panicStack string
 		var isSkip bool
 		var skipMsg string
+		var isTimeout bool
 
-		func() {
+		executeCall := func() {
 			defer func() {
 				if r := recover(); r != nil {
 					if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
@@ -149,6 +156,7 @@ func main() {
 							}
 						} else {
 							panicked = r
+							panicStack = string(debug.Stack())
 						}
 					}
 				}
@@ -173,7 +181,22 @@ func main() {
 				/* __NANOFUZZ_FN_CALL__ */
 				values = append(values, singleOut)
 			}
-		}()
+		}
+
+		if input.Timeout > 0 && input.Repetitions <= 1 {
+			done := make(chan struct{})
+			go func() {
+				executeCall()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(time.Duration(input.Timeout) * time.Millisecond):
+				isTimeout = true
+			}
+		} else {
+			executeCall()
+		}
 
 		covData := coverage.TakeMultiHits(MANIFEST)
 
@@ -204,14 +227,16 @@ func main() {
 			continue
 		}
 
-		if panicked != nil {
+		var validatorsRes map[string]ValidatorResult
+		_ = panicStack
+		/* __NANOFUZZ_VALIDATORS__ */
+
+		if isTimeout {
 			resp := RunnerResultPayload{
 				Results: []RunnerResultItemPayload{
 					{
-						Tag:          "error",
-						Name:         "Panic",
-						Message:      fmt.Sprint(panicked),
-						Source:       "put",
+						Tag:          "timeout",
+						Validators:   validatorsRes,
 						CoverageData: covData,
 					},
 				},
@@ -221,8 +246,38 @@ func main() {
 			continue
 		}
 
-		var validatorsRes map[string]ValidatorResult
-		/* __NANOFUZZ_VALIDATORS__ */
+		if panicked != nil {
+			isP := true
+			var causeDetails *runtime.ExceptionCause
+			if errVal, ok := panicked.(error); ok {
+				if unwrap, ok := errVal.(interface{ Unwrap() error }); ok {
+					if uErr := unwrap.Unwrap(); uErr != nil {
+						causeDetails = &runtime.ExceptionCause{
+							Name:    fmt.Sprintf("%T", uErr),
+							Message: uErr.Error(),
+						}
+					}
+				}
+			}
+			resp := RunnerResultPayload{
+				Results: []RunnerResultItemPayload{
+					{
+						Tag:          "error",
+						Name:         "Panic",
+						Message:      fmt.Sprint(panicked),
+						Source:       "put",
+						Stack:        &panicStack,
+						IsPanic:      &isP,
+						Cause:        causeDetails,
+						Validators:   validatorsRes,
+						CoverageData: covData,
+					},
+				},
+				Seq: input.Seq,
+			}
+			_ = writeMsg(resp)
+			continue
+		}
 
 		var singleVal any
 		if len(values) > 0 {
