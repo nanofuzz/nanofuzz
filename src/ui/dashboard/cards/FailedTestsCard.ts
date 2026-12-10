@@ -79,19 +79,20 @@ export function renderFailedTestsCardLines(
 
   // Title line
   const displayedCount = model.recentFailures.length;
+  const uniqueCount = model.recentFailures.length;
   let titleDetail: string;
-  if (model.totalFailures === 0) {
+  if (model.totalFailures === 0 || uniqueCount === 0) {
     titleDetail = "0 detected";
-  } else if (model.totalFailures > displayedCount) {
-    titleDetail = `last ${displayedCount} of ${model.totalFailures} detected`;
+  } else if (uniqueCount > displayedCount) {
+    titleDetail = `last ${displayedCount} of ${uniqueCount} detected`;
   } else {
-    titleDetail = `${model.totalFailures} detected`;
+    titleDetail = `${uniqueCount} detected`;
   }
   const titleText = `Unique Test Failures (${titleDetail})`;
   const dashesNeeded = Math.max(0, innerWidth - (titleText.length + 3));
   const topBorder = `├─ ${titleText} ${"─".repeat(dashesNeeded)}┤`;
 
-  // Clean state: 0 failures
+  // 0 failures so far
   if (model.recentFailures.length === 0) {
     const cleanContent = padEndVisible("  0 failures", innerWidth);
     const contentLine = `│${cleanContent}│`;
