@@ -177,6 +177,49 @@ impl std::fmt::Display for UnsatisfiedAssumption {
 
 impl std::error::Error for UnsatisfiedAssumption {}
 
+/// Error panicked when an assertion condition is violated.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AssertionError {
+    pub message: String,
+}
+
+impl AssertionError {
+    /// Creates a new `AssertionError` with the given message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for AssertionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Assertion failed: {}", self.message)
+    }
+}
+
+impl std::error::Error for AssertionError {}
+
+/// Asserts that a condition is true. If false, panics with `AssertionError`.
+pub fn assert(condition: bool, message: Option<&str>) -> bool {
+    if !condition {
+        let msg = message.unwrap_or("assertion failed");
+        std::panic::panic_any(AssertionError::new(msg));
+    }
+    true
+} // fn: assert
+
+/// Macro equivalent to `assert!(condition, ...)`, panicking with `AssertionError`.
+#[macro_export]
+macro_rules! assert {
+    ($cond:expr $(,)?) => {
+        $crate::assert($cond, None)
+    };
+    ($cond:expr, $($arg:tt)+) => {
+        $crate::assert($cond, Some(&format!($($arg)+)))
+    };
+}
+
 /// Evaluates condition for truthiness. If condition is true, returns true.
 /// If condition is false, panics with `UnsatisfiedAssumption` to signal to NaNofuzz
 /// that this input should be filtered out.

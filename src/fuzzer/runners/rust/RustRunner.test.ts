@@ -729,6 +729,12 @@ pub fn unknown_validator(_r: &FuzzTestResult) -> ValidatorResult {
 pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
     panic!("validator panic: unhandled defect");
 }
+
+pub fn crash_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    let empty: Vec<i32> = Vec::new();
+    let _val = empty[99];
+    ValidatorResult::Pass
+}
 `
     );
 
@@ -738,11 +744,13 @@ pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
     const vFail = program.functionsExported["fail_validator"];
     const vUnk = program.functionsExported["unknown_validator"];
     const vPanic = program.functionsExported["panic_validator"];
+    const vCrash = program.functionsExported["crash_validator"];
     const env = createTestEnv(fnDef, [
       vPass.getRef(),
       vFail.getRef(),
       vUnk.getRef(),
       vPanic.getRef(),
+      vCrash.getRef(),
     ]);
 
     const runner = new RustRunner(rsPath, "target", env);
@@ -753,6 +761,7 @@ pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
       "fail_validator",
       "unknown_validator",
       "panic_validator",
+      "crash_validator",
     ]);
 
     expect(res.results[0].tag).toBe("value");
@@ -770,6 +779,8 @@ pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
         "validator panic: unhandled defect"
       );
     }
+    // Natural crash must be detected as an error, NOT a test failure tuple
+    expect(vals!["crash_validator"].tag).toBe("error");
 
     await runner.onRunEnd();
   });

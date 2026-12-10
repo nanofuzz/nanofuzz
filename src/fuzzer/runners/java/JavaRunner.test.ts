@@ -587,6 +587,44 @@ public class BuggyValidatorTest {
     await runner.onRunEnd();
   });
 
+  it("handles hanging Java validator with timeout without hanging host", async () => {
+    const javaPath = path.join(tempDir, "HangingValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class HangingValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String hangingValidator(FuzzTestResult r) {
+        while (true) {
+            // infinite loop in validator
+        }
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const hangingVal = program.functionsExported["hangingValidator"];
+    const env = createTestEnv(fnDef, [hangingVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 200, ["hangingValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["hangingValidator"]).toEqual({
+      tag: "timeout",
+    });
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with BigInteger, byte[], Set, and Map across MessagePack IPC", async () => {
     const javaPath = path.join(tempDir, "DataTypes.java");
     fs.writeFileSync(

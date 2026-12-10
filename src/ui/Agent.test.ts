@@ -364,6 +364,29 @@ describe("Agent", () => {
     expect(res.summaryText).toContain("NaNofuzz Input Shrinking");
   });
 
+  it("shrinkInputs: shrinks failing input on validator assertion failure", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAssertionFailureTarget",
+      inputs: [{ x: 9999999 }],
+      maxSteps: 50,
+      fnTimeout: 500,
+    });
+
+    expect(res).toBeDefined();
+    expect(res.functionName).toBe("testAssertionFailureTarget");
+    expect(res.totalInputs).toBe(1);
+    expect(res.shrunkInputs.length).toBe(1);
+    const item = res.shrunkInputs[0];
+    expect(item.outcome).toBe("validator_fail");
+    expect(item.shrinkSteps).toBeGreaterThan(0);
+    expect(item.status).toBe("shrunk");
+    expect(isKeyedObject(item.shrunkenInput)).toBe(true);
+    if (isKeyedObject(item.shrunkenInput)) {
+      expect(Number(item.shrunkenInput["x"])).toBeLessThan(9999999);
+    }
+  });
+
   it("reproducer: jest output", () => {
     const dummyFailure: FuzzTestResult = {
       pinned: true,

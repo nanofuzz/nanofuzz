@@ -429,6 +429,11 @@ func UnknownVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
 func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
     panic("unhandled validator panic")
 }
+
+func AssumeVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    runtime.Assume(false)
+    return runtime.Pass
+}
 `
     );
 
@@ -437,11 +442,13 @@ func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
     const vFail = program.functionsExported["FailVal"];
     const vUnk = program.functionsExported["UnknownVal"];
     const vPanic = program.functionsExported["PanicVal"];
+    const vAssume = program.functionsExported["AssumeVal"];
     const env = makeTestEnv(goPath, "TargetFn", [
       vPass.getRef(),
       vFail.getRef(),
       vUnk.getRef(),
       vPanic.getRef(),
+      vAssume.getRef(),
     ]);
 
     const runner = new GoRunner(goPath, "TargetFn", env);
@@ -452,6 +459,7 @@ func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
       "FailVal",
       "UnknownVal",
       "PanicVal",
+      "AssumeVal",
     ]);
 
     expect(res.results[0].tag).toBe("value");
@@ -464,6 +472,10 @@ func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
     if (vals!["PanicVal"].tag === "error") {
       expect(vals!["PanicVal"].message).toContain("unhandled validator panic");
     }
+    expect(vals!["AssumeVal"]).toEqual({
+      tag: "skip",
+      message: "precondition not met",
+    });
 
     runner.killHost();
   });

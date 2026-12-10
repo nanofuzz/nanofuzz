@@ -70,6 +70,21 @@ export function assume(condition: unknown, message?: string): true {
 }
 
 /**
+ * Evaluates condition for truthiness. If condition is truthy, returns true.
+ * If condition is falsy, throws AssertionError.
+ */
+export function assert(
+  condition: unknown,
+  message?: string
+): asserts condition {
+  if (!condition) {
+    const err = new Error(message ?? "assertion failed");
+    err.name = "AssertionError";
+    throw err;
+  }
+}
+
+/**
  * Decorator specifying the Program Under Test (PUT) target(s) for a harness function.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

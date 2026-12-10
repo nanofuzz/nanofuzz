@@ -712,17 +712,16 @@ function generateHarnessSource(
                         Err(e) => {
                             if let Some(assump) = e.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>() {
                                 vm.insert("${v.name}".to_string(), ValidatorResult::Skip { message: assump.message.clone() });
+                            } else if let Some(ae) = e.downcast_ref::<nanofuzz_runtime::AssertionError>() {
+                                vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", ae.message]) });
                             } else {
                                 let msg = e.downcast_ref::<String>().cloned()
                                     .or_else(|| e.downcast_ref::<&'static str>().map(|s| s.to_string()))
                                     .unwrap_or_else(|| "validator panic".to_string());
                                 if msg.starts_with("assertion failed") || msg.starts_with("assertion \x60") {
                                     vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
-                                } else if msg.starts_with("validator panic:") {
-                                    vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
                                 } else {
-                                    // Custom panic string in assert!(cond, "message") without prefix is an assertion failure
-                                    vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: serde_json::json!(["fail", msg]) });
+                                    vm.insert("${v.name}".to_string(), ValidatorResult::Error { message: msg });
                                 }
                             }
                         }

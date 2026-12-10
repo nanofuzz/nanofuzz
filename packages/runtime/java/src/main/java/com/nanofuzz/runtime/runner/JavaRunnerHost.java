@@ -464,7 +464,7 @@ public class JavaRunnerHost {
         FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
             "timeout".equals(item.get("tag")), details);
         for (String vName : validators) {
-          valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
+          valMap.put(vName, executeValidatorWithTimeout(targetClass, finalInstance, vName, resultObj, timeout));
         }
       }
       item.put("validators", valMap);
@@ -533,6 +533,50 @@ public class JavaRunnerHost {
     response.put("results", results);
     return response;
   } // fn: handleRequest
+
+  /**
+   * Invokes a companion property validator method under timeout supervision.
+   *
+   * @param targetClass    The class containing the validator method
+   * @param targetInstance Instance of the target class (if non-static)
+   * @param validatorName  Name of the validator method
+   * @param resultObj      The FuzzTestResult object to validate
+   * @param timeout        Timeout in milliseconds (0 for no timeout)
+   * @return Validator result dictionary ({tag: "value"|"error"|"skip"|"timeout",
+   *         value/message})
+   */
+  private Map<String, Object> executeValidatorWithTimeout(
+      Class<?> targetClass,
+      Object targetInstance,
+      String validatorName,
+      FuzzTestResult resultObj,
+      long timeout) {
+    if (timeout <= 0) {
+      return executeValidator(targetClass, targetInstance, validatorName, resultObj);
+    }
+    Future<Map<String, Object>> vFuture = executor.submit(
+        () -> executeValidator(targetClass, targetInstance, validatorName, resultObj));
+    try {
+      return vFuture.get(timeout, TimeUnit.MILLISECONDS);
+    } catch (TimeoutException te) {
+      vFuture.cancel(true);
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "timeout");
+      return vRes;
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", "Validator interrupted");
+      return vRes;
+    } catch (ExecutionException ee) {
+      Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+      return vRes;
+    }
+  } // fn: executeValidatorWithTimeout
 
   /**
    * Invokes a companion property validator method with the execution result.

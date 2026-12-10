@@ -2162,11 +2162,17 @@ function determineRunnerOutcome(res: RunnerResult): {
   }
   if (primary.validators) {
     for (const [vName, vRes] of Object.entries(primary.validators)) {
-      if (
-        vRes.tag === "value" &&
-        (vRes.value === false || vRes.value === "fail")
-      ) {
-        return { outcome: "validator_fail", failingValidator: vName };
+      if (vRes.tag === "value") {
+        const val = vRes.value;
+        const isFail =
+          val === false ||
+          val === "fail" ||
+          (Array.isArray(val) &&
+            val.length > 0 &&
+            (val[0] === false || val[0] === "fail"));
+        if (isFail) {
+          return { outcome: "validator_fail", failingValidator: vName };
+        }
       }
     }
   }
@@ -2197,17 +2203,22 @@ function isSameRunnerOutcome(
   if (basePrimary.tag === "timeout") {
     return candPrimary.tag === "timeout";
   }
+  const isValFail = (r: { tag: string; value?: unknown }) => {
+    if (r.tag !== "value") return false;
+    const v = r.value;
+    return (
+      v === false ||
+      v === "fail" ||
+      (Array.isArray(v) && v.length > 0 && (v[0] === false || v[0] === "fail"))
+    );
+  };
+
   const baseValFails = Object.entries(basePrimary.validators ?? {})
-    .filter(
-      ([_, r]) => r.tag === "value" && (r.value === false || r.value === "fail")
-    )
+    .filter(([_, r]) => isValFail(r))
     .map(([k]) => k);
   if (baseValFails.length > 0) {
     const candValFails = Object.entries(candPrimary.validators ?? {})
-      .filter(
-        ([_, r]) =>
-          r.tag === "value" && (r.value === false || r.value === "fail")
-      )
+      .filter(([_, r]) => isValFail(r))
       .map(([k]) => k);
     return baseValFails.some((v) => candValFails.includes(v));
   }
