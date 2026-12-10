@@ -1385,16 +1385,13 @@ export class Tester {
    * Records a failure summary into the bounded recent failures ring buffer.
    */
   protected _recordFailureSummary(result: FuzzTestResult): void {
-    const nextId = FuzzStats.recordFailureSummary(
+    this._nextFailureId = FuzzStats.recordFailure(
       result,
-      result.inputGenerated,
       this._fuzzerFocus.mode,
-      this._function,
       this._validators,
       this._recentFailures,
       this._nextFailureId
     );
-    this._nextFailureId = nextId;
   } // fn: _recordFailureSummary
 
   /**

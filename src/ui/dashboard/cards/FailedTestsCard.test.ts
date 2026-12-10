@@ -1,12 +1,54 @@
 import { FailedTestsCard, renderFailedTestsCardLines } from "./FailedTestsCard";
+import { ArgValueType } from "../../../fuzzer/analysis/Types";
 import {
   FailureSummaryItem,
   FuzzBusyStatusMessage,
+  FuzzIoElement,
+  FuzzTestResult,
 } from "../../../fuzzer/Types";
 import { createCliDashboard } from "../DashboardFactory";
 import { ConsoleIsolator } from "../../ConsoleIsolator";
 import { CpuSampler } from "../../../fuzzer/Util";
 import { FuzzConfigStore } from "../../../fuzzer/FuzzConfigStore";
+
+function makeInput(
+  value: ArgValueType,
+  name = "arg",
+  offset = 0
+): FuzzIoElement {
+  return {
+    name,
+    offset,
+    value,
+    origin: { type: "unknown" },
+  };
+} // fn: makeInput
+
+function makeDummyTestResult(
+  overrides: Partial<FuzzTestResult> = {}
+): FuzzTestResult {
+  return {
+    pinned: false,
+    inputGenerated: {
+      tick: 0,
+      value: [],
+      source: { type: "unknown" },
+    },
+    input: [],
+    output: [],
+    exception: false,
+    timeout: false,
+    passedImplicit: "pass",
+    passedHuman: "pass",
+    passedValidator: "pass",
+    passedValidators: [],
+    harnessErrors: [],
+    timers: { gen: 0, transform: 0, run: 0 },
+    category: "badValue",
+    interestingReasons: [],
+    ...overrides,
+  };
+} // fn: makeDummyTestResult
 
 describe("FailedTestsCard", () => {
   it("initializes as available and renders clean 0 failures state", () => {
@@ -25,23 +67,22 @@ describe("FailedTestsCard", () => {
     const failures: FailureSummaryItem[] = [
       {
         id: 1,
-        tick: 12,
-        generator: "Mutation",
-        category: "badValue",
-        inputs: '("{\\"a\\": [null, NaN]}")',
-        errorMessage: "Failed by property: valid_json",
-        shrinkStep: 0,
+        result: makeDummyTestResult({
+          input: [makeInput('{"a": [null, NaN]}', "s", 0)],
+          passedValidators: ["fail"],
+        }),
+        failingValidators: ["valid_json"],
         count: 1,
         lastSeenTime: 1000,
       },
       {
         id: 2,
-        tick: 45,
-        generator: "AI",
-        category: "exception",
-        inputs: '("def foo():\\n    return 1/0")',
-        errorMessage: "ZeroDivisionError: division by zero",
-        shrinkStep: 0,
+        result: makeDummyTestResult({
+          input: [makeInput("def foo():\n    return 1/0", "code", 0)],
+          category: "exception",
+          exception: true,
+          exceptionMessage: "ZeroDivisionError: division by zero",
+        }),
         count: 3,
         lastSeenTime: 1000,
       },
@@ -116,12 +157,13 @@ describe("FailedTestsCard", () => {
     const failures: FailureSummaryItem[] = [
       {
         id: 1,
-        tick: 80,
-        generator: "Random",
-        category: "exception",
-        inputs: '("x" * 4096)',
-        errorMessage: "RecursionError: maximum recursion depth exceeded",
-        shrinkStep: 14,
+        result: makeDummyTestResult({
+          input: [makeInput("x".repeat(4096), "s", 0)],
+          category: "exception",
+          exception: true,
+          exceptionMessage: "RecursionError: maximum recursion depth exceeded",
+          shrinkStep: 14,
+        }),
         count: 1,
         lastSeenTime: performance.now(),
       },
@@ -130,6 +172,7 @@ describe("FailedTestsCard", () => {
     const model = {
       totalFailures: 1,
       recentFailures: failures,
+      lang: "typescript" as const,
     };
 
     const lines = renderFailedTestsCardLines(model, 90);
@@ -142,13 +185,15 @@ describe("FailedTestsCard", () => {
     const failures: FailureSummaryItem[] = [
       {
         id: 1,
-        tick: 1,
-        generator: "Mutation",
-        category: "badValue",
-        inputs: '("hello", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])',
-        errorMessage:
-          "Very long error message explaining in detail what went wrong during property verification",
-        shrinkStep: 0,
+        result: makeDummyTestResult({
+          input: [
+            makeInput("hello", "a", 0),
+            makeInput([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "b", 1),
+          ],
+        }),
+        failingValidators: [
+          "long_property_validation_name_that_explains_in_detail_what_went_wrong",
+        ],
         count: 1,
         lastSeenTime: performance.now(),
       },
@@ -157,6 +202,7 @@ describe("FailedTestsCard", () => {
     const model = {
       totalFailures: 1,
       recentFailures: failures,
+      lang: "typescript" as const,
     };
 
     const lines = renderFailedTestsCardLines(model, 60);

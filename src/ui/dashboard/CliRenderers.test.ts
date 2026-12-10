@@ -30,6 +30,7 @@ describe("ui/dashboard/CliRenderers", () => {
       throughputText: "412 execs/s",
       cpuPercent: 84,
       stopTargetText: "Stop at: 100k tests (98.4%)",
+      harnessErrors: 0,
     };
 
     const { lines, leftWidth, rightWidth } = renderHeaderCard(card, 100);

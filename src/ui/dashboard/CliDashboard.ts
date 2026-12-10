@@ -80,11 +80,7 @@ export class CliDashboard {
    */
   public update(msg: FuzzBusyStatusMessage): void {
     for (const card of this._cards) {
-      try {
-        card.update(msg);
-      } catch {
-        // Isolate update errors per-card so fuzzer never crashes
-      }
+      card.update(msg);
     }
   } // fn: update
 

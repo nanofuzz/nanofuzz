@@ -1,6 +1,8 @@
 import type { DashboardCard, CardRenderer } from "../DashboardCard";
 import { padEndVisible, truncate } from "../CliRenderers";
 import { formatElapsedAgo } from "./WorkerUtilizationCard";
+import { toLang } from "../../../fuzzer/mappers/ValueMapper";
+import { ProgramLanguage } from "../../../fuzzer/analysis/Types";
 import {
   FailureSummaryItem,
   FuzzBusyStatusMessage,
@@ -16,6 +18,7 @@ export class FailedTestsCard implements DashboardCard {
   protected _failures: FailureSummaryItem[] = [];
   protected _totalFailures = 0;
   protected _maxItemsToDisplay = 5;
+  protected _lang: ProgramLanguage = "typescript";
 
   public constructor(maxItemsToDisplay = 5) {
     this._maxItemsToDisplay = maxItemsToDisplay;
@@ -26,6 +29,9 @@ export class FailedTestsCard implements DashboardCard {
   } // fn: isAvailable
 
   public update(msg: FuzzBusyStatusMessage): void {
+    if ("lang" in msg && msg.lang) {
+      this._lang = msg.lang;
+    }
     if ("stats" in msg && msg.stats) {
       const counters = msg.stats.counters;
       this._totalFailures =
@@ -40,6 +46,7 @@ export class FailedTestsCard implements DashboardCard {
     return {
       totalFailures: this._totalFailures,
       recentFailures: this._failures.slice(0, this._maxItemsToDisplay),
+      lang: this._lang,
     };
   } // fn: extract
 
@@ -104,9 +111,13 @@ export function renderFailedTestsCardLines(
   for (let idx = 0; idx < model.recentFailures.length; idx++) {
     const failure = model.recentFailures[idx];
     const numStr = `#${failure.id}`;
+    const res = failure.result;
 
-    const shrinkTag =
-      failure.shrinkStep > 0 ? ` [shrinking: step ${failure.shrinkStep}]` : "";
+    const argStrs = res.input.map((inp) => toLang(model.lang, inp.value));
+    const argsText = `(${argStrs.join(", ")})`;
+
+    const shrinkStep = res.shrinkStep ?? 0;
+    const shrinkTag = shrinkStep > 0 ? ` [shrinking: step ${shrinkStep}]` : "";
 
     const countStr =
       failure.count && failure.count > 1 ? ` (x${failure.count})` : "";
@@ -119,15 +130,71 @@ export function renderFailedTestsCardLines(
 
     const metaSuffix = `${shrinkTag}${countStr}${agoStr}`;
     const maxInputLen = Math.max(5, inputColWidth - metaSuffix.length - 7);
-    const truncatedInput = truncate(failure.inputs, maxInputLen);
+    const truncatedInput = truncate(argsText, maxInputLen);
     const inputWithMeta = `input: ${truncatedInput}${metaSuffix}`;
 
     const mainRow = ` ${padEndVisible(numStr, idColWidth)} ${padEndVisible(inputWithMeta, inputColWidth)}`;
     lines.push(`│${padEndVisible(mainRow, innerWidth)}│`);
 
+    // Format error line (└─ ...)
+    let reason: string;
+    if (res.category === "exception") {
+      reason = res.exceptionMessage || "Unhandled exception";
+    } else if (res.category === "timeout") {
+      reason = "Execution timed out";
+    } else if (res.category === "badValue") {
+      if (failure.failingValidators && failure.failingValidators.length > 0) {
+        const valNames = failure.failingValidators.join(", ");
+        const extraMsg =
+          res.exceptionMessage && res.exceptionMessage.trim().length > 0
+            ? ` (${res.exceptionMessage.trim()})`
+            : "";
+        const label =
+          failure.failingValidators.length === 1 ? "property" : "properties";
+        reason = `Failed by ${label}: ${valNames}${extraMsg}`;
+      } else if (res.passedHuman === "fail") {
+        if (
+          res.expectedOutput &&
+          res.expectedOutput.length > 0 &&
+          res.output.length > 0
+        ) {
+          const expVal = toLang(model.lang, res.expectedOutput[0].value);
+          const actVal = toLang(model.lang, res.output[0].value);
+          reason = `Example oracle failed: expected ${expVal}, got ${actVal}`;
+        } else {
+          reason = "Example oracle failed";
+        }
+      } else if (res.passedImplicit === "fail") {
+        const firstOut = res.output[0]?.value;
+        if (firstOut === null) {
+          reason = "Heuristic validator failed: returned null";
+        } else if (firstOut === undefined) {
+          reason = "Heuristic validator failed: returned undefined";
+        } else if (typeof firstOut === "number" && isNaN(firstOut)) {
+          reason = "Heuristic validator failed: returned NaN";
+        } else if (
+          typeof firstOut === "number" &&
+          (firstOut === Infinity || firstOut === -Infinity)
+        ) {
+          reason = "Heuristic validator failed: returned Infinity";
+        } else {
+          reason = "Heuristic validator failed";
+        }
+      } else {
+        reason = "Property validation failed";
+      }
+    } else if (res.category === "disagree") {
+      reason = "Oracle disagreement";
+    } else if (res.category === "failure" && res.harnessErrors.length > 0) {
+      const err = res.harnessErrors[0];
+      reason = `[Harness Error] ${err.stage} '${err.fnName}': ${err.message}`;
+    } else {
+      reason = res.category;
+    }
+
     const errorPrefix = ` ${" ".repeat(idColWidth)} └─ `;
     const availErrorWidth = Math.max(10, innerWidth - errorPrefix.length);
-    const truncatedError = truncate(failure.errorMessage, availErrorWidth);
+    const truncatedError = truncate(reason, availErrorWidth);
     const errorRow = `${errorPrefix}${truncatedError}`;
     lines.push(`│${padEndVisible(errorRow, innerWidth)}│`);
   }
@@ -142,4 +209,5 @@ export function renderFailedTestsCardLines(
 export type FailedTestsCardModel = {
   totalFailures: number;
   recentFailures: FailureSummaryItem[];
+  lang: ProgramLanguage;
 };

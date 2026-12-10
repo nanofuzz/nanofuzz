@@ -404,12 +404,8 @@ export type WorkerTelemetryItem = {
  */
 export type FailureSummaryItem = {
   id: number;
-  tick: number;
-  generator: string;
-  category: FuzzResultCategory;
-  inputs: string;
-  errorMessage: string;
-  shrinkStep: number;
+  result: FuzzTestResult;
+  failingValidators?: string[];
   count: number;
   lastSeenTime: number;
 };

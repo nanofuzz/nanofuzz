@@ -1,7 +1,7 @@
 import { getToolVersion } from "../ToolVersion";
 import { FunctionDef } from "./analysis/FunctionDef";
 import { FunctionRef } from "./analysis/Types";
-import { toLang } from "./mappers/ValueMapper";
+import { isSameJudgments } from "./Util";
 import {
   CurrentRunStats,
   FailureSummaryItem,
@@ -225,7 +225,7 @@ export class FuzzStats {
 
     // Track recent failure summaries for dashboard display
     if (result.category !== "ok" && result.category !== "skip") {
-      this._recordFailureSummary(result, candidate, _fuzzerMode);
+      this._recordFailure(result, _fuzzerMode);
     }
 
     // Result retention policy
@@ -596,174 +596,79 @@ export class FuzzStats {
   } // fn: _getInitializedRunStats
 
   /**
-   * Records a failure summary into the bounded recent failures ring buffer.
+   * Records a failure record using result data into the recent failures list.
    */
-  protected _recordFailureSummary(
+  protected _recordFailure(
     result: FuzzTestResult,
-    candidate: TransformedInputAndSource,
     fuzzerMode: "gen" | "shrink"
   ): void {
-    const nextId = FuzzStats.recordFailureSummary(
+    this._nextFailureId = FuzzStats.recordFailure(
       result,
-      candidate,
       fuzzerMode,
-      this._function,
       this._validators,
       this._recentFailures,
       this._nextFailureId
     );
-    this._nextFailureId = nextId;
-  } // fn: _recordFailureSummary
+  } // fn: _recordFailure
 
   /**
-   * Shared static implementation for recording a failure summary into a recent failures list.
+   * Shared static implementation for recording a failure record into a recent failures list.
    */
-  public static recordFailureSummary(
+  public static recordFailure(
     result: FuzzTestResult,
-    candidate: TransformedInputAndSource,
     fuzzerMode: "gen" | "shrink",
-    fnDef: FunctionDef,
     validators: FunctionRef[],
     recentFailures: FailureSummaryItem[],
     nextFailureId: number
   ): number {
-    const lang = fnDef.getLang();
-    const argDefs = fnDef.getArgDefs();
-    const argStrs = result.input.map((inp, idx) =>
-      toLang(lang, inp.value, argDefs[idx])
-    );
-    const inputsStr = `(${argStrs.join(", ")})`;
-
-    let genName = "Random";
-    if (candidate.injected) {
-      genName = "Seed";
-    } else if (candidate.source.type === "generator") {
-      if (candidate.source.generator === "MutationInputGenerator") {
-        genName = "Mutation";
-      } else if (candidate.source.generator === "AiInputGenerator") {
-        genName = "AI";
-      } else if (candidate.source.generator === "UserInputGenerator") {
-        genName = "User";
-      }
-    } else if (
-      candidate.source.type === "transformer" &&
-      candidate.source.basis.source.type === "generator"
-    ) {
-      const basisGen = candidate.source.basis.source.generator;
-      if (basisGen === "MutationInputGenerator") {
-        genName = "Mutation";
-      } else if (basisGen === "AiInputGenerator") {
-        genName = "AI";
-      } else if (basisGen === "UserInputGenerator") {
-        genName = "User";
-      }
-    }
-
-    let errorMessage: string;
-    if (result.category === "exception") {
-      errorMessage = result.exceptionMessage || "Unhandled exception";
-    } else if (result.category === "timeout") {
-      errorMessage = "Execution timed out";
-    } else if (result.category === "badValue") {
-      const failedProps: string[] = [];
-      if (result.passedValidators) {
-        result.passedValidators.forEach((j, i) => {
-          if (j === "fail" && validators[i]) {
-            failedProps.push(validators[i].name);
-          }
-        });
-      }
-      if (failedProps.length === 1) {
-        const propName = failedProps[0];
-        const reason =
-          result.exceptionMessage && result.exceptionMessage.trim().length > 0
-            ? ` (${result.exceptionMessage.trim()})`
-            : "";
-        errorMessage = `Failed by property: ${propName}${reason}`;
-      } else if (failedProps.length > 1) {
-        errorMessage = `Failed by properties: ${failedProps.join(", ")}`;
-      } else if (result.passedHuman === "fail") {
-        if (
-          result.expectedOutput &&
-          result.expectedOutput.length > 0 &&
-          result.output.length > 0
-        ) {
-          const expVal = toLang(lang, result.expectedOutput[0].value);
-          const actVal = toLang(lang, result.output[0].value);
-          errorMessage = `Example oracle failed: expected ${expVal}, got ${actVal}`;
-        } else {
-          errorMessage = "Example oracle failed";
-        }
-      } else if (result.passedImplicit === "fail") {
-        const firstOut = result.output[0]?.value;
-        if (firstOut === null) {
-          errorMessage = "Heuristic validator failed: returned null";
-        } else if (firstOut === undefined) {
-          errorMessage = "Heuristic validator failed: returned undefined";
-        } else if (typeof firstOut === "number" && isNaN(firstOut)) {
-          errorMessage = "Heuristic validator failed: returned NaN";
-        } else if (
-          typeof firstOut === "number" &&
-          (firstOut === Infinity || firstOut === -Infinity)
-        ) {
-          errorMessage = "Heuristic validator failed: returned Infinity";
-        } else {
-          errorMessage = "Heuristic validator failed";
-        }
-      } else {
-        errorMessage = "Property validation failed";
-      }
-    } else if (result.category === "disagree") {
-      errorMessage = "Oracle disagreement";
-    } else if (
-      result.category === "failure" &&
-      result.harnessErrors.length > 0
-    ) {
-      const err = result.harnessErrors[0];
-      errorMessage = `[Harness Error] ${err.stage} '${err.fnName}' error: ${err.message}`;
-    } else {
-      errorMessage = result.category;
-    }
-
-    const shrinkStep = result.shrinkStep ?? 0;
     const now = performance.now();
 
-    // Check if an existing failure matches this error signature
-    const existingIdx = recentFailures.findIndex(
-      (f) => f.errorMessage === errorMessage
-    );
-
+    // In shrink mode, update active failure in place
     if (fuzzerMode === "shrink" && recentFailures.length > 0) {
       const activeIdx = recentFailures.length - 1;
       recentFailures[activeIdx] = {
         ...recentFailures[activeIdx],
-        inputs: inputsStr,
-        shrinkStep,
+        result,
         lastSeenTime: now,
       };
       return nextFailureId;
     }
 
+    // Match against existing failure signatures using pure data
+    const existingIdx = recentFailures.findIndex((f) => {
+      const prev = f.result;
+      return (
+        result.category === prev.category &&
+        result.exceptionMessage === prev.exceptionMessage &&
+        isSameJudgments(result, prev)
+      );
+    });
+
     if (existingIdx >= 0) {
       const prev = recentFailures[existingIdx];
       recentFailures[existingIdx] = {
         ...prev,
-        inputs: inputsStr,
+        result,
         count: prev.count + 1,
         lastSeenTime: now,
       };
       return nextFailureId;
     }
 
-    // Append new failure item and keep bounded to max 5 items
+    const failingValidators: string[] = [];
+    if (result.passedValidators) {
+      result.passedValidators.forEach((j, i) => {
+        if (j === "fail" && validators[i]) {
+          failingValidators.push(validators[i].name);
+        }
+      });
+    }
+
     const item: FailureSummaryItem = {
       id: nextFailureId,
-      tick: candidate.tick,
-      generator: genName,
-      category: result.category,
-      inputs: inputsStr,
-      errorMessage,
-      shrinkStep,
+      result,
+      failingValidators:
+        failingValidators.length > 0 ? failingValidators : undefined,
       count: 1,
       lastSeenTime: now,
     };
@@ -773,5 +678,5 @@ export class FuzzStats {
       recentFailures.shift();
     }
     return nextFailureId + 1;
-  } // fn: recordFailureSummary
+  } // fn: recordFailure
 } // class: FuzzStats

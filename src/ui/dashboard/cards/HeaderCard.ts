@@ -2,6 +2,7 @@ import type { DashboardCard, CardRenderer } from "../DashboardCard";
 import { padEndVisible, truncate, truncateStart } from "../CliRenderers";
 import { formatCompactCount, formatElapsedClock } from "../Util";
 import { formatThroughput } from "../../CommandLine";
+import { formatElapsedAgo } from "./WorkerUtilizationCard";
 import { CpuSampler } from "../../../fuzzer/Util";
 import * as Config from "../../../Config";
 import pkg from "../../../../package.json";
@@ -30,6 +31,7 @@ export class HeaderCard implements DashboardCard {
   private _stats?: CurrentRunStats;
   private _pct = 0;
   private _fallbackStartTime = performance.now();
+  private _lastHarnessErrorTime?: number;
 
   public constructor(config: HeaderCardConfig) {
     this._target = config.target;
@@ -48,6 +50,11 @@ export class HeaderCard implements DashboardCard {
 
   public update(msg: FuzzBusyStatusMessage): void {
     if ("stats" in msg && msg.stats) {
+      const prevErrors = this._stats?.outcomes.categories.failure ?? 0;
+      const newErrors = msg.stats.outcomes.categories.failure ?? 0;
+      if (newErrors > prevErrors) {
+        this._lastHarnessErrorTime = performance.now();
+      }
       this._stats = msg.stats;
     }
     if ("pct" in msg && typeof msg.pct === "number") {
@@ -60,6 +67,12 @@ export class HeaderCard implements DashboardCard {
     const executed = this._getExecutedTests();
     const throughputText = formatThroughput(executed, elapsedSec, "execs");
     const stopTarget = this._formatStopTarget();
+    const harnessErrors = this._stats?.outcomes.categories.failure ?? 0;
+    const now = performance.now();
+    const lastHarnessErrorAgo =
+      harnessErrors > 0 && this._lastHarnessErrorTime !== undefined
+        ? formatElapsedAgo(Math.max(0, now - this._lastHarnessErrorTime))
+        : undefined;
 
     return {
       target: this._target,
@@ -73,6 +86,8 @@ export class HeaderCard implements DashboardCard {
       throughputText,
       cpuPercent: this._cpuSampler.getCpu(),
       stopTargetText: stopTarget,
+      harnessErrors,
+      lastHarnessErrorAgo,
     };
   } // fn: extract
 
@@ -166,7 +181,13 @@ export function renderHeaderCard(
 
   // Line 2: Content row
   const execdFormatted = card.executedTests.toLocaleString("en-US");
-  const leftContent = `Elapsed: ${card.elapsedText} | Exec'd: ${execdFormatted} (${card.throughputText}) | CPU: ${card.cpuPercent}%`;
+  let leftContent = `Elapsed: ${card.elapsedText} | Exec'd: ${execdFormatted} (${card.throughputText}) | CPU: ${card.cpuPercent}%`;
+  if (card.harnessErrors > 0) {
+    const agoSuffix = card.lastHarnessErrorAgo
+      ? ` (last: ${card.lastHarnessErrorAgo})`
+      : "";
+    leftContent += ` | Harness Err: ${card.harnessErrors}${agoSuffix}`;
+  }
   const truncatedLeftContent = truncate(leftContent, leftWidth - 2);
   const paddedLeft = padEndVisible(truncatedLeftContent, leftWidth - 2);
 
@@ -221,4 +242,6 @@ export type HeaderCardModel = {
   throughputText: string;
   cpuPercent: number;
   stopTargetText: string;
+  harnessErrors: number;
+  lastHarnessErrorAgo?: string;
 };
