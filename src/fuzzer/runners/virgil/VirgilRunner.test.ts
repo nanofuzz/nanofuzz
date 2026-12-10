@@ -13,7 +13,10 @@ import * as JSONN from "../../../Jsonn";
 
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
-function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
+function createRunnerTestEnv(
+  fnDef: FunctionDef,
+  validators: FuzzEnv["validators"] = []
+): FuzzEnv {
   return {
     function: fnDef,
     options: {
@@ -25,7 +28,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       suiteTimeout: 1000,
       useImplicit: true,
       useHuman: false,
-      useProperty: false,
+      useProperty: validators.length > 0,
       useTransformer: false,
       measures: {
         CoverageMeasure: { enabled: true, weight: 1 },
@@ -39,7 +42,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       },
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };

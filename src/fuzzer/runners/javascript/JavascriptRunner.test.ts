@@ -429,6 +429,52 @@ module.exports = {
     }
   });
 
+  it("executes JavaScript property validators when the PUT times out", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-put-timeout-")
+    );
+    const jsPath = path.join(tmpDir, "putTimeoutModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function hanging(x) {
+  while (true) {}
+}
+
+function timeoutValidator(r) {
+  return r.timeout ? "pass" : "fail";
+}
+
+module.exports = { hanging, timeoutValidator };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "hanging");
+      await runner.onRunStart();
+
+      const res = await runner.run([1], 100, ["timeoutValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   it("handles validator that throws an unhandled error or times out", async () => {
     const tmpDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "nanofuzz-jsrunner-val-err-")

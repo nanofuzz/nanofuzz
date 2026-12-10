@@ -506,6 +506,36 @@ def direct_unknown_validator(r) -> str:
       );
     });
 
+    it("executes Python property validators when the PUT times out", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def hanging(x: int) -> int:
+    while True:
+        pass
+
+def timeout_validator(r) -> str:
+    return "pass" if r.get("timeout") else "fail"
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "hanging",
+          args: [1],
+          validators: ["timeout_validator"],
+          timeout: 100,
+        }
+      );
+
+      expect(result.tag).toBe("timeout");
+      expect(result.validators?.["timeout_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: "pass",
+        })
+      );
+    });
+
     it("captures unhandled exception and timeout in Python property validator", async () => {
       const result = await runInProject(
         {
