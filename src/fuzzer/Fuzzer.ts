@@ -88,7 +88,9 @@ export class Tester {
   protected _shrinkStartTime = 0;
   protected _savedGeneratorOptions?: FuzzOptions["generators"];
   protected _recentFailures: FailureSummaryItem[] = [];
+  protected _recentHarnessErrors: FailureSummaryItem[] = [];
   protected _nextFailureId = 1;
+  protected _nextHarnessErrorId = 1;
   protected getFuzzerFocus(): FuzzerFocus {
     return this._fuzzerFocus;
   }
@@ -613,6 +615,13 @@ export class Tester {
         update({
           type: "progress-tick",
           pct,
+          stats: runStats,
+          generatorStats: this._results.stats.generators,
+          workers: collectWorkerTelemetry(
+            [runner],
+            userGenRunner,
+            transformRunner
+          ),
         });
       }
     };
@@ -725,6 +734,7 @@ export class Tester {
             pct: 100,
             stats: runStats,
             recentFailures: [...this._recentFailures],
+            recentHarnessErrors: [...this._recentHarnessErrors],
           });
 
           this._state = "paused";
@@ -983,6 +993,7 @@ export class Tester {
             transformRunner
           ),
           recentFailures: [...this._recentFailures],
+          recentHarnessErrors: [...this._recentHarnessErrors],
         });
 
         const provenance =
@@ -1386,13 +1397,23 @@ export class Tester {
    * Records a failure summary into the bounded recent failures ring buffer.
    */
   protected _recordFailureSummary(result: FuzzTestResult): void {
-    this._nextFailureId = FuzzStats.recordFailure(
-      result,
-      this._fuzzerFocus.mode,
-      this._validators,
-      this._recentFailures,
-      this._nextFailureId
-    );
+    if (result.category === "failure" && result.harnessErrors.length > 0) {
+      this._nextHarnessErrorId = FuzzStats.recordFailure(
+        result,
+        this._fuzzerFocus.mode,
+        this._validators,
+        this._recentHarnessErrors,
+        this._nextHarnessErrorId
+      );
+    } else {
+      this._nextFailureId = FuzzStats.recordFailure(
+        result,
+        this._fuzzerFocus.mode,
+        this._validators,
+        this._recentFailures,
+        this._nextFailureId
+      );
+    }
   } // fn: _recordFailureSummary
 
   /**

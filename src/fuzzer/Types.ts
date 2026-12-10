@@ -429,6 +429,7 @@ export type FuzzTestingMessage = {
   generatorStats?: FuzzTestStats["generators"];
   workers: WorkerTelemetryItem[];
   recentFailures: FailureSummaryItem[];
+  recentHarnessErrors: FailureSummaryItem[];
 };
 
 /**
@@ -449,6 +450,9 @@ export type FuzzWaitingForGeneratorMessage = {
 export type FuzzProgressTickMessage = {
   type: "progress-tick";
   pct: number;
+  stats: CurrentRunStats;
+  generatorStats: FuzzTestStats["generators"];
+  workers: WorkerTelemetryItem[];
 };
 
 /**
@@ -458,8 +462,9 @@ export type FuzzTestingCompleteMessage = {
   type: "testing-complete";
   cancelled: boolean;
   pct: number;
-  stats?: CurrentRunStats;
-  recentFailures?: FailureSummaryItem[];
+  stats: CurrentRunStats;
+  recentFailures: FailureSummaryItem[];
+  recentHarnessErrors: FailureSummaryItem[];
 };
 
 /**

@@ -31,7 +31,9 @@ export class FuzzStats {
   protected _startGenTime = 0;
   protected _startTime = 0;
   protected _recentFailures: FailureSummaryItem[] = [];
+  protected _recentHarnessErrors: FailureSummaryItem[] = [];
   protected _nextFailureId = 1;
+  protected _nextHarnessErrorId = 1;
 
   public constructor(
     options: FuzzOptions,
@@ -81,11 +83,17 @@ export class FuzzStats {
     return this._recentFailures;
   } // get: recentFailures
 
+  public get recentHarnessErrors(): readonly FailureSummaryItem[] {
+    return this._recentHarnessErrors;
+  } // get: recentHarnessErrors
+
   public startRun(): void {
     this._startTime = performance.now();
     this._startGenTime = 0;
     this._recentFailures = [];
+    this._recentHarnessErrors = [];
     this._nextFailureId = 1;
+    this._nextHarnessErrorId = 1;
     this._currentRun = this._getInitializedRunStats();
     this._currentRun.timers.startTime = this._startTime;
     this._results.stats.counters.testingRuns++;
@@ -602,13 +610,23 @@ export class FuzzStats {
     result: FuzzTestResult,
     fuzzerMode: "gen" | "shrink"
   ): void {
-    this._nextFailureId = FuzzStats.recordFailure(
-      result,
-      fuzzerMode,
-      this._validators,
-      this._recentFailures,
-      this._nextFailureId
-    );
+    if (result.category === "failure" && result.harnessErrors.length > 0) {
+      this._nextHarnessErrorId = FuzzStats.recordFailure(
+        result,
+        fuzzerMode,
+        this._validators,
+        this._recentHarnessErrors,
+        this._nextHarnessErrorId
+      );
+    } else {
+      this._nextFailureId = FuzzStats.recordFailure(
+        result,
+        fuzzerMode,
+        this._validators,
+        this._recentFailures,
+        this._nextFailureId
+      );
+    }
   } // fn: _recordFailure
 
   /**

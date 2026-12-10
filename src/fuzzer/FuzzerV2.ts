@@ -397,6 +397,13 @@ export class FuzzerV2 {
         update({
           type: "progress-tick",
           pct,
+          stats: this._stats!.currentRun,
+          generatorStats: this._stats!.results.stats.generators,
+          workers: collectWorkerTelemetry(
+            this._executor?.workers ?? [],
+            this._executor?.userGenRunner,
+            this._executor?.transformRunner
+          ),
         });
       }
     };
@@ -878,6 +885,7 @@ export class FuzzerV2 {
         this._executor?.transformRunner
       ),
       recentFailures: [...this._stats!.recentFailures],
+      recentHarnessErrors: [...this._stats!.recentHarnessErrors],
     });
   } // fn: _notify
 
@@ -915,6 +923,7 @@ export class FuzzerV2 {
       pct: 100,
       stats: this._stats!.currentRun,
       recentFailures: [...(this._stats?.recentFailures ?? [])],
+      recentHarnessErrors: [...(this._stats?.recentHarnessErrors ?? [])],
     });
 
     this._leaderboardProvenance.clear();
