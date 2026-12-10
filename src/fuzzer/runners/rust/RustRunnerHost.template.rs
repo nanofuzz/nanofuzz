@@ -75,6 +75,8 @@ enum RunnerResultItemPayload {
     },
     #[serde(rename = "timeout")]
     Timeout {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
         coverage_data: Option<HashMap<String, nanofuzz_runtime::coverage::FileCoverage>>,
     },
@@ -170,97 +172,147 @@ fn main() -> io::Result<()> {
 
         nanofuzz_runtime::coverage::reset();
 
-        let call_res = catch_unwind(AssertUnwindSafe(
-            || -> Result<Vec<serde_json::Value>, String> {
-                let mut values = Vec::with_capacity(input.repetitions);
-                for _ in 0..input.repetitions {
-                    /* __NANOFUZZ_ARG_CONVERSIONS__ */
-                    let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
-                    values.push(json_val);
+        let (call_res, is_timeout) = if input.timeout > 0 && input.repetitions <= 1 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let thread_input = RunnerInput {
+                seq: input.seq,
+                args: input.args.clone(),
+                repetitions: input.repetitions,
+                timeout: input.timeout,
+                validators: input.validators.clone(),
+                env: input.env.clone(),
+            };
+            std::thread::spawn(move || {
+                let input = thread_input;
+                let r = catch_unwind(AssertUnwindSafe(
+                    || -> Result<Vec<serde_json::Value>, String> {
+                        let mut values = Vec::with_capacity(1);
+                        /* __NANOFUZZ_ARG_CONVERSIONS__ */
+                        let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
+                        values.push(json_val);
+                        Ok(values)
+                    },
+                ));
+                let _ = tx.send(r);
+            });
+            match rx.recv_timeout(std::time::Duration::from_millis(input.timeout)) {
+                Ok(res) => (res, false),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (Ok(Ok(Vec::new())), true),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    let err_box: Box<dyn std::any::Any + Send> =
+                        Box::new("Thread disconnected".to_string());
+                    (Err(err_box), false)
                 }
-                Ok(values)
-            },
-        ));
+            }
+        } else {
+            let res = catch_unwind(AssertUnwindSafe(
+                || -> Result<Vec<serde_json::Value>, String> {
+                    let mut values = Vec::with_capacity(input.repetitions);
+                    for _ in 0..input.repetitions {
+                        /* __NANOFUZZ_ARG_CONVERSIONS__ */
+                        let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
+                        values.push(json_val);
+                    }
+                    Ok(values)
+                },
+            ));
+            (res, false)
+        };
 
-        let response = match call_res {
-            Ok(Ok(values)) => {
-                let mut results = Vec::new();
-                if input.repetitions > 1 {
-                    for v in values {
+        let response = if is_timeout {
+            let is_exception = false;
+            let panic_msg_str = String::new();
+            let values: Vec<serde_json::Value> = Vec::new();
+            /* __NANOFUZZ_VALIDATORS__ */
+            let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
+            RunnerResultPayload {
+                results: vec![RunnerResultItemPayload::Timeout {
+                    validators: validators_res,
+                    coverage_data: cov_data,
+                }],
+                seq: input.seq,
+            }
+        } else {
+            match call_res {
+                Ok(Ok(values)) => {
+                    let mut results = Vec::new();
+                    if input.repetitions > 1 {
+                        for v in values {
+                            results.push(RunnerResultItemPayload::Value {
+                                value: v,
+                                validators: None,
+                                coverage_data: None,
+                            });
+                        }
+                    } else {
+                        let is_exception = false;
+                        let panic_msg_str = String::new();
+                        /* __NANOFUZZ_VALIDATORS__ */
+                        let val = values.into_iter().next().unwrap_or(serde_json::Value::Null);
                         results.push(RunnerResultItemPayload::Value {
-                            value: v,
-                            validators: None,
+                            value: val,
+                            validators: validators_res,
                             coverage_data: None,
                         });
                     }
-                } else {
-                    let is_exception = false;
-                    let panic_msg_str = String::new();
-                    /* __NANOFUZZ_VALIDATORS__ */
-                    let val = values.into_iter().next().unwrap_or(serde_json::Value::Null);
-                    results.push(RunnerResultItemPayload::Value {
-                        value: val,
-                        validators: validators_res,
-                        coverage_data: None,
-                    });
-                }
-                let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
-                if !results.is_empty() {
-                    match &mut results[0] {
-                        RunnerResultItemPayload::Value { coverage_data, .. }
-                        | RunnerResultItemPayload::Error { coverage_data, .. }
-                        | RunnerResultItemPayload::Skip { coverage_data, .. }
-                        | RunnerResultItemPayload::Timeout { coverage_data } => {
-                            *coverage_data = cov_data;
+                    let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
+                    if !results.is_empty() {
+                        match &mut results[0] {
+                            RunnerResultItemPayload::Value { coverage_data, .. }
+                            | RunnerResultItemPayload::Error { coverage_data, .. }
+                            | RunnerResultItemPayload::Skip { coverage_data, .. }
+                            | RunnerResultItemPayload::Timeout { coverage_data, .. } => {
+                                *coverage_data = cov_data;
+                            }
                         }
                     }
-                }
-                RunnerResultPayload {
-                    results,
-                    seq: input.seq,
-                }
-            }
-            Ok(Err(_deser_err)) => {
-                continue;
-            }
-            Err(panic_err) => {
-                let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
-                if let Some(assump) =
-                    panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
-                {
                     RunnerResultPayload {
-                        results: vec![RunnerResultItemPayload::Skip {
-                            message: assump.message.clone(),
-                            coverage_data: cov_data,
-                        }],
+                        results,
                         seq: input.seq,
                     }
-                } else {
-                    let msg = panic_err
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| {
-                            panic_err
-                                .downcast_ref::<&'static str>()
-                                .map(|s| s.to_string())
-                        })
-                        .unwrap_or_else(|| "panic".to_string());
-                    let values: Vec<serde_json::Value> = Vec::new();
-                    let is_exception = true;
-                    let panic_msg_str = msg.clone();
-                    /* __NANOFUZZ_VALIDATORS__ */
-                    RunnerResultPayload {
-                        results: vec![RunnerResultItemPayload::Error {
-                            name: "Panic".to_string(),
-                            message: msg,
-                            source: "put",
-                            is_panic: Some(true),
-                            stack: None,
-                            cause: None,
-                            validators: validators_res,
-                            coverage_data: cov_data,
-                        }],
-                        seq: input.seq,
+                }
+                Ok(Err(_deser_err)) => {
+                    continue;
+                }
+                Err(panic_err) => {
+                    let cov_data = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
+                    if let Some(assump) =
+                        panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
+                    {
+                        RunnerResultPayload {
+                            results: vec![RunnerResultItemPayload::Skip {
+                                message: assump.message.clone(),
+                                coverage_data: cov_data,
+                            }],
+                            seq: input.seq,
+                        }
+                    } else {
+                        let msg = panic_err
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| {
+                                panic_err
+                                    .downcast_ref::<&'static str>()
+                                    .map(|s| s.to_string())
+                            })
+                            .unwrap_or_else(|| "panic".to_string());
+                        let values: Vec<serde_json::Value> = Vec::new();
+                        let is_exception = true;
+                        let panic_msg_str = msg.clone();
+                        /* __NANOFUZZ_VALIDATORS__ */
+                        RunnerResultPayload {
+                            results: vec![RunnerResultItemPayload::Error {
+                                name: "Panic".to_string(),
+                                message: msg,
+                                source: "put",
+                                is_panic: Some(true),
+                                stack: None,
+                                cause: None,
+                                validators: validators_res,
+                                coverage_data: cov_data,
+                            }],
+                            seq: input.seq,
+                        }
                     }
                 }
             }

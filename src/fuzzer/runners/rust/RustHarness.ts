@@ -697,7 +697,7 @@ function generateHarnessSource(
                         input.args.clone(),
                         values.get(0).cloned().unwrap_or(serde_json::Value::Null),
                         is_exception,
-                        false,
+                        is_timeout,
                         exc_details,
                     );
                     let v_res = catch_unwind(AssertUnwindSafe(|| {
