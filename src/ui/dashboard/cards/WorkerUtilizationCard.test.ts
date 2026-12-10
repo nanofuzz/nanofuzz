@@ -151,12 +151,12 @@ describe("ui/dashboard/cards/WorkerUtilizationCard", () => {
     expect(rendered[0]).toContain(
       "Worker Utilization (4 run, 1 gen, 1 trn, last 2s)"
     );
-    expect(rendered[1]).toContain("• R0:  84% [████████░░]   42 MB RAM");
+    expect(rendered[1]).toContain("R0:  84% [████████░░]   42 MB RAM");
     expect(rendered[3]).toContain(
-      "• R2:  82% [████████░░]   41 MB RAM (1 reset after timeout, 3m ago)"
+      "R2:  82% [████████░░]   41 MB RAM (1 reset after timeout, 3m ago)"
     );
-    expect(rendered[5]).toContain("• G0:  15% [██░░░░░░░░]   55 MB RAM");
-    expect(rendered[6]).toContain("• T0:   5% [█░░░░░░░░░]   30 MB RAM");
+    expect(rendered[5]).toContain("G0:  15% [██░░░░░░░░]   55 MB RAM");
+    expect(rendered[6]).toContain("T0:   5% [█░░░░░░░░░]   30 MB RAM");
   });
 });
 

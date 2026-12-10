@@ -279,7 +279,7 @@ export function renderGeneratorUtilizationCardLines(
 
     const details = `${execdStr} | ${dupeStr} | ${interestingStr} | ${avgStr}`;
 
-    const rowContent = `• ${labelPad}: ${pctStr} ${bar} ${details}`;
+    const rowContent = `${labelPad}: ${pctStr} ${bar} ${details}`;
     lines.push(
       `│ ${padEndVisible(truncate(rowContent, innerWidth - 2), innerWidth - 2)} │`
     );

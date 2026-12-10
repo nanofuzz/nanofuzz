@@ -98,15 +98,12 @@ export function renderFailedTestsCardLines(
     return [topBorder, contentLine];
   }
 
-  // Underlined headers without uppercase
-  const idColWidth = 5;
-  const inputColWidth = Math.max(10, innerWidth - idColWidth - 3);
-
-  const headerRow = ` \x1B[4m${padEndVisible("#", idColWidth)}\x1B[24m \x1B[4m${padEndVisible("Input / Error", inputColWidth)}\x1B[24m`;
-  const lines: string[] = [
-    topBorder,
-    `│${padEndVisible(headerRow, innerWidth)}│`,
-  ];
+  const maxIdLen = model.recentFailures.reduce(
+    (max, f) => Math.max(max, String(f.id).length + 1), // e.g. "#1" -> 2
+    2
+  );
+  const idColWidth = maxIdLen;
+  const lines: string[] = [topBorder];
 
   const now = performance.now();
 
@@ -122,21 +119,25 @@ export function renderFailedTestsCardLines(
     const shrinkStep = res.shrinkStep ?? 0;
     const shrinkTag = shrinkStep > 0 ? ` [shrinking: step ${shrinkStep}]` : "";
 
-    const countStr =
-      failure.count && failure.count > 1 ? ` (x${failure.count})` : "";
+    const count = failure.count ?? 1;
+    const timesStr = count === 1 ? "1 time" : `${count} times`;
 
-    let agoStr = "";
+    let agoStr = "0s ago";
     if (failure.lastSeenTime && failure.lastSeenTime > 0) {
       const elapsedMs = Math.max(0, now - failure.lastSeenTime);
-      agoStr = ` (last: ${formatElapsedAgo(elapsedMs)})`;
+      agoStr = formatElapsedAgo(elapsedMs);
     }
 
-    const metaSuffix = `${shrinkTag}${countStr}${agoStr}`;
-    const maxInputLen = Math.max(5, inputColWidth - metaSuffix.length - 7);
-    const truncatedInput = truncate(argsText, maxInputLen);
-    const inputWithMeta = `input: ${truncatedInput}${metaSuffix}`;
+    const rightMeta = `(${timesStr}, last: ${agoStr})`;
+    const prefix = ` ${padEndVisible(numStr, idColWidth)} input: `;
+    const availForInput = Math.max(
+      10,
+      innerWidth - prefix.length - shrinkTag.length - rightMeta.length - 1
+    );
+    const truncatedInput = truncate(argsText, availForInput);
+    const leftText = `${prefix}${truncatedInput}${shrinkTag}`;
 
-    const mainRow = ` ${padEndVisible(numStr, idColWidth)} ${padEndVisible(inputWithMeta, inputColWidth)}`;
+    const mainRow = `${leftText}${" ".repeat(Math.max(1, innerWidth - leftText.length - rightMeta.length))}${rightMeta}`;
     lines.push(`│${padEndVisible(mainRow, innerWidth)}│`);
 
     // Format error line (└─ ...)

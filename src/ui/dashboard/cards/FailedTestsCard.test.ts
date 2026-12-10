@@ -143,8 +143,6 @@ describe("FailedTestsCard", () => {
 
     const lines = card.render(80);
     expect(lines[0]).toContain("Unique Test Failures (2 detected)");
-    expect(lines[1]).toContain("#");
-    expect(lines[1]).toContain("Input / Error");
 
     const fullRender = lines.join("\n");
     expect(fullRender).toContain("#1");
@@ -206,7 +204,7 @@ describe("FailedTestsCard", () => {
     };
 
     const lines = renderFailedTestsCardLines(model, 60);
-    expect(lines.length).toBe(4);
+    expect(lines.length).toBe(3);
     for (const line of lines) {
       expect(line.startsWith("│") || line.startsWith("├")).toBeTrue();
       expect(line.endsWith("│") || line.endsWith("┤")).toBeTrue();

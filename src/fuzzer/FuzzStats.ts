@@ -648,7 +648,6 @@ export class FuzzStats {
       const prev = recentFailures[existingIdx];
       recentFailures[existingIdx] = {
         ...prev,
-        result,
         count: prev.count + 1,
         lastSeenTime: now,
       };

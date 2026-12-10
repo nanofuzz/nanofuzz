@@ -193,7 +193,7 @@ export function renderWorkerUtilizationCardLines(
       resetNote = ` (${resetCountStr})`;
     }
 
-    const rowContent = `• ${idPad}: ${pctStr} ${bar}  ${memStr}${resetNote}`;
+    const rowContent = `${idPad}: ${pctStr} ${bar}  ${memStr}${resetNote}`;
     lines.push(
       `│ ${padEndVisible(truncate(rowContent, innerWidth - 2), innerWidth - 2)} │`
     );
