@@ -260,46 +260,191 @@ public class MathUtil {
 
 ### 2. Correctness via Property Validators
 
-To test arbitrary properties across inputs, define `<fn>Validator`:
+To test arbitrary invariants and behaviors across generated inputs, define `<fn>Validator`. Property validators receive a `FuzzTestResult` containing the test inputs (`in`), output (`out`), execution status (`exception`, `timeout`), and structured `exceptionDetails` (name, message, stack, cause) when an exception or panic occurs.
 
+#### Return Styles and Assertions
+
+Property validators support multiple validation styles across languages:
+
+1. **Assertions**: Use native or runtime assertion helpers (`assert` in Python/TypeScript, `runtime.Assert()` in Go, `assert!` in Rust, JUnit/Java `assert`). If an assertion fails, the validator automatically records a `"fail"` judgment with the assertion error message.
+2. **Boolean / Enum Returns**: Return `true`/`false`, `"pass"`/`"fail"`/`"unknown"`, or enum values (`ValidatorResult.PASS` / `ValidatorResult.FAIL`).
+3. **Verdict Tuples with Custom Messages**: Return a tuple such as `["pass"]` or `["fail", "custom failure reason"]` to provide clear diagnostics in reports.
+4. **Validating Expected Exceptions**: Inspect `r.exception` and `r.exceptionDetails` to verify that invalid inputs correctly throw expected error types and messages.
+
+#### Language Examples
+
+#### TypeScript
+
+<!-- prettier-ignore -->
 ```typescript
+import { FuzzTestResult, assert } from "@nanofuzz/runtime";
+
 export function sortNumbers(nums: number[]): number[] {
+  if (!nums) throw new TypeError("nums array is required");
   return [...nums].sort((a, b) => a - b);
 }
 
-// Automatically runs on every test output:
-export function sortNumbersValidator(r: {
-  in: [number[]];
-  out: number[];
-}): boolean {
+export function sortNumbersValidator(r: FuzzTestResult): "pass" | "fail" | "unknown" {
   const [input] = r.in;
   const output = r.out;
-  // Output length must match input length
-  if (output.length !== input.length) return false;
-  // Output must be monotonically increasing
+
+  // Assert properties
+  // assert(!r.exception, "unexpected exception");
+  assert(output.length === input.length, "Output length must match input");
   for (let i = 1; i < output.length; i++) {
-    if (output[i] < output[i - 1]) return false;
+    assert(
+      output[i] >= output[i - 1],
+      `Elements not sorted: ${output[i - 1]} > ${output[i]}`
+    );
   }
-  return true;
+
+  return "pass";
 }
 ```
 
+#### Python
+
+<!-- prettier-ignore -->
+```python
+from nanofuzz_runtime import FuzzTestResult
+from typing import Literal
+
+def divide(a: int, b: int) -> float:
+    if b == 0:
+        raise ZeroDivisionError("division by zero")
+    return a / b
+
+def divide_validator(r: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:
+    a, b = r['in'][0], r['in'][1]
+    out = r['out']
+
+    # Assert properties
+    # assert not r['exception'], "<message>"
+    assert out * b == a, f"Inverse multiplication failed: {out} * {b} != {a}"
+
+    return "pass"
+```
+
+#### Java
+
+<!-- prettier-ignore -->
 ```java
 import com.nanofuzz.runtime.FuzzTestResult;
 import com.nanofuzz.runtime.ValidatorResult;
 
 public class MathUtil {
-    public static int add(int a, int b) {
-        return a + b;
+    public static int divide(int a, int b) {
+        if (b == 0) throw new IllegalArgumentException("b cannot be zero");
+        return a / b;
     }
 
-    // Automatically runs on every test output:
-    public static ValidatorResult addValidator(FuzzTestResult r) {
-        int a = r.getIn(0);
+    // Runs automatically on every test execution
+    public static ValidatorResult divideValidator(FuzzTestResult r) {
         int b = r.getIn(1);
+
+        if (r.isException()) {
+            assert b == 0 : "Exception thrown when divisor was non-zero";
+            assert "IllegalArgumentException".equals(r.getExceptionDetails().getName());
+            return ValidatorResult.PASS;
+        }
+
+        int a = r.getIn(0);
         int out = r.getOut();
-        return (out - a == b) ? ValidatorResult.PASS : ValidatorResult.FAIL;
+        assert out * b <= a : "Multiplication check failed";
+        return ValidatorResult.PASS;
     }
+}
+```
+
+#### Go
+
+<!-- prettier-ignore -->
+```go
+package mathutil
+
+import "github.com/nanofuzz/runtime"
+
+func Divide(a, b int) int {
+	if b == 0 {
+		panic("divide by zero")
+	}
+	return a / b
+}
+
+func DivideValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+	b := r.In[1].(int)
+
+	if r.Exception {
+		runtime.Assert(b == 0, "expected panic only when divisor is zero")
+		runtime.Assert(r.ExceptionDetails.Name == "Panic", "unexpected panic name")
+		return runtime.Pass
+	}
+
+	a := r.In[0].(int)
+	out := r.Out.(int)
+	runtime.Assert(out*b <= a, "division invariant violated")
+	return runtime.Pass
+}
+```
+
+#### Rust
+
+<!-- prettier-ignore -->
+```rust
+use nanofuzz_runtime::{FuzzTestResult, ValidatorResult, assert};
+
+pub fn divide(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        panic!("divisor cannot be zero");
+    }
+    a / b
+}
+
+pub fn divide_validator(r: &FuzzTestResult) -> ValidatorResult {
+    let b: i32 = r.get_in(1).unwrap();
+
+    if r.is_exception() {
+        assert!(b == 0, "panic occurred with non-zero divisor");
+        return ValidatorResult::Pass;
+    }
+
+    let a: i32 = r.get_in(0).unwrap();
+    let out: i32 = r.get_out().unwrap();
+    assert!(out * b <= a, "quotient invariant failed");
+    ValidatorResult::Pass
+}
+```
+
+#### OCaml
+
+<!-- prettier-ignore -->
+```ocaml
+open Nanofuzz_runtime
+
+let divide a b =
+  if b = 0 then failwith "divisor cannot be zero"
+  else a / b
+
+let divide_validator (r : fuzz_test_result) : validator_result =
+  let b : int = Nanofuzz_runtime.get_in 1 r in
+  if r.exception_thrown then begin
+    assert (b = 0);
+    Nanofuzz_runtime.Pass
+  end else begin
+    let a : int = Nanofuzz_runtime.get_in 0 r in
+    let out : int = Nanofuzz_runtime.get_out r in
+    assert (out * b <= a);
+    Nanofuzz_runtime.Pass
+  end
+```
+
+#### Virgil
+
+<!-- prettier-ignore -->
+```virgil
+def sortNumbersValidator(r: FuzzTestResult) -> bool {
+    var outStr: string = r.get_out_string();
+    return outStr != null;
 }
 ```
 
