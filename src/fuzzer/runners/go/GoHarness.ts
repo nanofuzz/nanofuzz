@@ -600,7 +600,7 @@ function generateGoHarnessSource(
 \t\t\t\tIn: input.Args,
 \t\t\t\tOut: func() any { if len(values) > 0 { return values[0] }; return nil }(),
 \t\t\t\tException: panicked != nil,
-\t\t\t\tTimeout: false,
+\t\t\t\tTimeout: isTimeout,
 \t\t\t\tExceptionDetails: details,
 \t\t\t}
 \t\t\tfunc() {
@@ -667,10 +667,7 @@ function generateGoHarnessSource(
     .join("\n");
 
   let rendered = template
-    .replaceAll(
-      "/* __NANOFUZZ_IMPORTS__ */",
-      hasPrng ? '\t"math/rand"\n\t"time"\n' : ""
-    )
+    .replaceAll("/* __NANOFUZZ_IMPORTS__ */", hasPrng ? '\t"math/rand"\n' : "")
     .replaceAll("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replaceAll("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
     .replaceAll("/* __NANOFUZZ_VALIDATORS__ */", validatorBlocks.join("\n"))

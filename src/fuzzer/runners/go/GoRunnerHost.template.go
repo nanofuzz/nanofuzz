@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/nanofuzz/runtime"
 	"github.com/nanofuzz/runtime/coverage"
@@ -131,8 +132,9 @@ func main() {
 		var panicStack string
 		var isSkip bool
 		var skipMsg string
+		var isTimeout bool
 
-		func() {
+		executeCall := func() {
 			defer func() {
 				if r := recover(); r != nil {
 					if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
@@ -179,7 +181,22 @@ func main() {
 				/* __NANOFUZZ_FN_CALL__ */
 				values = append(values, singleOut)
 			}
-		}()
+		}
+
+		if input.Timeout > 0 && input.Repetitions <= 1 {
+			done := make(chan struct{})
+			go func() {
+				executeCall()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(time.Duration(input.Timeout) * time.Millisecond):
+				isTimeout = true
+			}
+		} else {
+			executeCall()
+		}
 
 		covData := coverage.TakeMultiHits(MANIFEST)
 
@@ -213,6 +230,21 @@ func main() {
 		var validatorsRes map[string]ValidatorResult
 		_ = panicStack
 		/* __NANOFUZZ_VALIDATORS__ */
+
+		if isTimeout {
+			resp := RunnerResultPayload{
+				Results: []RunnerResultItemPayload{
+					{
+						Tag:          "timeout",
+						Validators:   validatorsRes,
+						CoverageData: covData,
+					},
+				},
+				Seq: input.Seq,
+			}
+			_ = writeMsg(resp)
+			continue
+		}
 
 		if panicked != nil {
 			isP := true
