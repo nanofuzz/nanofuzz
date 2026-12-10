@@ -134,6 +134,7 @@ describe("FailedTestsCard", () => {
       isCancelled: false,
       workers: [],
       recentFailures: failures,
+      recentHarnessErrors: [],
     };
 
     card.update(msg);
@@ -229,10 +230,11 @@ describe("FailedTestsCard", () => {
       });
 
       const cards = dash.cards;
-      expect(cards.length).toBe(5);
+      expect(cards.length).toBe(6);
+      const failedCard = cards.find((c) => c.id === "failed-tests");
+      expect(failedCard instanceof FailedTestsCard).toBeTrue();
       const lastCard = cards[cards.length - 1];
-      expect(lastCard.id).toBe("failed-tests");
-      expect(lastCard instanceof FailedTestsCard).toBeTrue();
+      expect(lastCard.id).toBe("harness-errors");
     } finally {
       isolator.restore();
     }

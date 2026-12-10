@@ -284,6 +284,7 @@ describe("ui/FuzzTextFormatter", () => {
       isCancelled: false,
       workers: [],
       recentFailures: [],
+      recentHarnessErrors: [],
     });
     expect(msg).toContain("Testing new input# 11: myTarget(42,");
     expect(msg).toContain("Passed: 9");
@@ -338,6 +339,9 @@ describe("ui/FuzzTextFormatter", () => {
       type: "testing-complete",
       cancelled: false,
       pct: 100,
+      stats: emptyStats,
+      recentFailures: [],
+      recentHarnessErrors: [],
     });
     expect(msg).toBe("Testing finished.");
   });

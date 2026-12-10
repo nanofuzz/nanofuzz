@@ -34,8 +34,7 @@ export class FailedTestsCard implements DashboardCard {
     }
     if ("stats" in msg && msg.stats) {
       const counters = msg.stats.counters;
-      this._totalFailures =
-        (counters.failedTests ?? 0) + (counters.erroredTests ?? 0);
+      this._totalFailures = counters.failedTests ?? 0;
     }
     if ("recentFailures" in msg && Array.isArray(msg.recentFailures)) {
       this._failures = [...msg.recentFailures];
