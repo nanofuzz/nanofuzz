@@ -267,9 +267,8 @@ To test arbitrary invariants and behaviors across generated inputs, define `<fn>
 Property validators support multiple validation styles across languages:
 
 1. **Assertions**: Use native or runtime assertion helpers (`assert` in Python/TypeScript, `runtime.Assert()` in Go, `assert!` in Rust, JUnit/Java `assert`). If an assertion fails, the validator automatically records a `"fail"` judgment with the assertion error message.
-2. **Boolean / Enum Returns**: Return `true`/`false`, `"pass"`/`"fail"`/`"unknown"`, or enum values (`ValidatorResult.PASS` / `ValidatorResult.FAIL`).
-3. **Verdict Tuples with Custom Messages**: Return a tuple such as `["pass"]` or `["fail", "custom failure reason"]` to provide clear diagnostics in reports.
-4. **Validating Expected Exceptions**: Inspect `r.exception` and `r.exceptionDetails` to verify that invalid inputs correctly throw expected error types and messages.
+2. **Verdict Returns**: Return `"pass"`, `"fail"`, or `"unknown"` (or language enums like `ValidatorResult.PASS` / `ValidatorResult.FAIL`; Virgil uses `bool`).
+3. **Validating Expected Exceptions**: Inspect `r.exception` and `r.exceptionDetails` to verify that invalid inputs correctly throw expected error types and messages.
 
 #### Language Examples
 
@@ -286,10 +285,13 @@ export function sortNumbers(nums: number[]): number[] {
 
 export function sortNumbersValidator(r: FuzzTestResult): "pass" | "fail" | "unknown" {
   const [input] = r.in;
-  const output = r.out;
 
-  // Assert properties
-  // assert(!r.exception, "unexpected exception");
+  if (r.exception) {
+    assert(!input || !Array.isArray(input), "Unexpected exception on valid input");
+    return "pass";
+  }
+
+  const output = r.out;
   assert(output.length === input.length, "Output length must match input");
   for (let i = 1; i < output.length; i++) {
     assert(
@@ -316,10 +318,12 @@ def divide(a: int, b: int) -> float:
 
 def divide_validator(r: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:
     a, b = r['in'][0], r['in'][1]
-    out = r['out']
 
-    # Assert properties
-    # assert not r['exception'], "<message>"
+    if r['exception']:
+        assert b == 0, "Exception raised with non-zero divisor"
+        return "pass"
+
+    out = r['out']
     assert out * b == a, f"Inverse multiplication failed: {out} * {b} != {a}"
 
     return "pass"
