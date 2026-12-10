@@ -967,7 +967,7 @@ function generateHarnessSource(
             ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
             ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
             ~exception_:is_exn
-            ~timeout:false
+            ~timeout:is_timeout
             ~exception_details:exc_det
         in
         let vr =
