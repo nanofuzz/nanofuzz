@@ -460,6 +460,133 @@ public class AssertValidatorTest {
     await runner.onRunEnd();
   });
 
+  it("handles Java validators validating PUT exceptions and structured exception details", async () => {
+    const javaPath = path.join(tempDir, "ExceptionValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class ExceptionValidatorTest {
+    public static int throwsOnNegative(int x) {
+        if (x < 0) {
+            throw new IllegalArgumentException("negative value rejected");
+        }
+        return x * 2;
+    }
+
+    public static ValidatorResult exnValidator(FuzzTestResult r) {
+        if (r.isException()) {
+            if (r.getExceptionDetails() != null &&
+                "java.lang.IllegalArgumentException".equals(r.getExceptionDetails().getName()) &&
+                r.getExceptionDetails().getMessage().contains("negative value rejected")) {
+                return ValidatorResult.PASS;
+            }
+            return ValidatorResult.FAIL;
+        }
+        int outVal = r.getOut();
+        return ValidatorResult.from(outVal >= 0);
+    }
+
+    public static String failValidator(FuzzTestResult r) {
+        return "fail";
+    }
+
+    public static String unknownValidator(FuzzTestResult r) {
+        return "unknown";
+    }
+
+    public static Object[] customTupleValidator(FuzzTestResult r) {
+        return new Object[] { "fail", "custom java fail message" };
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["throwsOnNegative"];
+    const exnVal = program.functionsExported["exnValidator"];
+    const failVal = program.functionsExported["failValidator"];
+    const unkVal = program.functionsExported["unknownValidator"];
+    const tupleVal = program.functionsExported["customTupleValidator"];
+    const env = createTestEnv(fnDef, [
+      exnVal.getRef(),
+      failVal.getRef(),
+      unkVal.getRef(),
+      tupleVal.getRef(),
+    ]);
+
+    const runner = new JavaRunner(javaPath, "throwsOnNegative", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, [
+      "exnValidator",
+      "failValidator",
+      "unknownValidator",
+      "customTupleValidator",
+    ]);
+
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["exnValidator"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+    expect(res.results[0].validators!["failValidator"]).toEqual({
+      tag: "value",
+      value: "fail",
+    });
+    expect(res.results[0].validators!["unknownValidator"]).toEqual({
+      tag: "value",
+      value: "unknown",
+    });
+    expect(res.results[0].validators!["customTupleValidator"]).toEqual({
+      tag: "value",
+      value: ["fail", "custom java fail message"],
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("captures unhandled exception in Java property validator without terminating host", async () => {
+    const javaPath = path.join(tempDir, "BuggyValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class BuggyValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String buggyValidator(FuzzTestResult r) {
+        throw new NullPointerException("unhandled validator bug");
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const buggyVal = program.functionsExported["buggyValidator"];
+    const env = createTestEnv(fnDef, [buggyVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, ["buggyValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["buggyValidator"].tag).toBe("error");
+    if (res.results[0].validators!["buggyValidator"].tag === "error") {
+      expect(res.results[0].validators!["buggyValidator"].message).toContain(
+        "unhandled validator bug"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with BigInteger, byte[], Set, and Map across MessagePack IPC", async () => {
     const javaPath = path.join(tempDir, "DataTypes.java");
     fs.writeFileSync(

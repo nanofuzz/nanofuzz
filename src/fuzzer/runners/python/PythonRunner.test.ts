@@ -192,6 +192,7 @@ def process_bytes(data: bytes) -> bytes:
         fn: string; // the function's name
         args: unknown[]; // the function's arguments
         validators?: string[]; // property validators to run on its result
+        timeout?: number; // per-run timeout in ms
       }
     ): Promise<RunnerResultItem> {
       return withProject(files, run, async (dir) => {
@@ -205,7 +206,9 @@ def process_bytes(data: bytes) -> bytes:
         const runner = new PythonRunner(pyPath, run.fn, env);
         await runner.onRunStart();
         try {
-          return (await runner.run(run.args, 10000, run.validators)).results[0];
+          return (
+            await runner.run(run.args, run.timeout ?? 10000, run.validators)
+          ).results[0];
         } finally {
           await runner.onRunEnd();
         }
@@ -442,6 +445,101 @@ def boolValidator(r) -> bool:
         jasmine.objectContaining({
           tag: "value",
           value: false,
+        })
+      );
+    });
+
+    it("runs property validators when Python target raises an exception", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def throws_on_negative(x: int) -> int:
+    if x < 0:
+        raise ValueError("negative value not allowed")
+    return x * 2
+
+def exn_validator(r) -> str:
+    if r.get("exception"):
+        details = r.get("exception_details") or {}
+        if details.get("name") == "ValueError" and "negative value not allowed" in details.get("message", ""):
+            return "pass"
+        return "fail"
+    return "pass" if r.get("out") >= 0 else "fail"
+
+def direct_fail_validator(r) -> str:
+    return "fail"
+
+def direct_unknown_validator(r) -> str:
+    return "unknown"
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "throws_on_negative",
+          args: [-5],
+          validators: [
+            "exn_validator",
+            "direct_fail_validator",
+            "direct_unknown_validator",
+          ],
+        }
+      );
+
+      expect(result.tag).toBe("error");
+      expect(result.validators?.["exn_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: "pass",
+        })
+      );
+      expect(result.validators?.["direct_fail_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: "fail",
+        })
+      );
+      expect(result.validators?.["direct_unknown_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: "unknown",
+        })
+      );
+    });
+
+    it("captures unhandled exception and timeout in Python property validator", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def buggy_validator(r):
+    return 1 / 0
+
+def hanging_validator(r):
+    while True:
+        pass
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "identity",
+          args: [1],
+          validators: ["buggy_validator", "hanging_validator"],
+          timeout: 200,
+        }
+      );
+
+      expectValue(result, 1);
+      expect(result.validators?.["buggy_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "error",
+          name: "ZeroDivisionError",
+        })
+      );
+      expect(result.validators?.["hanging_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "timeout",
         })
       );
     });

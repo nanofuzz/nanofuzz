@@ -805,5 +805,33 @@ describe("fuzzer: typescript targets", () => {
         )
       ).toBeTrue();
     });
+
+    it("TypeScript E2E property validator failure detects counterexample and marks passedValidator fail", async () => {
+      const results: FuzzTestResult[] = [];
+      const fuzzResult = await FuzzerFactory(
+        "./test_fixtures/Fuzzer.testfixtures.ts",
+        "testAlwaysFailValidator",
+        {
+          ...intOptions,
+          useProperty: true,
+          maxTests: 5,
+        },
+        { engine }
+      ).test([], { gen: true }, undefined, undefined, (r) => results.push(r));
+
+      expect(fuzzResult.stats.outcomes.total).toBeGreaterThan(0);
+      expect(fuzzResult.stats.outcomes.oracles.property.fail).toBeGreaterThan(
+        0
+      );
+      expect(fuzzResult.stats.outcomes.categories.badValue).toBeGreaterThan(0);
+      expect(results.length).toBeGreaterThan(0);
+      results.forEach((r) => {
+        expect(r.passedValidator).toBe("fail");
+        expect(
+          r.passedValidators.some(([judgment]) => judgment === "fail")
+        ).toBeTrue();
+        expect(r.category).toBe("badValue");
+      });
+    });
   });
 });

@@ -704,6 +704,76 @@ pub fn panic_validator(r: &FuzzTestResult) -> &'static str {
     await runner.onRunEnd();
   });
 
+  it("handles Rust validators with multiple companions, direct returns, and unhandled panics", async () => {
+    const rsPath = path.join(tempDir, "multi_val_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn target(x: i32) -> i32 {
+    x * 2
+}
+
+pub fn pass_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Pass
+}
+
+pub fn fail_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Fail
+}
+
+pub fn unknown_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    ValidatorResult::Unknown
+}
+
+pub fn panic_validator(_r: &FuzzTestResult) -> ValidatorResult {
+    panic!("validator panic: unhandled defect");
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["target"];
+    const vPass = program.functionsExported["pass_validator"];
+    const vFail = program.functionsExported["fail_validator"];
+    const vUnk = program.functionsExported["unknown_validator"];
+    const vPanic = program.functionsExported["panic_validator"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vPanic.getRef(),
+    ]);
+
+    const runner = new RustRunner(rsPath, "target", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, [
+      "pass_validator",
+      "fail_validator",
+      "unknown_validator",
+      "panic_validator",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["pass_validator"]).toEqual({ tag: "value", value: "pass" });
+    expect(vals!["fail_validator"]).toEqual({ tag: "value", value: "fail" });
+    expect(vals!["unknown_validator"]).toEqual({
+      tag: "value",
+      value: "unknown",
+    });
+    expect(vals!["panic_validator"].tag).toBe("error");
+    if (vals!["panic_validator"].tag === "error") {
+      expect(vals!["panic_validator"].message).toContain(
+        "validator panic: unhandled defect"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("provenance environment: propagates extra env variables into rust host environment", async () => {
     const rsPath = path.join(tempDir, "prov.rs");
     fs.writeFileSync(

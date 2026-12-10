@@ -256,6 +256,66 @@ let exn_validator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtim
     await runner.onRunEnd();
   });
 
+  it("handles OCaml validators with multiple companions, direct returns, and unhandled exceptions", async () => {
+    const mlPath = path.join(tempDir, "multi_val_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let target (x : int) : int =
+  x * 2
+
+let pass_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Pass
+
+let fail_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Fail
+
+let unknown_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Unknown
+
+let buggy_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  failwith "unhandled ocaml validator failure"
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["target"];
+    const vPass = program.functionsExported["pass_val"];
+    const vFail = program.functionsExported["fail_val"];
+    const vUnk = program.functionsExported["unknown_val"];
+    const vBuggy = program.functionsExported["buggy_val"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vBuggy.getRef(),
+    ]);
+
+    const runner = new OxcamlRunner(mlPath, "target", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, [
+      "pass_val",
+      "fail_val",
+      "unknown_val",
+      "buggy_val",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["pass_val"]).toEqual({ tag: "value", value: "pass" });
+    expect(vals!["fail_val"]).toEqual({ tag: "value", value: "fail" });
+    expect(vals!["unknown_val"]).toEqual({ tag: "value", value: "unknown" });
+    expect(vals!["buggy_val"].tag).toBe("error");
+    if (vals!["buggy_val"].tag === "error") {
+      expect(vals!["buggy_val"].message).toContain(
+        "unhandled ocaml validator failure"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const mlPath = path.join(tempDir, "timeout_test.ml");
     fs.writeFileSync(

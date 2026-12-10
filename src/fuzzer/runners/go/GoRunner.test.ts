@@ -402,6 +402,72 @@ func PanickingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     runner.killHost();
   });
 
+  it("handles Go validators with multiple companions, direct returns, custom tuples, and panics", async () => {
+    const goPath = path.join(tempDir, "multi_val_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func TargetFn(x int) int {
+    return x * 3
+}
+
+func PassVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Pass
+}
+
+func FailVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Fail
+}
+
+func UnknownVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Unknown
+}
+
+func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    panic("unhandled validator panic")
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const vPass = program.functionsExported["PassVal"];
+    const vFail = program.functionsExported["FailVal"];
+    const vUnk = program.functionsExported["UnknownVal"];
+    const vPanic = program.functionsExported["PanicVal"];
+    const env = makeTestEnv(goPath, "TargetFn", [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vPanic.getRef(),
+    ]);
+
+    const runner = new GoRunner(goPath, "TargetFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([4], 5000, [
+      "PassVal",
+      "FailVal",
+      "UnknownVal",
+      "PanicVal",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["PassVal"]).toEqual({ tag: "value", value: "pass" });
+    expect(vals!["FailVal"]).toEqual({ tag: "value", value: "fail" });
+    expect(vals!["UnknownVal"]).toEqual({ tag: "value", value: "unknown" });
+    expect(vals!["PanicVal"].tag).toBe("error");
+    if (vals!["PanicVal"].tag === "error") {
+      expect(vals!["PanicVal"].message).toContain("unhandled validator panic");
+    }
+
+    runner.killHost();
+  });
+
   it("provenance environment: propagates extra env variables into go host environment", async () => {
     const goPath = path.join(tempDir, "prov.go");
     fs.writeFileSync(
