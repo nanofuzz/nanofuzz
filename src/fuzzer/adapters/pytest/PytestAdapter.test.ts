@@ -605,41 +605,10 @@ def asyncPropValidator(result):
 
     const out = new PytestAdapter(tests, "mymodule.py").toString();
     expect(out).toContain("UnsatisfiedAssumption");
-    expect(out).toContain("return 'unknown'");
+    expect(out).toContain("pytest.skip");
   });
 
-  it("normalizes tuple returns from property validators so failure tuples fail pytest", () => {
-    const tests: FuzzTests = {
-      version: "0.0.0",
-      functions: {
-        myFn: {
-          options: makeOptions({ useProperty: true }),
-          validators: ["myFnValidator"],
-          tests: {
-            "0": {
-              input: [
-                {
-                  name: "x",
-                  offset: 0,
-                  value: 1,
-                  origin: { type: "user" },
-                },
-              ],
-              output: [],
-              pinned: true,
-            },
-          },
-          isVoid: false,
-        },
-      },
-    };
-
-    const out = new PytestAdapter(tests, "mymodule.py").toString();
-    expect(out).toContain("isinstance(res, (list, tuple)) and len(res) >= 1");
-    expect(out).toContain("return res[0]");
-  });
-
-  it("executes pytest tests with property validator asserts and tuple failures", () => {
+  it("executes pytest tests with property validator asserts", () => {
     const tmpDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "nanofuzz-pytest-prop-exec-")
     );
@@ -656,9 +625,6 @@ def passProp(r):
 def assertFailProp(r):
     assert r["out"] > 100, "out must be greater than 100"
     return "pass"
-
-def tupleFailProp(r):
-    return ("fail", "explicit tuple failure")
 `
     );
 
@@ -667,7 +633,7 @@ def tupleFailProp(r):
       functions: {
         double: {
           options: makeOptions({ useProperty: true }),
-          validators: ["passProp", "assertFailProp", "tupleFailProp"],
+          validators: ["passProp", "assertFailProp"],
           tests: {
             "0": {
               input: [
@@ -705,10 +671,10 @@ def tupleFailProp(r):
         ],
         { cwd: tmpDir, env: pyEnv.env, encoding: "utf8" }
       );
-      // 1 should pass (passProp), 2 should fail (assertFailProp and tupleFailProp)
+      // 1 should pass (passProp), 1 should fail (assertFailProp)
       const out = res.stdout + res.stderr;
       expect(out).toContain("1 passed");
-      expect(out).toContain("2 failed");
+      expect(out).toContain("1 failed");
       expect(out).toContain("out must be greater than 100");
     } finally {
       try {

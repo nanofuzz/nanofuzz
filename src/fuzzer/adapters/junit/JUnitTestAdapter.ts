@@ -91,6 +91,7 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
     javaData.push(
       `import org.junit.jupiter.api.Test;`,
       `import static org.junit.jupiter.api.Assertions.*;`,
+      `import static org.junit.jupiter.api.Assumptions.*;`,
       `import com.nanofuzz.runtime.FuzzTestResult;`,
       `import com.nanofuzz.runtime.ExceptionDetails;`,
       `import com.nanofuzz.runtime.ValidatorResult;`,
@@ -253,7 +254,7 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `        try {`,
                 `            ${valCallTarget}(ftr);`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``
@@ -279,7 +280,7 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `            boolean valRes = ${valCallTarget}(ftr);`,
                 `            assertTrue(valRes);`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``
@@ -305,7 +306,7 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `            Object valRes = ${valCallTarget}(ftr);`,
                 `            assertNotEquals(ValidatorResult.FAIL, ValidatorResult.from(valRes));`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``

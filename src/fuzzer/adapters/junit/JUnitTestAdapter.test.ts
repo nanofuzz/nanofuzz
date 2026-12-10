@@ -228,6 +228,8 @@ public class Sample {
     expect(out).toContain("assertTrue(ImplicitOracle.check(res));");
     expect(out).toContain("import org.junit.jupiter.api.Test;");
     expect(out).toContain("import static org.junit.jupiter.api.Assertions.*;");
+    expect(out).toContain("import static org.junit.jupiter.api.Assumptions.*;");
+    expect(out).toContain("assumeTrue(false");
     expect(out).toContain("import com.nanofuzz.runtime.FuzzTestResult;");
     expect(out).toContain("import com.nanofuzz.runtime.ValidatorResult;");
   });

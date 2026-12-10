@@ -291,7 +291,7 @@ export class CargoTestAdapter extends AbstractTestAdapter {
               `        Ok(res) => assert_ne!(nanofuzz_runtime::ValidatorResult::from(res), nanofuzz_runtime::ValidatorResult::Fail),`,
               `        Err(e) => {`,
               `            if !e.is::<nanofuzz_runtime::UnsatisfiedAssumption>() {`,
-              `                panic!("Validator panicked");`,
+              `                std::panic::resume_unwind(e);`,
               `            }`,
               `        }`,
               `    }`,

@@ -202,6 +202,7 @@ describe("fuzzer/adapters/cargo/CargoTestAdapter:", () => {
     expect(out).toContain(
       "use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};"
     );
+    expect(out).toContain("std::panic::resume_unwind(e);");
     expect(out).toContain("mod target {");
     expect(out).toContain('include!("./mymodule.rs");');
   });

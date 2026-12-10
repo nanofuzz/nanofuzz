@@ -38,22 +38,24 @@ export class PropertyOracle {
 
       switch (vOut.tag) {
         case "value": {
-          const evaluated = PropertyOracle.parseValidatorOutput(vOut.value);
-          if (evaluated.ok) {
+          try {
+            const evaluated = PropertyOracle.parseValidatorOutput(vOut.value);
             judgments.push(
               evaluated.message !== undefined
                 ? [evaluated.judgment, evaluated.message]
                 : [evaluated.judgment]
             );
-          } else {
+          } catch (e: unknown) {
             judgments.push(["unknown"]);
+            const msg = isError(e)
+              ? e.message
+              : 'Property validator did not return: "pass" | "fail" | "unknown"';
             harnessErrors.push({
               kind: "exception",
               stage: "validator",
               fnName,
-              message:
-                'Property validator did not return: "pass" | "fail" | "unknown"',
-              display: `(${fnName} PropertyValidatorReturnValueError) Property validator did not return: "pass" | "fail" | "unknown"`,
+              message: msg,
+              display: `(${fnName} PropertyValidatorReturnValueError) ${msg}`,
               stack: "<no stack>",
             });
           }
@@ -160,19 +162,17 @@ export class PropertyOracle {
             return err;
           }
           case "value": {
-            const evaluated = PropertyOracle.parseValidatorOutput(
-              primary.value
-            );
-            if (evaluated.ok) {
+            try {
+              const evaluated = PropertyOracle.parseValidatorOutput(
+                primary.value
+              );
               return evaluated.message !== undefined
                 ? [evaluated.judgment, evaluated.message]
                 : [evaluated.judgment];
-            } else {
-              const err = new Error(
-                `Property validator did not return: "pass" | "fail" | "unknown"`
-              );
-              err.name = "PropertyValidatorReturnValueError";
-              return err;
+            } catch (e: unknown) {
+              return isError(e)
+                ? e
+                : new PropertyValidatorReturnValueError(primary.value);
             }
           }
         }
@@ -225,9 +225,10 @@ export class PropertyOracle {
    * @param raw Raw value returned from validator execution
    * @returns Evaluated validator output
    */
-  public static parseValidatorOutput(
-    raw: unknown
-  ): { ok: true; judgment: Judgment; message?: string } | { ok: false } {
+  public static parseValidatorOutput(raw: unknown): {
+    judgment: Judgment;
+    message?: string;
+  } {
     let rawVal = raw;
     let customMsg: string | undefined = undefined;
 
@@ -242,13 +243,36 @@ export class PropertyOracle {
 
     switch (rawVal) {
       case "pass":
-        return { ok: true, judgment: "pass", message: customMsg };
+        return { judgment: "pass", message: customMsg };
       case "fail":
-        return { ok: true, judgment: "fail", message: customMsg };
+        return { judgment: "fail", message: customMsg };
       case "unknown":
-        return { ok: true, judgment: "unknown", message: customMsg };
+        return { judgment: "unknown", message: customMsg };
       default:
-        return { ok: false };
+        throw new PropertyValidatorReturnValueError(raw);
     }
   } // fn: parseValidatorOutput
 }
+
+/**
+ * Error thrown when a property validator returns an invalid value.
+ */
+export class PropertyValidatorReturnValueError extends Error {
+  public readonly rawValue: unknown;
+  constructor(rawValue: unknown) {
+    let displayVal: string;
+    try {
+      displayVal =
+        typeof rawValue === "object"
+          ? JSON.stringify(rawValue)
+          : String(rawValue);
+    } catch {
+      displayVal = String(rawValue);
+    }
+    super(
+      `Property validator did not return: "pass" | "fail" | "unknown" (returned ${displayVal})`
+    );
+    this.name = "PropertyValidatorReturnValueError";
+    this.rawValue = rawValue;
+  }
+} // class: PropertyValidatorReturnValueError

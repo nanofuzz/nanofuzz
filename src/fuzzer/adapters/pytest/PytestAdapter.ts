@@ -68,6 +68,8 @@ export class PytestAdapter extends AbstractTestAdapter {
       `    result['out'] = out`,
       `    result['exception'] = False`,
       `  except Exception as e:`,
+      `    if e.__class__.__name__ == 'UnsatisfiedAssumption':`,
+      `      pytest.skip(f"Unsatisfied assumption: {e}")`,
       `    result['exception'] = True`,
       `    result['exception_details'] = {`,
       `      'name': e.__class__.__name__,`,
@@ -80,12 +82,10 @@ export class PytestAdapter extends AbstractTestAdapter {
       `    res = validFn(result)`,
       `    if inspect.iscoroutine(res):`,
       `      res = asyncio.run(res)`,
-      `    if isinstance(res, (list, tuple)) and len(res) >= 1:`,
-      `      return res[0]`,
       `    return res`,
       `  except Exception as e:`,
       `    if e.__class__.__name__ == 'UnsatisfiedAssumption':`,
-      `      return 'unknown'`,
+      `      pytest.skip(f"Unsatisfied assumption: {e}")`,
       `    raise e`,
       ``
     );

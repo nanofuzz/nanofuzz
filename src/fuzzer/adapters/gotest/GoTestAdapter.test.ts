@@ -319,6 +319,7 @@ func DoubleValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     expect(testCode).toContain('"github.com/nanofuzz/runtime"');
     expect(testCode).toContain('"fmt"');
     expect(testCode).toContain('t.Run("case_0_prop_DoubleValidator"');
+    expect(testCode).toContain("t.Skip(u.Message)");
     expect(testCode).toContain("res := DoubleValidator(ftr)");
     expect(testCode).toContain("if res == runtime.Fail {");
   });
