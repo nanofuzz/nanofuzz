@@ -18,8 +18,6 @@ import * as Config from "../../../Config";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "OxcamlHarness-0.4.0";
-
 const _instrumentCache = new Map<
   string,
   {
@@ -157,10 +155,11 @@ export function buildOxcamlHarness(
   }
 
   const validators = env?.validators.map((v) => v.name) ?? [];
+  const templateSrc = getTemplate();
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}`
+      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${targetSrc}`
     )
     .digest("hex");
 

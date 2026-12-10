@@ -12,11 +12,26 @@ import { isRunnerResultItem } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
-import { normalizePathForKey } from "../../Util";
+import { isError, normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
 import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
+
+function normalizeValidators(
+  raw?: Record<string, ValidatorResult>
+): Record<string, ValidatorResult> | undefined {
+  if (!raw) return undefined;
+  const norm: Record<string, ValidatorResult> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v.tag === "value" && typeof v.value === "boolean") {
+      norm[k] = { tag: "value", value: v.value ? "pass" : "fail" };
+    } else {
+      norm[k] = v;
+    }
+  }
+  return norm;
+} // fn: normalizeValidators
 
 export type VirgilHostResponse = {
   results?: RunnerResultItem[];
@@ -203,11 +218,19 @@ export class VirgilRunner extends AbstractRunner {
 
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
+      const hostValidators = normalizeValidators(hostPayload.validators);
       let results: RunnerResultItem[] = [];
 
       if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
+        results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
+          if (item.validators) {
+            return {
+              ...item,
+              validators: normalizeValidators(item.validators),
+            };
+          }
+          return item;
+        });
       } else if (isRunnerResultItem(hostPayload)) {
         results = [
           {
@@ -261,9 +284,24 @@ export class VirgilRunner extends AbstractRunner {
               );
               const vResBuf = await freshHost.getResponseBuffer(3000);
               const vPayload = JSONN.unpack<VirgilHostResponse>(vResBuf);
-              timeoutValidators = vPayload.results?.[0]?.validators;
-            } catch {
-              // ignore validator timeout failure
+              timeoutValidators = normalizeValidators(
+                vPayload.results?.[0]?.validators
+              );
+            } catch (err: unknown) {
+              this.killHost();
+              const errMsg = isError(err) ? err.message : String(err);
+              timeoutValidators = {};
+              for (const vName of validators) {
+                timeoutValidators[vName] = {
+                  tag:
+                    isError(err) &&
+                    (err.name === PutTimeoutName ||
+                      err.message === "PutTimeout")
+                      ? "timeout"
+                      : "error",
+                  message: errMsg,
+                };
+              }
             }
           }
           return {

@@ -20,8 +20,6 @@ import { findInAncestor } from "../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.6";
-
 /**
  * Derives the Virgil type annotation string from a TypeRef.
  */
@@ -191,10 +189,12 @@ export function buildVirgilHarness(
     })
     .join(";");
 
+  const templateSrc = getHarnessTemplate();
+
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}:${fileDigests}`
+      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${targetSrc}:${fileDigests}`
     )
     .digest("hex");
 
@@ -1090,7 +1090,7 @@ function generateVirgilHarnessHost(
         `                vItemKeys_${vi}[0] = "tag";\n` +
         `                vItemVals_${vi}[0] = MsgpckString.new("value");\n` +
         `                vItemKeys_${vi}[1] = "value";\n` +
-        `                vItemVals_${vi}[1] = MsgpckBool.new(NanofuzzTargetShim.invoke_val_${vi}(ftr));\n` +
+        `                vItemVals_${vi}[1] = MsgpckString.new(if (NanofuzzTargetShim.invoke_val_${vi}(ftr), "pass", "fail"));\n` +
         `                vKeys[${vi}] = "${v.name}";\n` +
         `                vVals[${vi}] = MsgpckMap.new(vItemKeys_${vi}, vItemVals_${vi});`
       );
@@ -1303,7 +1303,7 @@ function generateVirgilHarnessHost(
         `                tItemKeys_${vi}[0] = "tag";\n` +
         `                tItemVals_${vi}[0] = MsgpckString.new("value");\n` +
         `                tItemKeys_${vi}[1] = "value";\n` +
-        `                tItemVals_${vi}[1] = MsgpckBool.new(NanofuzzTargetShim.invoke_val_${vi}(ftrTimeout));\n` +
+        `                tItemVals_${vi}[1] = MsgpckString.new(if (NanofuzzTargetShim.invoke_val_${vi}(ftrTimeout), "pass", "fail"));\n` +
         `                tKeys[${vi}] = "${v.name}";\n` +
         `                tVals[${vi}] = MsgpckMap.new(tItemKeys_${vi}, tItemVals_${vi});`
       );
