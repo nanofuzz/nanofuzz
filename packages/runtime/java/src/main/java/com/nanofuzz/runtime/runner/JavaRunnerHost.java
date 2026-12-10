@@ -403,11 +403,17 @@ public class JavaRunnerHost {
       Object outputValue = null;
       Throwable caughtException = null;
 
+      Future<Object> future = null;
       try {
         Callable<Object> task = () -> wrapJsonn(finalMethod.invoke(finalInstance, finalArgs));
-        Future<Object> future = executor.submit(task);
+        future = executor.submit(task);
         outputValue = timeout > 0 ? future.get(timeout, TimeUnit.MILLISECONDS) : future.get();
       } catch (TimeoutException te) {
+        if (future != null) {
+          future.cancel(true);
+        }
+        executor.shutdownNow();
+        executor = createExecutor();
         item.put("tag", "timeout");
       } catch (Throwable t) {
         Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
@@ -560,6 +566,10 @@ public class JavaRunnerHost {
       return vFuture.get(timeout, TimeUnit.MILLISECONDS);
     } catch (TimeoutException te) {
       vFuture.cancel(true);
+      // Recycle the executor pool to dispose of any uncooperative non-terminating
+      // thread
+      executor.shutdownNow();
+      executor = createExecutor();
       Map<String, Object> vRes = new LinkedHashMap<>();
       vRes.put("tag", "timeout");
       return vRes;

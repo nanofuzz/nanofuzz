@@ -625,6 +625,44 @@ public class HangingValidatorTest {
     await runner.onRunEnd();
   });
 
+  it("executes Java property validators when the PUT times out", async () => {
+    const javaPath = path.join(tempDir, "PutTimeoutTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class PutTimeoutTest {
+    public static int hanging(int x) {
+        while (true) {}
+    }
+
+    public static ValidatorResult timeoutValidator(FuzzTestResult r) {
+        return r.isTimeout() ? ValidatorResult.PASS : ValidatorResult.FAIL;
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["hanging"];
+    const valDef = program.functionsExported["timeoutValidator"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "hanging", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["timeoutValidator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with BigInteger, byte[], Set, and Map across MessagePack IPC", async () => {
     const javaPath = path.join(tempDir, "DataTypes.java");
     fs.writeFileSync(
