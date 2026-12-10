@@ -67,3 +67,18 @@ export const floatOptions: FuzzOptions = {
 export async function initParser(): Promise<void> {
   await Parser.init();
 } // fn: initParser
+
+import { FuzzerEngineVersion } from "./FuzzerFactory";
+
+export const FUZZER_ENGINES: FuzzerEngineVersion[] = ["v1", "v2", "v3"];
+
+export function forEachEngine(
+  fn: (engine: FuzzerEngineVersion) => void,
+  engines: FuzzerEngineVersion[] = FUZZER_ENGINES
+): void {
+  engines.forEach((engine) => {
+    describe(`[engine: ${engine}]`, () => {
+      fn(engine);
+    });
+  });
+} // fn: forEachEngine
