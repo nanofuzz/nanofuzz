@@ -179,7 +179,7 @@ def tuple_func(pair: (bool, int), triple: (string, float, int)) -> (int, string)
     const args = fnDef.getArgDefs();
     expect(args.length).toBe(2);
 
-    expect(args[0].getType()).toBe(ArgTag.OBJECT);
+    expect(args[0].getType()).toBe(ArgTag.TUPLE);
     expect(args[0].getTypeRef()).toBe("#tuple");
     const pairChildren = args[0].getChildren();
     expect(pairChildren.length).toBe(2);
