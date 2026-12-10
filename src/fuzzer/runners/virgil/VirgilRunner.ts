@@ -240,8 +240,39 @@ export class VirgilRunner extends AbstractRunner {
 
       if (e instanceof Error) {
         if (e.name === PutTimeoutName || e.message === "PutTimeout") {
+          let timeoutValidators: Record<string, ValidatorResult> | undefined;
+          if (validators && validators.length > 0) {
+            try {
+              const freshHost = await this._getHost();
+              const vReq = {
+                cmd: "validate_timeout",
+                seq: thisSeq,
+                args: inputs,
+                repetitions: 1,
+                validators: validators ?? [],
+              };
+              const vPacked = JSONN.pack(vReq);
+              freshHost.sendMessage(
+                Buffer.from(
+                  vPacked.buffer,
+                  vPacked.byteOffset,
+                  vPacked.byteLength
+                )
+              );
+              const vResBuf = await freshHost.getResponseBuffer(3000);
+              const vPayload = JSONN.unpack<VirgilHostResponse>(vResBuf);
+              timeoutValidators = vPayload.results?.[0]?.validators;
+            } catch {
+              // ignore validator timeout failure
+            }
+          }
           return {
-            results: [{ tag: "timeout" }],
+            results: [
+              {
+                tag: "timeout",
+                ...(timeoutValidators ? { validators: timeoutValidators } : {}),
+              },
+            ],
             seq: thisSeq,
             env: {},
           };

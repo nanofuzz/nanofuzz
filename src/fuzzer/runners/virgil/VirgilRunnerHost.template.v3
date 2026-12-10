@@ -91,6 +91,16 @@ component VirgilRunnerHost {
     def encodeString(v: string) -> Msgpck { return MsgpckString.new(v); }
     def encodeBytes(v: Array<byte>) -> Msgpck { return MsgpckBytes.new(v); }
 
+    def str_eq(a: string, b: string) -> bool {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.length != b.length) return false;
+        for (i = 0; i < a.length; i++) {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
+
     /* __NANOFUZZ_TYPE_CODEC_HELPERS__ */
 
     def main() {
@@ -104,10 +114,16 @@ component VirgilRunnerHost {
             if (msg.isNil()) continue;
 
             var map = MsgpckMap.!(msg);
+            var cmd = map.get("cmd").asString();
             var seq = map.get("seq").asInt();
             var reps = map.get("repetitions").asInt();
             if (reps < 1) reps = 1;
             var argsList = map.get("args").asList();
+
+            if (str_eq(cmd, "validate_timeout")) {
+                /* __NANOFUZZ_TIMEOUT_VALIDATORS__ */
+                continue;
+            }
 
             NanofuzzCoverage.reset();
 

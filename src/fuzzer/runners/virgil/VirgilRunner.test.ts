@@ -424,7 +424,7 @@ def hangingValidator(r: FuzzTestResult) -> bool {
       expect(valRes).toBeDefined();
       expect(valRes.tag).toBe("value");
       if (valRes.tag === "value") {
-        expect(valRes.value).toBe("pass");
+        expect(valRes.value).toBe(true);
       }
 
       await runner.onRunEnd();

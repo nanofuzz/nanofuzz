@@ -20,7 +20,7 @@ import { findInAncestor } from "../../Util";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.4";
+const HARNESS_TEMPLATE_VER = "VirgilHarness-0.4.6";
 
 /**
  * Derives the Virgil type annotation string from a TypeRef.
@@ -786,7 +786,13 @@ function getVirgilTypeCodec(
     norm = inner;
   }
 
-  if (norm === "int" || norm === "i32" || norm === "u16" || norm === "i16" || norm === "u32") {
+  if (
+    norm === "int" ||
+    norm === "i32" ||
+    norm === "u16" ||
+    norm === "i16" ||
+    norm === "u32"
+  ) {
     return {
       defaultValue: "0",
       decodeFn: "decodeInt",
@@ -1288,9 +1294,47 @@ function generateVirgilHarnessHost(
 
   const helpersCode = Array.from(helpers.values()).join("\n\n");
 
+  let timeoutValidatorsCode = "";
+  if (validators.length > 0) {
+    const vTimeoutCalls = validators.map((v, vi) => {
+      return (
+        `                var tItemKeys_${vi} = Array<string>.new(2);\n` +
+        `                var tItemVals_${vi} = Array<Msgpck>.new(2);\n` +
+        `                tItemKeys_${vi}[0] = "tag";\n` +
+        `                tItemVals_${vi}[0] = MsgpckString.new("value");\n` +
+        `                tItemKeys_${vi}[1] = "value";\n` +
+        `                tItemVals_${vi}[1] = MsgpckBool.new(NanofuzzTargetShim.invoke_val_${vi}(ftrTimeout));\n` +
+        `                tKeys[${vi}] = "${v.name}";\n` +
+        `                tVals[${vi}] = MsgpckMap.new(tItemKeys_${vi}, tItemVals_${vi});`
+      );
+    });
+
+    timeoutValidatorsCode =
+      `                var inStringsT = Array<string>.new(argsList.length);\n` +
+      `                for (i = 0; i < argsList.length; i++) inStringsT[i] = "";\n` +
+      `                var ftrTimeout = FuzzTestResult.new(inStringsT, "", false, true);\n` +
+      `                var tKeys = Array<string>.new(${validators.length});\n` +
+      `                var tVals = Array<Msgpck>.new(${validators.length});\n` +
+      vTimeoutCalls.join("\n") +
+      `\n                var rMapKeys = Array<string>.new(2);\n` +
+      `                var rMapVals = Array<Msgpck>.new(2);\n` +
+      `                rMapKeys[0] = "tag"; rMapVals[0] = MsgpckString.new("timeout");\n` +
+      `                rMapKeys[1] = "validators"; rMapVals[1] = MsgpckMap.new(tKeys, tVals);\n` +
+      `                var resList = Array<Msgpck>.new(1);\n` +
+      `                resList[0] = MsgpckMap.new(rMapKeys, rMapVals);\n` +
+      `                var respKeys = Array<string>.new(2);\n` +
+      `                var respVals = Array<Msgpck>.new(2);\n` +
+      `                respKeys[0] = "results"; respVals[0] = MsgpckList.new(resList);\n` +
+      `                respKeys[1] = "seq"; respVals[1] = MsgpckInt.new(seq);\n` +
+      `                var respBuf = MsgpackBuffer.new(256);\n` +
+      `                MsgpckCodec.encode(MsgpckMap.new(respKeys, respVals), respBuf);\n` +
+      `                writeMsg(respBuf.to_array());\n`;
+  }
+
   return template
     .replace("/* __NANOFUZZ_TYPE_CODEC_HELPERS__ */", helpersCode)
     .replace("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
+    .replace("/* __NANOFUZZ_TIMEOUT_VALIDATORS__ */", timeoutValidatorsCode)
     .replace("/* __NANOFUZZ_BUILD_COVERAGE__ */", buildCovCode);
 } // fn: generateVirgilHarnessHost
