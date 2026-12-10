@@ -11,7 +11,7 @@ pub struct ExceptionCause {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
     pub is_panic: Option<bool>,
 }
 
@@ -22,7 +22,7 @@ pub struct ExceptionDetails {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
     pub is_panic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<ExceptionCause>,

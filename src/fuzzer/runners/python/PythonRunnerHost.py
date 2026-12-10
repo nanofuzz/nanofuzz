@@ -975,7 +975,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                         r_skip = e
                     else:
                         r_error = e
-                        r_error_name = "PythonPutError"
+                        r_error_name = e.__class__.__name__
 
             if r_timeout:
                 results.append({"tag": "timeout", "validators": {}})
@@ -1014,7 +1014,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                     skip = e
                 else:
                     error = e
-                    error_name = "PythonPutError"
+                    error_name = e.__class__.__name__
 
     validator_results = {}
     req_validators = input.get("validators")

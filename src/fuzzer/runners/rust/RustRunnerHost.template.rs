@@ -56,6 +56,12 @@ enum RunnerResultItemPayload {
         name: String,
         message: String,
         source: &'static str,
+        #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
+        is_panic: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stack: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<nanofuzz_runtime::ExceptionCause>,
         #[serde(skip_serializing_if = "Option::is_none")]
         validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
@@ -142,6 +148,9 @@ fn main() -> io::Result<()> {
                         name: "PayloadDeserializationError".to_string(),
                         message: format!("Failed to deserialize runner payload: {}", e),
                         source: "put",
+                        is_panic: None,
+                        stack: None,
+                        cause: None,
                         validators: None,
                         coverage_data: None,
                     }],
@@ -245,6 +254,9 @@ fn main() -> io::Result<()> {
                             name: "Panic".to_string(),
                             message: msg,
                             source: "put",
+                            is_panic: Some(true),
+                            stack: None,
+                            cause: None,
                             validators: validators_res,
                             coverage_data: cov_data,
                         }],
@@ -262,6 +274,9 @@ fn main() -> io::Result<()> {
                         name: "SerializationError".to_string(),
                         message: format!("Serialization failure: {}", e),
                         source: "host",
+                        is_panic: None,
+                        stack: None,
+                        cause: None,
                         validators: None,
                         coverage_data: None,
                     }],

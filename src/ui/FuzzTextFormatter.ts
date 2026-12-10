@@ -230,11 +230,12 @@ export function formatFailureBlock(
       lines.push(`❌ EXCEPTION:`);
       lines.push(`   - Failing test input     : ${argStr}${shrinkSuffix}`);
       lines.push(`   - Test output            : (none)`);
-      lines.push(`   - Failed Validator(s)    : Heuristic Validator`);
+      lines.push(`   - Failed Validator(s)    : ${getFailedValidatorsStr()}`);
 
       const { excLine, stackLines } = formatExceptionAndStack(
         result.exceptionDetails?.message,
-        result.exceptionDetails?.stack
+        result.exceptionDetails?.stack,
+        result.exceptionDetails?.name ?? "Error"
       );
 
       if (excLine || stackLines.length > 0) {

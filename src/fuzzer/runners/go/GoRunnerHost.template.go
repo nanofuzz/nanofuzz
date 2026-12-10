@@ -34,6 +34,9 @@ type RunnerResultItemPayload struct {
 	Message      string                           `json:"message,omitempty"`
 	Name         string                           `json:"name,omitempty"`
 	Source       string                           `json:"source,omitempty"`
+	Stack        *string                          `json:"stack,omitempty"`
+	IsPanic      *bool                            `json:"isPanic,omitempty"`
+	Cause        *runtime.ExceptionCause          `json:"cause,omitempty"`
 	Validators   map[string]ValidatorResult       `json:"validators,omitempty"`
 	CoverageData map[string]coverage.FileCoverage `json:"coverageData,omitempty"`
 }
@@ -212,6 +215,18 @@ func main() {
 		/* __NANOFUZZ_VALIDATORS__ */
 
 		if panicked != nil {
+			isP := true
+			var causeDetails *runtime.ExceptionCause
+			if errVal, ok := panicked.(error); ok {
+				if unwrap, ok := errVal.(interface{ Unwrap() error }); ok {
+					if uErr := unwrap.Unwrap(); uErr != nil {
+						causeDetails = &runtime.ExceptionCause{
+							Name:    fmt.Sprintf("%T", uErr),
+							Message: uErr.Error(),
+						}
+					}
+				}
+			}
 			resp := RunnerResultPayload{
 				Results: []RunnerResultItemPayload{
 					{
@@ -219,6 +234,9 @@ func main() {
 						Name:         "Panic",
 						Message:      fmt.Sprint(panicked),
 						Source:       "put",
+						Stack:        &panicStack,
+						IsPanic:      &isP,
+						Cause:        causeDetails,
 						Validators:   validatorsRes,
 						CoverageData: covData,
 					},

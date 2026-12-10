@@ -429,6 +429,14 @@ public class JavaRunnerHost {
             caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString());
         item.put("stack", getStackTrace(caughtException));
         item.put("source", "put");
+        Throwable cause = caughtException.getCause();
+        if (cause != null && cause != caughtException) {
+          Map<String, Object> causeMap = new LinkedHashMap<>();
+          causeMap.put("name", cause.getClass().getSimpleName());
+          causeMap.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+          causeMap.put("stack", getStackTrace(cause));
+          item.put("cause", causeMap);
+        }
       } else {
         item.put("tag", "value");
         item.put("value", outputValue);

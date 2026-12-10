@@ -77,7 +77,7 @@ fn test_fuzz_test_result_with_exception_details() {
         "exceptionDetails": {
             "name": "Panic",
             "message": "negative input",
-            "is_panic": true,
+            "isPanic": true,
             "cause": {
                 "name": "Underlying",
                 "message": "underlying cause"

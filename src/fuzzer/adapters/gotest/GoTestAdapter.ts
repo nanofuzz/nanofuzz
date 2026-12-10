@@ -46,6 +46,11 @@ export class GoTestAdapter extends AbstractTestAdapter {
     const goPgm = pgm instanceof GoProgram ? pgm : undefined;
     const pkgName = goPgm?.getPackageName() || "main";
 
+    const hasPropertyValidators = Object.values(this._testSet.functions).some(
+      (fn) =>
+        fn.options.useProperty && fn.validators && fn.validators.length > 0
+    );
+
     lines.push(
       "//",
       "//              * * * DO NOT MODIFY * * *",
@@ -55,11 +60,12 @@ export class GoTestAdapter extends AbstractTestAdapter {
       "//",
       `package ${pkgName}`,
       "",
-      'import (',
+      "import (",
+      hasPropertyValidators ? '\t"fmt"' : "",
       '\t"reflect"',
       '\t"testing"',
-      ")",
-      ""
+      hasPropertyValidators ? '\t"github.com/nanofuzz/runtime"' : "",
+      ")"
     );
 
     const fnNames = Object.keys(this._testSet.functions);
@@ -84,40 +90,93 @@ export class GoTestAdapter extends AbstractTestAdapter {
           GoValueMapper.toGo(e.value, argDefs[idx])
         );
 
-        lines.push(`\tt.Run("${testLabel}", func(t *testing.T) {`);
-
-        if (t.output.some((o) => o.isException)) {
-          lines.push(
-            "\t\tdefer func() {",
-            "\t\t\tif r := recover(); r == nil {",
-            `\t\t\t\tt.Errorf("expected panic calling ${fnName}, got none")`,
-            "\t\t\t}",
-            "\t\t}()",
-            `\t\t${fnName}(${formattedArgs.join(", ")})`
-          );
-        } else if (isVoid) {
-          lines.push(`\t\t${fnName}(${formattedArgs.join(", ")})`);
-        } else {
-          const expectedVal =
-            t.expectedOutput && t.expectedOutput.length > 0
-              ? t.expectedOutput[0].value
-              : t.output.length > 0
-                ? t.output[0].value
-                : undefined;
-          const formattedExpected = GoValueMapper.toGo(
-            expectedVal,
-            returnArg
-          );
-          lines.push(
-            `\t\tgot := ${fnName}(${formattedArgs.join(", ")})`,
-            `\t\twant := ${formattedExpected}`,
-            "\t\tif !reflect.DeepEqual(got, want) {",
-            `\t\t\tt.Errorf("${fnName}() = %v, want %v", got, want)`,
-            "\t\t}"
-          );
+        if (
+          thisFn.options.useProperty &&
+          thisFn.validators &&
+          thisFn.validators.length > 0
+        ) {
+          for (const validator of thisFn.validators) {
+            const valLabel = `${testLabel}_prop_${validator}`;
+            lines.push(`\tt.Run("${valLabel}", func(t *testing.T) {`);
+            lines.push(
+              `\t\tvar out any`,
+              `\t\tvar panicked any`,
+              `\t\tfunc() {`,
+              `\t\t\tdefer func() { panicked = recover() }()`,
+              isVoid
+                ? `\t\t\t${fnName}(${formattedArgs.join(", ")})`
+                : `\t\t\tout = ${fnName}(${formattedArgs.join(", ")})`,
+              `\t\t}()`,
+              `\t\tvar details *runtime.ExceptionDetails`,
+              `\t\tif panicked != nil {`,
+              `\t\t\tisP := true`,
+              `\t\t\tdetails = &runtime.ExceptionDetails{Name: "Panic", Message: fmt.Sprint(panicked), IsPanic: &isP}`,
+              `\t\t}`,
+              `\t\tftr := runtime.FuzzTestResult{`,
+              `\t\t\tIn: []any{${formattedArgs.join(", ")}},`,
+              `\t\t\tOut: out,`,
+              `\t\t\tException: panicked != nil,`,
+              `\t\t\tTimeout: false,`,
+              `\t\t\tExceptionDetails: details,`,
+              `\t\t}`,
+              `\t\tdefer func() {`,
+              `\t\t\tif r := recover(); r != nil {`,
+              `\t\t\t\tif _, ok := r.(runtime.UnsatisfiedAssumptionError); ok { return }`,
+              `\t\t\t\tif _, ok := r.(*runtime.UnsatisfiedAssumptionError); ok { return }`,
+              `\t\t\t\tt.Errorf("validator %s panicked: %v", "${validator}", r)`,
+              `\t\t\t}`,
+              `\t\t}()`,
+              `\t\tres := ${validator}(ftr)`,
+              `\t\tif res == runtime.Fail {`,
+              `\t\t\tt.Errorf("validator %s returned fail", "${validator}")`,
+              `\t\t}`,
+              `\t})`
+            );
+          }
         }
 
-        lines.push("\t})");
+        if (
+          !(
+            thisFn.options.useProperty &&
+            thisFn.validators &&
+            thisFn.validators.length > 0
+          )
+        ) {
+          lines.push(`\tt.Run("${testLabel}", func(t *testing.T) {`);
+
+          if (t.output.some((o) => o.isException)) {
+            lines.push(
+              "\t\tdefer func() {",
+              "\t\t\tif r := recover(); r == nil {",
+              `\t\t\t\tt.Errorf("expected panic calling ${fnName}, got none")`,
+              "\t\t\t}",
+              "\t\t}()",
+              `\t\t${fnName}(${formattedArgs.join(", ")})`
+            );
+          } else if (isVoid) {
+            lines.push(`\t\t${fnName}(${formattedArgs.join(", ")})`);
+          } else {
+            const expectedVal =
+              t.expectedOutput && t.expectedOutput.length > 0
+                ? t.expectedOutput[0].value
+                : t.output.length > 0
+                  ? t.output[0].value
+                  : undefined;
+            const formattedExpected = GoValueMapper.toGo(
+              expectedVal,
+              returnArg
+            );
+            lines.push(
+              `\t\tgot := ${fnName}(${formattedArgs.join(", ")})`,
+              `\t\twant := ${formattedExpected}`,
+              "\t\tif !reflect.DeepEqual(got, want) {",
+              `\t\t\tt.Errorf("${fnName}() = %v, want %v", got, want)`,
+              "\t\t}"
+            );
+          }
+
+          lines.push("\t})");
+        }
       }
 
       lines.push("}\n");

@@ -12,7 +12,6 @@ import { FunctionDef } from "./analysis/FunctionDef";
 import {
   FuzzPinnedTest,
   FuzzTestResult,
-  Result,
   FuzzResultCategoryValues,
   FuzzStopReason,
   FuzzStatusUpdater,
@@ -46,7 +45,6 @@ import { CompanionManager } from "./analysis/CompanionManager";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
-import { ValidatorJudgment } from "./oracles/Types";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { RunnerResult } from "./runners/Types";
@@ -675,22 +673,11 @@ export class Tester {
       process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
     );
 
-    // Build runners for the property validators
-    // Assumed: property validators are in the same module
-    const propRunners = this._validators.map((vFnRef) =>
-      RunnerFactory(this.env, targetMod, vFnRef.name)
-    );
-    await Promise.all(propRunners.map((p) => p.onRunStart()));
-    const propertyOracle = new PropertyOracle(propRunners);
-
     // Connect the measures to the runners. Measures that source their data
     // from runners (e.g., Python or TypeScript coverage) need them before the first test.
-    const runners = [
-      runner,
-      transformRunner,
-      userGenRunner,
-      ...propRunners,
-    ].filter((r): r is AbstractRunner => r !== undefined);
+    const runners = [runner, transformRunner, userGenRunner].filter(
+      (r): r is AbstractRunner => r !== undefined
+    );
     this._measures.forEach((m) => {
       m.onRunStart(runners, this.env);
     });
@@ -832,7 +819,6 @@ export class Tester {
               runner.onRunEnd(),
               transformRunner?.onRunEnd(),
               userGenRunner?.onRunEnd(),
-              ...propRunners.map((p) => p.onRunEnd()),
             ].filter((e) => e !== undefined)
           );
 
@@ -1099,12 +1085,16 @@ export class Tester {
           const startRunTime = performance.now(); // start timer
           let exeOutput: RunnerResult;
           try {
+            const valNames =
+              this._options.useProperty && this._validators.length > 0
+                ? this._validators.map((v) => v.name)
+                : undefined;
             exeOutput = await runner.runWithInterrupt(
               () =>
                 runner.run(
                   result.input.map((e) => e.value),
                   Math.max(this._options.fnTimeout, 0),
-                  undefined,
+                  valNames,
                   provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
                 ),
               getRemainingSuiteTime(),
@@ -1209,77 +1199,17 @@ export class Tester {
             }
 
             // PROPERTY ORACLE --------------------------------------------
-            // If a property validator is selected, call it to evaluate the result
-            if (this._options.useProperty) {
-              let validatorJudgments: (ValidatorJudgment | Error)[] = [];
-              try {
-                const judgeResult: Result = result.exception
-                  ? {
-                      in: result.input.map((i) => i.value),
-                      out:
-                        result.output.length === 0
-                          ? undefined
-                          : result.output[0].value,
-                      exception: true,
-                      exceptionDetails: result.exceptionDetails!,
-                      timeout: result.timeout,
-                    }
-                  : {
-                      in: result.input.map((i) => i.value),
-                      out:
-                        result.output.length === 0
-                          ? undefined
-                          : result.output[0].value,
-                      exception: false,
-                      timeout: result.timeout,
-                    };
-
-                validatorJudgments = await propertyOracle.judge(
-                  Object.freeze(judgeResult),
-                  Math.max(this._options.fnTimeout, 0),
-                  getRemainingSuiteTime(),
-                  getEffectiveCancelFn()
-                );
-              } catch (e: unknown) {
-                if (isError(e) && e.message === "runnerInterrupted") {
-                  runStats.counters.inputsInterrupted++;
-                  this._interruptedQueue.push(result.inputGenerated);
-                  continue;
-                }
-                throw e;
-              }
-
-              validatorJudgments.forEach((j, i) => {
-                if (isError(j)) {
-                  result.passedValidators.push(["unknown"]);
-                  const fnName = this._validators[i].name;
-                  if (j.name === "PropertyValidatorTimeout") {
-                    result.harnessErrors.push({
-                      kind: "timeout",
-                      stage: "validator",
-                      fnName,
-                      message: `Timeout exceeding ${this._options.fnTimeout} ms`,
-                      display: `(${fnName} timeout)`,
-                    });
-                  } else {
-                    result.harnessErrors.push({
-                      kind: "exception",
-                      stage: "validator",
-                      fnName,
-                      message: j.message,
-                      display: `(${fnName} ${j.name}) ${j.message}`,
-                      stack: j.stack ?? "<no stack>",
-                    });
-                  }
-                } else {
-                  result.passedValidators.push(j);
-                }
-              });
-
-              // Summarize propert judgments.
-              result.passedValidator = PropertyOracle.summarize(
-                result.passedValidators
+            // If a property validator is selected, evaluate in-host validator results
+            if (this._options.useProperty && this._validators.length > 0) {
+              const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+                primaryExe?.validators,
+                this._validators,
+                this._options.fnTimeout
               );
+
+              result.passedValidators = judgments;
+              result.harnessErrors.push(...harnessErrors);
+              result.passedValidator = PropertyOracle.summarize(judgments);
             } // if validator
           }
 
