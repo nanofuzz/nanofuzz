@@ -10,8 +10,8 @@ python -m venv .venv
 echo "==> Installing Yarn dependencies..."
 yarn install
 
-echo "==> Prebuilding Rust runtime crate..."
-cargo build --manifest-path packages/runtime/rust/Cargo.toml
+echo "==> Building extension..."
+yarn build
 
 echo "==> Installing OCaml/Opam dependencies..."
 if ! command -v opam >/dev/null 2>&1; then

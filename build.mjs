@@ -101,7 +101,8 @@ if (fs.existsSync(tsRuntimeDir)) {
 // Build and copy Rust runtime crate (nanofuzz-runtime)
 const rustRuntimeDir = path.resolve("./packages/runtime/rust");
 if (fs.existsSync(rustRuntimeDir)) {
-  const rustTargetDeps = path.join(rustRuntimeDir, "target", "debug", "deps");
+  const rustTargetDir = path.join(rustRuntimeDir, "target");
+  const rustTargetDeps = path.join(rustTargetDir, "debug", "deps");
 
   const findRlib = () => {
     if (!fs.existsSync(rustTargetDeps)) return undefined;
@@ -134,11 +135,7 @@ if (fs.existsSync(rustRuntimeDir)) {
 
   const isRustRuntimeStale = (rlibPath, currentRustcVer) => {
     if (!rlibPath || !fs.existsSync(rlibPath)) return true;
-    const stampFile = path.join(
-      rustRuntimeDir,
-      "target",
-      ".nanofuzz_rustc_stamp"
-    );
+    const stampFile = path.join(rustTargetDir, ".nanofuzz_rustc_stamp");
     if (!fs.existsSync(stampFile)) return true;
     if (
       currentRustcVer &&
@@ -178,16 +175,19 @@ if (fs.existsSync(rustRuntimeDir)) {
 
   if (!rustRlib || isRustRuntimeStale(rustRlib, currentRustcVer)) {
     if (cargoBin) {
-      ChildProcess.execFileSync(cargoBin, ["build"], {
-        cwd: rustRuntimeDir,
-        stdio: "inherit",
-      });
+      ChildProcess.execFileSync(
+        cargoBin,
+        ["build", "--target-dir", rustTargetDir],
+        {
+          cwd: rustRuntimeDir,
+          stdio: "inherit",
+        }
+      );
 
       if (currentRustcVer) {
-        const targetDir = path.join(rustRuntimeDir, "target");
-        fs.mkdirSync(targetDir, { recursive: true });
+        fs.mkdirSync(rustTargetDir, { recursive: true });
         fs.writeFileSync(
-          path.join(targetDir, ".nanofuzz_rustc_stamp"),
+          path.join(rustTargetDir, ".nanofuzz_rustc_stamp"),
           currentRustcVer,
           "utf8"
         );
@@ -211,18 +211,11 @@ if (fs.existsSync(rustRuntimeDir)) {
     const destDeps = path.join(destRustRuntime, "target", "debug", "deps");
     fs.mkdirSync(destDeps, { recursive: true });
     for (const f of fs.readdirSync(rustTargetDeps)) {
-      if (
-        f.startsWith("libnanofuzz_runtime") &&
-        (f.endsWith(".rlib") || f.endsWith(".rmeta") || f.endsWith(".d"))
-      ) {
+      if (f.endsWith(".rlib") || f.endsWith(".rmeta") || f.endsWith(".d")) {
         fs.copyFileSync(path.join(rustTargetDeps, f), path.join(destDeps, f));
       }
     }
-    const stampFile = path.join(
-      rustRuntimeDir,
-      "target",
-      ".nanofuzz_rustc_stamp"
-    );
+    const stampFile = path.join(rustTargetDir, ".nanofuzz_rustc_stamp");
     if (fs.existsSync(stampFile)) {
       fs.copyFileSync(
         stampFile,
