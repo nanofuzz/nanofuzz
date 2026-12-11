@@ -149,9 +149,9 @@ export class VirgilRunner extends AbstractRunner {
       const hostPayload: VirgilHostPayload = JSONN.unpack(rawResBuf);
 
       // Ingest dynamic coverage data
+      const rawCovData =
+        hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
       if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
           this._lastRunCoverage = rawCovData;
           for (const fileKey of Object.keys(rawCovData)) {
@@ -195,18 +195,24 @@ export class VirgilRunner extends AbstractRunner {
 
       if (Array.isArray(hostPayload.results)) {
         results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
+          const itemCov = item.coverageData ?? rawCovData;
           if (item.validators) {
             return {
               ...item,
               validators: normalizeValidators(item.validators),
+              ...(itemCov ? { coverageData: itemCov } : {}),
             };
           }
-          return item;
+          return {
+            ...item,
+            ...(itemCov ? { coverageData: itemCov } : {}),
+          };
         });
       } else if (isRunnerResultItem(hostPayload)) {
         results = [
           {
             ...hostPayload,
+            ...(rawCovData ? { coverageData: rawCovData } : {}),
             ...(hostValidators ? { validators: hostValidators } : {}),
           },
         ];

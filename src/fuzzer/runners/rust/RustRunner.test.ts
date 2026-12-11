@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { RustRunner } from "./RustRunner";
 import { RunnerFactory } from "../RunnerFactory";
 import { FunctionDef } from "../../analysis/FunctionDef";
@@ -288,6 +289,21 @@ pub fn check_all(
     if (batchRes.results[0].tag === "value") {
       expect(typeof batchRes.results[0].value).toBe("number");
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // asserting the EXACT hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+    expect(batchRes.results.length).toBe(4);
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    for (let i = 0; i < batchRes.results.length; i++) {
+      const itemCov = batchRes.results[i].coverageData;
+      expect(itemCov).toBeDefined();
+      expect(itemCov).toEqual(firstCov);
+      if (isRecordOfFileCoverageData(itemCov)) {
+        const fileCov = Object.values(itemCov)[0];
+        expect(fileCov.s["0"]).toBe(1);
+        expect(fileCov.f["0"]).toBe(1);
+      }
+    }
 
     await runner.onRunEnd();
   });
@@ -516,6 +532,17 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
       });
     }
 
+    // Batch run with repetitions > 1 and validators
+    const batchRes = await runner.run([7], 5000, ["doubleValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["doubleValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+    }
+
     await runner.onRunEnd();
   });
 
@@ -560,6 +587,77 @@ pub fn assertValidator(r: &FuzzTestResult) -> &'static str {
         }
       }
     }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["assertValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "in_val must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["assertValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const rsPath = path.join(tempDir, "batch_varying_val.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::FuzzTestResult;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static COUNTER: AtomicI32 = AtomicI32::new(0);
+
+pub fn next_val() -> i32 {
+    let c = COUNTER.fetch_add(1, Ordering::SeqCst);
+    if c == 0 { 20 } else { 5 }
+}
+
+pub fn is_greater_than_ten(r: &FuzzTestResult) -> &'static str {
+    let out_val: i32 = r.get_out().unwrap_or(0);
+    if out_val > 10 { "pass" } else { "fail" }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["next_val"];
+    const valDef = program.functionsExported["is_greater_than_ten"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "next_val", env);
+    await runner.onRunStart();
+
+    const batchRes = await runner.run([], 5000, ["is_greater_than_ten"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["is_greater_than_ten"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+    expect(batchRes.results[1].validators?.["is_greater_than_ten"]).toEqual({
+      tag: "value",
+      value: "fail",
+    });
 
     await runner.onRunEnd();
   });
@@ -853,6 +951,40 @@ pub fn hanging_validator(r: &FuzzTestResult) -> ValidatorResult {
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(expectedProvenance);
     }
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal process exit", async () => {
+    const rsPath = path.join(tempDir, "crash_recovery.rs");
+    fs.writeFileSync(
+      rsPath,
+      `pub fn crash_or_ok(should_crash: bool) -> String {
+    if should_crash {
+        std::process::exit(1);
+    }
+    "recovered".to_string()
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["crash_or_ok"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new RustRunner(rsPath, "crash_or_ok", env);
+    await runner.onRunStart();
+
+    // First call causes fatal process exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    await runner.onRunEnd();
   });
 });
 

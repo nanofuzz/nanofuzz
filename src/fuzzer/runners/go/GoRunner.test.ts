@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { GoRunner } from "./GoRunner";
 import { RunnerFactory } from "../RunnerFactory";
 import * as Parser from "../../adapters/ParserAdapter";
@@ -302,6 +303,21 @@ func Sample(prng func() float64) float64 {
     if (batchRes.results[0].tag === "value") {
       expect(typeof batchRes.results[0].value).toBe("number");
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // asserting the EXACT hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+    expect(batchRes.results.length).toBe(4);
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    for (let i = 0; i < batchRes.results.length; i++) {
+      const itemCov = batchRes.results[i].coverageData;
+      expect(itemCov).toBeDefined();
+      expect(itemCov).toEqual(firstCov);
+      if (isRecordOfFileCoverageData(itemCov)) {
+        const fileCov = Object.values(itemCov)[0];
+        expect(fileCov.s["0"]).toBe(1);
+        expect(fileCov.f["0"]).toBe(1);
+      }
+    }
 
     runner.killHost();
   });
@@ -354,6 +370,91 @@ func DoubleValValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
         }
       }
     }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["DoubleValValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["DoubleValValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["DoubleValValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["DoubleValValidator"]).toEqual(
+        {
+          tag: "value",
+          value: "pass",
+        }
+      );
+    }
+
+    runner.killHost();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const goPath = path.join(tempDir, "batch_varying_val.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+var counter int
+
+func NextVal() int {
+    counter++
+    if counter == 1 {
+        return 20
+    }
+    return 5
+}
+
+func IsGreaterThanTen(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    var outVal int
+    switch v := r.Out.(type) {
+    case int:
+        outVal = v
+    case float64:
+        outVal = int(v)
+    }
+    if outVal > 10 {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const valDef = program.functionsExported["IsGreaterThanTen"];
+    const env = makeTestEnv(goPath, "NextVal", [valDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "NextVal", env);
+    await runner.onRunStart();
+
+    const batchRes = await runner.run([], 5000, ["IsGreaterThanTen"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["IsGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+    expect(batchRes.results[1].validators?.["IsGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: "fail",
+    });
 
     runner.killHost();
   });
@@ -550,5 +651,40 @@ func ReadProvenance() string {
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(expectedProvenance);
     }
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal exit", async () => {
+    const goPath = path.join(tempDir, "crash_recovery.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "os"
+
+func CrashOrOk(shouldCrash bool) string {
+    if shouldCrash {
+        os.Exit(1)
+    }
+    return "recovered"
+}
+`
+    );
+
+    const env = makeTestEnv(goPath, "CrashOrOk");
+    const runner = new GoRunner(goPath, "CrashOrOk", env);
+    await runner.onRunStart();
+
+    // First call causes fatal process exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    runner.killHost();
   });
 });

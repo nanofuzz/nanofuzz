@@ -213,41 +213,11 @@ async function main() {
       validators?: Record<string, ValidatorResult>;
     }> = [];
 
-    // Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals
-    if (repetitions > 1) {
-      for (let b = 0; b < repetitions; b++) {
-        const exec = await invokeWithTimeout(
-          fnToExec,
-          hydratedArgs,
-          input.timeout
-        );
-        if (exec.tag === "timeout") {
-          results.push({ tag: "timeout", validators: {} });
-        } else if (exec.tag === "skip") {
-          results.push({
-            tag: "skip",
-            message: exec.errMsg ?? "",
-            validators: {},
-          });
-        } else if (exec.tag === "error") {
-          results.push({
-            tag: "error",
-            name: exec.errName ?? "Error",
-            message: exec.errMsg ?? "",
-            stack: exec.errStack,
-            source: "put",
-            validators: {},
-          });
-        } else {
-          results.push({
-            tag: "value",
-            value:
-              exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
-            validators: {},
-          });
-        }
+    // Execute target function repetitions times in a unified loop
+    for (let b = 0; b < repetitions; b++) {
+      if (input.collect?.coverageData) {
+        resetCoverageCounters(getGlobalCoverageData() ?? {});
       }
-    } else {
       const exec = await invokeWithTimeout(
         fnToExec,
         hydratedArgs,
@@ -335,16 +305,22 @@ async function main() {
         }
       }
 
+      const currentCoverage = input.collect?.coverageData
+        ? extractDynamicCoverage(getGlobalCoverageData() ?? {})
+        : undefined;
+
       if (exec.tag === "timeout") {
         results.push({
           tag: "timeout",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else if (exec.tag === "skip") {
         results.push({
           tag: "skip",
           message: exec.errMsg ?? "",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else if (exec.tag === "error") {
         results.push({
@@ -354,28 +330,25 @@ async function main() {
           stack: exec.errStack,
           source: "put",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else {
         results.push({
           tag: "value",
           value: sanitizeOutput(exec.value),
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       }
     }
 
-    const currentCoverage = input.collect?.coverageData
-      ? extractDynamicCoverage(getGlobalCoverageData() ?? {})
-      : undefined;
-
-    if (results.length > 0 && currentCoverage) {
-      results[0].coverageData = currentCoverage;
-    }
+    const lastCov =
+      results.length > 0 ? results[results.length - 1].coverageData : undefined;
 
     sendMsg({
       results,
       seq: input.seq,
-      coverageData: currentCoverage,
+      coverageData: lastCov,
     });
   }
 } // fn: main
@@ -858,11 +831,17 @@ function extractDynamicCoverage(
     for (const fileKey of Object.keys(covData)) {
       const fileCoverage = covData[fileKey];
       if (fileCoverage) {
+        const clonedB: Record<string, number[]> = {};
+        if (fileCoverage.b) {
+          for (const [bk, bv] of Object.entries(fileCoverage.b)) {
+            clonedB[bk] = Array.isArray(bv) ? [...bv] : [];
+          }
+        }
         result[fileKey] = {
           path: fileCoverage.path || fileKey,
-          s: fileCoverage.s,
-          f: fileCoverage.f,
-          b: fileCoverage.b,
+          s: { ...fileCoverage.s },
+          f: { ...fileCoverage.f },
+          b: clonedB,
         };
       }
     }

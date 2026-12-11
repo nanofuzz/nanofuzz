@@ -911,11 +911,13 @@ function generateHarnessSource(
       if repetitions > 1 then
         let batch_vals = ref [] in
         let rec loop_batch n =
-          if n > 0 then
+          if n > 0 then begin
+            Coverage.reset ();
             let out_val = ${callInvocation} in
             let single_msg = ${serExpr} in
             batch_vals := single_msg :: !batch_vals;
             loop_batch (n - 1)
+          end
         in
         loop_batch repetitions;
         let out_msgpck = Msgpck.List (List.rev !batch_vals) in

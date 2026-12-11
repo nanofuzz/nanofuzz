@@ -332,10 +332,11 @@ let () =
               in
               let cov_msg = cov_to_msgpck () in
               let items_with_cov =
-                match items with
-                | (Msgpck.Map m) :: rest ->
-                  (Msgpck.Map ((Msgpck.String "coverageData", cov_msg) :: m)) :: rest
-                | other -> other
+                List.map (function
+                  | Msgpck.Map m ->
+                    Msgpck.Map ((Msgpck.String "coverageData", cov_msg) :: m)
+                  | other -> other
+                ) items
               in
               Msgpck.Map [
                 (Msgpck.String "results", Msgpck.List items_with_cov);

@@ -43,7 +43,6 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -366,39 +365,7 @@ public class JavaRunnerHost {
 
     List<Map<String, Object>> results = new ArrayList<>();
 
-    if (finalReps > 1) {
-      for (int i = 0; i < finalReps; i++) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("validators", Collections.emptyMap());
-        try {
-          Callable<Object> singleTask = () -> wrapJsonn(finalMethod.invoke(finalInstance, finalArgs));
-          Future<Object> singleFut = executor.submit(singleTask);
-          Object val = timeout > 0 ? singleFut.get(timeout, TimeUnit.MILLISECONDS) : singleFut.get();
-          item.put("tag", "value");
-          item.put("value", val);
-          results.add(item);
-        } catch (TimeoutException te) {
-          item.put("tag", "timeout");
-          results.add(item);
-        } catch (Throwable t) {
-          Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
-          if (cause instanceof InvocationTargetException ite && ite.getCause() != null) {
-            cause = ite.getCause();
-          }
-          if (cause instanceof UnsatisfiedAssumptionException uae) {
-            item.put("tag", "skip");
-            item.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
-          } else {
-            item.put("tag", "error");
-            item.put("name", cause.getClass().getSimpleName());
-            item.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
-            item.put("stack", getStackTrace(cause));
-            item.put("source", "put");
-          }
-          results.add(item);
-        }
-      }
-    } else {
+    for (int i = 0; i < finalReps; i++) {
       Map<String, Object> item = new LinkedHashMap<>();
       Object outputValue = null;
       Throwable caughtException = null;

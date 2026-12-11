@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { JavaRunner } from "./JavaRunner";
 import { RunnerFactory } from "../RunnerFactory";
 import { FunctionDef } from "../../analysis/FunctionDef";
@@ -416,6 +417,17 @@ public class ValidatorTest {
       });
     }
 
+    // Batch run with repetitions > 1 and validators
+    const batchRes = await runner.run([7], 5000, ["doubleValValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["doubleValValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+    }
+
     await runner.onRunEnd();
   });
 
@@ -456,6 +468,79 @@ public class AssertValidatorTest {
         value: ["fail", "inVal must be greater than 10"],
       });
     }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["assertValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["assertValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const javaPath = path.join(tempDir, "BatchVaryingTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class BatchVaryingTest {
+    private static int counter = 0;
+    public static int nextVal() {
+        counter++;
+        if (counter == 1) return 20;
+        return 5;
+    }
+
+    public static String isGreaterThanTen(FuzzTestResult r) {
+        int outVal = r.getOut();
+        if (outVal > 10) return "pass";
+        return "fail";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["nextVal"];
+    const valDef = program.functionsExported["isGreaterThanTen"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "nextVal", env);
+    await runner.onRunStart();
+
+    const batchRes = await runner.run([], 5000, ["isGreaterThanTen"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: "pass",
+    });
+    expect(batchRes.results[1].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: "fail",
+    });
 
     await runner.onRunEnd();
   });
@@ -912,6 +997,21 @@ public class PackagedGen {
     if (batchRes.results[0].tag === "value") {
       expect(batchRes.results[0].value).toBeDefined();
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // asserting the EXACT hit count for single-execution per repetition (s['1'] === 1, not accumulating).
+    expect(batchRes.results.length).toBe(4);
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    for (let i = 0; i < batchRes.results.length; i++) {
+      const itemCov = batchRes.results[i].coverageData;
+      expect(itemCov).toBeDefined();
+      expect(itemCov).toEqual(firstCov);
+      if (isRecordOfFileCoverageData(itemCov)) {
+        const fileCov = Object.values(itemCov)[0];
+        expect(fileCov.s["0"]).toBe(0);
+        expect(fileCov.s["1"]).toBe(1);
+      }
+    }
 
     await genRunner.onRunEnd();
   });
@@ -964,6 +1064,42 @@ public class PackagedGen {
       /com\.nonexistent\.NoSuchClass/
     );
     runner.killHost();
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after System.exit", async () => {
+    const javaPath = path.join(tempDir, "CrashRecoveryTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `public class CrashRecoveryTest {
+    public static String crashOrOk(boolean shouldCrash) {
+        if (shouldCrash) {
+            System.exit(1);
+        }
+        return "recovered";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["crashOrOk"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new JavaRunner(javaPath, "crashOrOk", env);
+    await runner.onRunStart();
+
+    // First call causes fatal System.exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    await runner.onRunEnd();
   });
 });
 

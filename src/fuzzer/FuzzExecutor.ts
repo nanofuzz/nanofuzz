@@ -241,6 +241,7 @@ export class FuzzExecutor {
       valTime = performance.now() - startValTime;
     }
 
+    // TODO: Remove runner.lastRunCoverage side-channel
     const activeRunners = this._getActiveRunners(worker, candidate);
     const coverageHits = activeRunners
       .map((r) => r.lastRunCoverage)

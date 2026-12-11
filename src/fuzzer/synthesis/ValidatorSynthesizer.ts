@@ -372,7 +372,7 @@ export function synthesizeValidator(
     const imports = [
       {
         name: `FuzzTestResult`,
-        stmt: `import { FuzzTestResult } from "@nanofuzz/runtime";\n`,
+        stmt: `import { assert, FuzzTestResult } from "@nanofuzz/runtime";\n`,
       },
     ];
 

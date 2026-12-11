@@ -252,7 +252,12 @@ export class JavaRunner extends AbstractRunner {
 
       let results: RunnerResultItem[] = [];
       if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
+        results = hostPayload.results
+          .filter(isRunnerResultItem)
+          .map((item) => ({
+            ...item,
+            coverageData: dynamicCoverage,
+          }));
       }
       if (results.length !== expectedCount) {
         this.killHost();
@@ -281,6 +286,21 @@ export class JavaRunner extends AbstractRunner {
           results: [
             {
               tag: "timeout",
+            },
+          ],
+          seq: thisSeq,
+          env: {},
+        };
+      }
+
+      if (e instanceof Error) {
+        return {
+          results: [
+            {
+              tag: "error",
+              name: e.name,
+              message: e.message,
+              stack: e.stack,
             },
           ],
           seq: thisSeq,
@@ -361,6 +381,32 @@ export class JavaRunner extends AbstractRunner {
       this._fn,
       instrumentClasspath,
     ];
+
+    if (!this._staticCoverage) {
+      const {
+        staticCov,
+        staticCovMap,
+        branchSpecsMap,
+        directImportClasspath: dcp,
+      } = buildJavaHarness(
+        this._filename,
+        this._fn,
+        this._env,
+        this._compiler.options.extraClasspath
+      );
+      this._branchSpecsMap = branchSpecsMap;
+      this._directImportClasspath = dcp;
+      const allStaticCov = staticCovMap ?? { [this._filename]: staticCov };
+      this._coverageInfo = { ...allStaticCov };
+      for (const [fPath, sCov] of Object.entries(allStaticCov)) {
+        const normKey = normalizePathForKey(fPath);
+        if (normKey !== fPath) {
+          this._coverageInfo[normKey] = sCov;
+        }
+      }
+      this._staticCoverage = structuredClone(this._coverageInfo);
+      this._pgmFiles = Object.keys(allStaticCov);
+    }
 
     const host = new JavaHost(javaBin, args, projectPath, process.env, () => {
       if (this._host === host) {

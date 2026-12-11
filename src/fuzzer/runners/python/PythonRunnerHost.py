@@ -948,232 +948,189 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
 
     repetitions = int(input.get("repetitions", 1))
     results: List[RunnerResultItem] = []
+    req_validators = input.get("validators", [])
 
-    if repetitions > 1:
-        for _ in range(repetitions):
-            r_error = None
-            r_error_name = "PythonPutError"
-            r_skip = None
-            r_timeout = False
-            r_val = None
+    for _ in range(repetitions):
+        if coverage_enabled:
+            cov.get_data().erase()
 
-            if error is not None:
-                r_error = error
-                r_error_name = error_name
-            else:
+        r_error = None
+        r_error_name = "PythonPutError"
+        r_skip = None
+        r_timeout = False
+        r_val = None
+
+        if error is not None:
+            r_error = error
+            r_error_name = error_name
+        else:
+            try:
+                with redirect_stdout(io.StringIO()) as f:
+                    with isolate_put_environment():
+                        target_callable = fn.hypothesis.inner_test if (
+                            hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test')) else fn
+                        single_val = call_with_timeout(
+                            target_callable, args, timeout_ms)
+                        r_val = sanitize_output(
+                            single_val) if single_val is not None else None
+            except PutTimeoutException:
+                r_timeout = True
+            except Exception as e:
+                if e.__class__.__name__ == "UnsatisfiedAssumption":
+                    r_skip = e
+                else:
+                    r_error = e
+                    r_error_name = e.__class__.__name__
+
+        validator_results = {}
+        if r_skip is None and req_validators:
+            fuzz_result_dict = {
+                "in": list(input["args"]),
+                "out": r_val if not r_timeout and r_error is None else None,
+                "exception": r_error is not None,
+                "timeout": r_timeout,
+            }
+            if r_error is not None:
+                cause_obj = None
+                raw_cause = getattr(r_error, "__cause__", None) or getattr(
+                    r_error, "__context__", None)
+                if raw_cause is not None:
+                    cause_obj = {
+                        "name": raw_cause.__class__.__name__,
+                        "message": str(raw_cause),
+                        "stack": "".join(traceback.format_exception(raw_cause)),
+                    }
+                fuzz_result_dict["exception_details"] = {
+                    "name": r_error.__class__.__name__,
+                    "message": str(r_error),
+                    "stack": "".join(traceback.format_exception(r_error)),
+                    "cause": cause_obj,
+                }
+
+            mod_name = getattr(fn, "__module__", None)
+            mod = sys.modules.get(mod_name) if mod_name else None
+
+            for v_name in req_validators:
+                v_fn = getattr(mod, v_name, None) if mod is not None else None
+                if v_fn is None:
+                    fallback_mod_name = mod_name or os.path.splitext(
+                        os.path.basename(filename))[0]
+                    [load_err, loaded_fn] = loadPythonFn(
+                        filename, fallback_mod_name, v_name)
+                    if load_err is not None:
+                        validator_results[v_name] = {
+                            "tag": "error",
+                            "name": "ValidatorNotFoundError",
+                            "message": f"Could not load validator function '{v_name}' in {filename}",
+                        }
+                        continue
+                    v_fn = loaded_fn
+
+                v_error = None
+                v_skip = None
+                v_timeout = False
+                v_value = None
+
                 try:
                     with redirect_stdout(io.StringIO()) as f:
                         with isolate_put_environment():
-                            single_val = call_with_timeout(
-                                fn, args, timeout_ms)
-                            r_val = sanitize_output(
-                                single_val) if single_val is not None else None
+                            target_v_callable = v_fn.hypothesis.inner_test if (hasattr(
+                                v_fn, 'hypothesis') and hasattr(v_fn.hypothesis, 'inner_test')) else v_fn
+                            v_value = call_with_timeout(
+                                target_v_callable, [fuzz_result_dict], timeout_ms)
                 except PutTimeoutException:
-                    r_timeout = True
+                    v_timeout = True
                 except Exception as e:
                     if e.__class__.__name__ == "UnsatisfiedAssumption":
-                        r_skip = e
+                        v_skip = e
                     else:
-                        r_error = e
-                        r_error_name = e.__class__.__name__
+                        v_error = e
 
-            if r_timeout:
-                results.append({"tag": "timeout", "validators": {}})
-            elif r_skip is not None:
-                results.append(
-                    {"tag": "skip", "message": str(r_skip), "validators": {}})
-            elif r_error is not None:
-                results.append({
-                    "tag": "error",
-                    "name": r_error_name,
-                    "message": str(r_error),
-                    "source": "put",
-                    "stack": "".join(traceback.format_exception(r_error)),
-                    "validators": {},
-                })
-            else:
-                results.append(
-                    {"tag": "value", "value": r_val, "validators": {}})
-    else:
-        if error is None:
-            try:
-                with redirect_stdout(io.StringIO()) as f:
-                    with isolate_put_environment():
-                        if hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test'):
-                            single_val = call_with_timeout(
-                                fn.hypothesis.inner_test, args, timeout_ms)
-                            value = sanitize_output(single_val)
-                        else:
-                            single_val = call_with_timeout(
-                                fn, args, timeout_ms)
-                            value = sanitize_output(single_val)
-            except PutTimeoutException:
-                is_timeout = True
-            except Exception as e:
-                if e.__class__.__name__ == "UnsatisfiedAssumption":
-                    skip = e
-                else:
-                    error = e
-                    error_name = e.__class__.__name__
-
-    validator_results = {}
-    req_validators = input.get("validators")
-    if skip is None and req_validators and repetitions == 1:
-        fuzz_result_dict = {
-            "in": list(input["args"]),
-            "out": value if not is_timeout and error is None else None,
-            "exception": error is not None,
-            "timeout": is_timeout,
-        }
-        if error is not None:
-            cause_obj = None
-            raw_cause = getattr(error, "__cause__", None) or getattr(
-                error, "__context__", None)
-            if raw_cause is not None:
-                cause_obj = {
-                    "name": raw_cause.__class__.__name__,
-                    "message": str(raw_cause),
-                    "stack": "".join(traceback.format_exception(raw_cause)),
-                }
-            fuzz_result_dict["exception_details"] = {
-                "name": error.__class__.__name__,
-                "message": str(error),
-                "stack": "".join(traceback.format_exception(error)),
-                "cause": cause_obj,
-            }
-
-        mod_name = getattr(fn, "__module__", None)
-        mod = sys.modules.get(mod_name) if mod_name else None
-
-        for v_name in req_validators:
-            v_fn = getattr(mod, v_name, None) if mod is not None else None
-            if v_fn is None:
-                fallback_mod_name = mod_name or os.path.splitext(
-                    os.path.basename(filename))[0]
-                [load_err, loaded_fn] = loadPythonFn(
-                    filename, fallback_mod_name, v_name)
-                if load_err is not None:
+                if v_timeout:
+                    validator_results[v_name] = {"tag": "timeout"}
+                elif v_skip is not None:
                     validator_results[v_name] = {
-                        "tag": "error",
-                        "name": "ValidatorNotFoundError",
-                        "message": f"Could not load validator function '{v_name}' in {filename}",
-                    }
-                    continue
-                v_fn = loaded_fn
-
-            v_error = None
-            v_skip = None
-            v_timeout = False
-            v_value = None
-
-            try:
-                with redirect_stdout(io.StringIO()) as f:
-                    with isolate_put_environment():
-                        if hasattr(v_fn, 'hypothesis') and hasattr(v_fn.hypothesis, 'inner_test'):
-                            v_value = call_with_timeout(
-                                v_fn.hypothesis.inner_test, [fuzz_result_dict], timeout_ms)
-                        else:
-                            v_value = call_with_timeout(
-                                v_fn, [fuzz_result_dict], timeout_ms)
-            except PutTimeoutException:
-                v_timeout = True
-            except Exception as e:
-                if e.__class__.__name__ == "UnsatisfiedAssumption":
-                    v_skip = e
+                        "tag": "skip", "message": str(v_skip)}
+                elif v_error is not None:
+                    if v_error.__class__.__name__ == "AssertionError":
+                        msg = str(v_error) if str(
+                            v_error) else "assertion failed"
+                        validator_results[v_name] = {
+                            "tag": "value",
+                            "value": ["fail", msg],
+                        }
+                    else:
+                        validator_results[v_name] = {
+                            "tag": "error",
+                            "name": v_error.__class__.__name__,
+                            "message": str(v_error),
+                            "stack": "".join(traceback.format_exception(v_error)),
+                        }
                 else:
-                    v_error = e
-
-            if v_timeout:
-                validator_results[v_name] = {"tag": "timeout"}
-            elif v_skip is not None:
-                validator_results[v_name] = {
-                    "tag": "skip", "message": str(v_skip)}
-            elif v_error is not None:
-                if v_error.__class__.__name__ == "AssertionError":
-                    msg = str(v_error) if str(v_error) else "assertion failed"
                     validator_results[v_name] = {
                         "tag": "value",
-                        "value": ["fail", msg],
+                        "value": sanitize_output(v_value),
                     }
-                else:
-                    validator_results[v_name] = {
-                        "tag": "error",
-                        "name": v_error.__class__.__name__,
-                        "message": str(v_error),
-                        "stack": "".join(traceback.format_exception(v_error)),
-                    }
-            else:
-                validator_results[v_name] = {
-                    "tag": "value",
-                    "value": sanitize_output(v_value),
-                }
 
-    # Read coverage after execution: a failing or timing out input still covers lines
-    coverageData = {}
-    coverageArcs = {}
-    if coverage_enabled:
-        data = cov.get_data()
-        measured = data.measured_files()
-        for file in measured:
-            idx = _file_to_idx.get(file)
-            if idx is None:
-                try:
-                    norm_file = get_norm_path(file)
-                    idx = _file_to_idx.get(norm_file)
-                    if idx is not None:
-                        _file_to_idx[file] = idx
-                except Exception:
-                    pass
-            if idx is not None:
-                lines = data.lines(file)
-                if lines:
-                    coverageData[idx] = sorted(lines)
-                    arcs = data.arcs(file)
-                    if arcs:
-                        coverageArcs[idx] = sorted(
-                            [src, dest] for src, dest in arcs)
+        r_cov_data = {}
+        r_cov_arcs = {}
+        if coverage_enabled:
+            d = cov.get_data()
+            for file in d.measured_files():
+                idx = _file_to_idx.get(file)
+                if idx is None:
+                    try:
+                        norm_file = get_norm_path(file)
+                        idx = _file_to_idx.get(norm_file)
+                        if idx is not None:
+                            _file_to_idx[file] = idx
+                    except Exception:
+                        pass
+                if idx is not None:
+                    lines = d.lines(file)
+                    if lines:
+                        r_cov_data[idx] = sorted(lines)
+                        arcs = d.arcs(file)
+                        if arcs:
+                            r_cov_arcs[idx] = sorted(
+                                [src, dest] for src, dest in arcs)
 
-    val_dict = validator_results if validator_results else {}
+        val_dict = validator_results if validator_results else {}
 
-    if repetitions == 1:
-        if is_timeout:
-            results = [{
+        if r_timeout:
+            results.append({
                 "tag": "timeout",
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "coverageData": r_cov_data,
+                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            }]
-        elif skip is not None:
-            results = [{
+            })
+        elif r_skip is not None:
+            results.append({
                 "tag": "skip",
-                "message": str(skip),
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "message": str(r_skip),
+                "coverageData": r_cov_data,
+                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            }]
-        elif error is not None:
-            results = [{
+            })
+        elif r_error is not None:
+            results.append({
                 "tag": "error",
-                "name": error_name,
-                "message": str(error),
+                "name": r_error_name,
+                "message": str(r_error),
                 "source": "put",
-                "stack": "".join(traceback.format_exception(error)),
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "stack": "".join(traceback.format_exception(r_error)),
+                "coverageData": r_cov_data,
+                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            }]
+            })
         else:
-            results = [{
+            results.append({
                 "tag": "value",
-                "value": value,
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "value": r_val,
+                "coverageData": r_cov_data,
+                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            }]
-    elif results:
-        # Attach coverage to the first result
-        results[0]["coverageData"] = coverageData
-        results[0]["coverageArcs"] = coverageArcs
+            })
 
     return {
         "results": results,

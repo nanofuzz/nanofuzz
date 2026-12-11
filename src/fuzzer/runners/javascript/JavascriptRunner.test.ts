@@ -159,17 +159,19 @@ export function processTypes(bytes: Uint8Array, mySet: Set<string>, myMap: Map<s
     }
   });
 
-  // TODO: also add oxcaml runner and parity tests once OCaml/OxCaml support is added
   it("executes functions taking a PRNG callable with and without seed", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-jsrunner-"));
-    const jsPath = path.join(tmpDir, "prngModule.js");
+    const realJsPath = fs.realpathSync(tmpDir);
+    const jsPath = path.join(realJsPath, "prngModule.js");
     const jsCode = `
 function sample(prng) {
   return prng();
 }
 module.exports = { sample };
 `;
-    fs.writeFileSync(jsPath, jsCode);
+    const measure = new CoverageMeasure();
+    const instJsCode = measure.onAfterCompile(jsCode, jsPath);
+    fs.writeFileSync(jsPath, instJsCode);
 
     try {
       const runner = new JavascriptRunner(jsPath, "sample");
@@ -221,6 +223,19 @@ module.exports = { sample };
       expect(batchRes.results[0].tag).toBe("value");
       if (batchRes.results[0].tag === "value") {
         expect(typeof batchRes.results[0].value).toBe("number");
+      }
+      // Each individual result item must have its own isolated, non-empty coverageData,
+      // asserting the EXACT hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+      expect(batchRes.results.length).toBe(4);
+      for (let i = 0; i < batchRes.results.length; i++) {
+        const itemCov = batchRes.results[i].coverageData;
+        expect(itemCov).toBeDefined();
+        if (itemCov && isCoverageMapData(itemCov)) {
+          const fileCov = Object.values(itemCov)[0];
+          expect(fileCov.s["0"]).toBe(1);
+          expect(fileCov.s["1"]).toBe(0);
+          expect(fileCov.f["0"]).toBe(1);
+        }
       }
 
       await runner.onRunEnd();
@@ -317,6 +332,91 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
         tag: "value",
         value: "pass",
       });
+
+      // Batch run with repetitions > 1 and validators passing
+      const batchRes = await runner.run(
+        [10],
+        2000,
+        ["assertVal", "boolVal"],
+        {},
+        3
+      );
+      expect(batchRes.results.length).toBe(3);
+      for (let i = 0; i < batchRes.results.length; i++) {
+        expect(batchRes.results[i].validators).toBeDefined();
+        expect(batchRes.results[i].validators!["assertVal"]).toEqual({
+          tag: "value",
+          value: "pass",
+        });
+        expect(batchRes.results[i].validators!["boolVal"]).toEqual({
+          tag: "value",
+          value: "pass",
+        });
+      }
+
+      // Batch run with repetitions > 1 and validators FAILING (assertion error & tuple failure)
+      const batchFailRes = await runner.run(
+        [2],
+        2000,
+        ["assertVal", "tupleFailVal", "boolVal"],
+        {},
+        3
+      );
+      expect(batchFailRes.results.length).toBe(3);
+      for (let i = 0; i < batchFailRes.results.length; i++) {
+        expect(batchFailRes.results[i].validators).toBeDefined();
+        expect(batchFailRes.results[i].validators!["assertVal"]).toEqual({
+          tag: "value",
+          value: ["fail", "out must be greater than 10"],
+        });
+        expect(batchFailRes.results[i].validators!["tupleFailVal"]).toEqual({
+          tag: "value",
+          value: ["fail", "explicit tuple failure"],
+        });
+        expect(batchFailRes.results[i].validators!["boolVal"]).toEqual({
+          tag: "value",
+          value: "fail",
+        });
+      }
+
+      // Batch run with varying output per repetition: call 1 returns 20 (pass), call 2 returns 5 (fail)
+      const jsVaryingPath = path.join(tmpDir, "varyingModule.js");
+      fs.writeFileSync(
+        jsVaryingPath,
+        `let counter = 0;
+function nextVal() {
+  counter++;
+  return counter === 1 ? 20 : 5;
+}
+function isGreaterThanTen(r) {
+  return r.out > 10;
+}
+module.exports = { nextVal, isGreaterThanTen };
+`
+      );
+      const varyingRunner = new JavascriptRunner(jsVaryingPath, "nextVal");
+      await varyingRunner.onRunStart();
+      const batchVaryingRes = await varyingRunner.run(
+        [],
+        2000,
+        ["isGreaterThanTen"],
+        {},
+        2
+      );
+      expect(batchVaryingRes.results.length).toBe(2);
+      expect(
+        batchVaryingRes.results[0].validators?.["isGreaterThanTen"]
+      ).toEqual({
+        tag: "value",
+        value: "pass",
+      });
+      expect(
+        batchVaryingRes.results[1].validators?.["isGreaterThanTen"]
+      ).toEqual({
+        tag: "value",
+        value: "fail",
+      });
+      await varyingRunner.onRunEnd();
 
       await runner.onRunEnd();
     } finally {

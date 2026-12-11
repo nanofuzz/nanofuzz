@@ -598,7 +598,7 @@ function generateGoHarnessSource(
 \t\t\t}
 \t\t\tftr := runtime.FuzzTestResult{
 \t\t\t\tIn: input.Args,
-\t\t\t\tOut: func() any { if len(values) > 0 { return values[0] }; return nil }(),
+\t\t\t\tOut: singleOut,
 \t\t\t\tException: panicked != nil,
 \t\t\t\tTimeout: isTimeout,
 \t\t\t\tExceptionDetails: details,

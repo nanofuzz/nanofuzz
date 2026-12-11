@@ -32,7 +32,7 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain("const _x: number = r.in[0];");
     expect(result.skeleton).toContain("const out = r.out;");
     expect(result.fullTemplate).toContain(
-      'import { FuzzTestResult } from "@nanofuzz/runtime";'
+      'import { assert, FuzzTestResult } from "@nanofuzz/runtime";'
     );
   });
 

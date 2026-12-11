@@ -125,13 +125,12 @@ component VirgilRunnerHost {
                 continue;
             }
 
-            NanofuzzCoverage.reset();
-
             /* __NANOFUZZ_ARG_CONVERSIONS__ */
 
             var resultsList = Array<Msgpck>.new(reps);
 
             for (r = 0; r < reps; r++) {
+                NanofuzzCoverage.reset();
                 /* __NANOFUZZ_FN_CALL__ */
             }
 

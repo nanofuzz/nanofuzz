@@ -447,6 +447,111 @@ def boolValidator(r) -> bool:
           value: false,
         })
       );
+
+      // Verify batch repetitions with failing validators
+      await withProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def assertValidator(r) -> str:
+    assert r["out"] > 10, "out must be greater than 10"
+    return "pass"
+
+def tupleValidator(r):
+    if r["out"] <= 10:
+        return ["fail", "tuple fail explanation"]
+    return "pass"
+
+def boolValidator(r):
+    return r["out"] > 10
+`,
+        },
+        {},
+        async (dir) => {
+          const pyPath = path.join(dir, "pkg/target.py");
+          const program = ProgramFactory.fromFile(pyPath, "python");
+          const env = createFuzzEnv(program.functionsExported["identity"]);
+          const runner = new PythonRunner(pyPath, "identity", env);
+          await runner.onRunStart();
+          try {
+            // Batch run where validators fail
+            const batchFail = await runner.run(
+              [5],
+              10000,
+              ["assertValidator", "tupleValidator", "boolValidator"],
+              {},
+              3
+            );
+            expect(batchFail.results.length).toBe(3);
+            for (let i = 0; i < batchFail.results.length; i++) {
+              expect(
+                batchFail.results[i].validators?.["assertValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["fail", "out must be greater than 10"],
+                })
+              );
+              expect(
+                batchFail.results[i].validators?.["tupleValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["fail", "tuple fail explanation"],
+                })
+              );
+              expect(
+                batchFail.results[i].validators?.["boolValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: false,
+                })
+              );
+            }
+
+            // Batch run where validators pass
+            const batchPass = await runner.run(
+              [20],
+              10000,
+              ["assertValidator", "tupleValidator", "boolValidator"],
+              {},
+              3
+            );
+            expect(batchPass.results.length).toBe(3);
+            for (let i = 0; i < batchPass.results.length; i++) {
+              expect(
+                batchPass.results[i].validators?.["assertValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: "pass",
+                })
+              );
+              expect(
+                batchPass.results[i].validators?.["tupleValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: "pass",
+                })
+              );
+              expect(
+                batchPass.results[i].validators?.["boolValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: true,
+                })
+              );
+            }
+          } finally {
+            await runner.onRunEnd();
+          }
+        }
+      );
     });
 
     it("runs property validators when Python target raises an exception", async () => {
@@ -683,6 +788,22 @@ def sample(prng: int) -> float:
       expect(batchRes.results[0].tag).toBe("value");
       if (batchRes.results[0].tag === "value") {
         expect(typeof batchRes.results[0].value).toBe("number");
+      }
+      // Each individual result item must have its own isolated, non-empty coverageData,
+      // asserting the EXACT hit count/lines executed for single-execution per repetition.
+      expect(batchRes.results.length).toBe(4);
+      const firstCov = batchRes.results[0].coverageData;
+      expect(firstCov).toBeDefined();
+      for (let i = 0; i < batchRes.results.length; i++) {
+        const itemCov = batchRes.results[i].coverageData;
+        expect(itemCov).toBeDefined();
+        expect(itemCov).toEqual(firstCov);
+        const lines = Object.values(itemCov || {})[0];
+        expect(Array.isArray(lines)).toBeTrue();
+        if (Array.isArray(lines)) {
+          // sample function body line is executed exactly once
+          expect(lines).toEqual([3]);
+        }
       }
 
       await runner.onRunEnd();
@@ -2563,6 +2684,54 @@ def read_provenance() -> str:
       if (res.results[0].tag === "value") {
         expect(res.results[0].value).toBe(expectedProvenance);
       }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal process exit", async () => {
+    const tmpDir = getTmpDir("nanofuzz-crash-py-");
+    const pyPath = path.join(tmpDir, "crash_mod.py");
+    fs.writeFileSync(
+      pyPath,
+      `import os
+
+def crash_or_ok(should_crash: bool) -> str:
+    if should_crash:
+        os._exit(1)
+    return "recovered"
+`
+    );
+
+    try {
+      const program = ProgramFactory.fromFile(pyPath, "python");
+      const fnDef = program.functionsExported["crash_or_ok"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "crash_or_ok", env);
+      await runner.onRunStart();
+
+      // First call causes fatal process termination via os._exit
+      const crashRes = await runner.run([true], 5000);
+      expect(crashRes.results[0].tag).toBe("error");
+
+      // Second call should automatically respawn host and succeed
+      const okRes = await runner.run([false], 5000);
+      expect(okRes.results[0].tag).toBe("value");
+      if (okRes.results[0].tag === "value") {
+        expect(okRes.results[0].value).toBe("recovered");
+      }
+
+      await runner.onRunEnd();
     } finally {
       try {
         fs.rmSync(tmpDir, {
