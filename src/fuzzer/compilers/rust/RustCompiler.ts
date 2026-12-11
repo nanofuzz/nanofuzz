@@ -823,7 +823,13 @@ function findRuntimeRlib(
       if (cargo) {
         const res = ChildProcess.spawnSync(
           cargo,
-          ["build", "--manifest-path", path.join(runtimeCrate, "Cargo.toml")],
+          [
+            "build",
+            "--manifest-path",
+            path.join(runtimeCrate, "Cargo.toml"),
+            "--target-dir",
+            targetDir,
+          ],
           {
             cwd: runtimeCrate,
             stdio: "ignore",
