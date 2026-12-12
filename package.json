@@ -699,6 +699,13 @@
             "default": "eager",
             "description": "Policy for AI input generation: 'eager' generate inputs continuously; 'seed' generate an initial batch of inputs only."
           },
+          "nanofuzz.ai.properties.generate": {
+            "title": "(experimental) Generate property candidates with the AI model?",
+            "order": 69,
+            "type": "boolean",
+            "default": false,
+            "description": "Generate property candidates with the AI model (experimental) "
+          },
           "nanofuzz.ai.cacheMode": {
             "title": "LLM response cache mode",
             "order": 70,
@@ -1155,6 +1162,7 @@
     "@types/jasmine": "^5.1.8",
     "@types/node": "24",
     "@types/pidusage": "^2.0.5",
+    "@types/require-from-string": "^1.2.3",
     "@types/seedrandom": "^2.4.28",
     "@types/vscode": "^1.93.0",
     "@types/vscode-webview": "^1.57.5",

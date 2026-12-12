@@ -77,6 +77,7 @@ export class Tester {
   protected _leaderboardProvenance: Map<number, string> = new Map();
 
   protected _results: FuzzTestResults; // test results
+  protected _testId = 0; // next test id
 
   protected _interruptedQueue: TransformedInputAndSource[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
@@ -242,6 +243,7 @@ export class Tester {
    */
   protected _getInitializedResults(): FuzzTestResults {
     return {
+      runId: crypto.randomUUID(),
       toolVersion: getToolVersion(),
       env: {
         options: structuredClone(this._options),
@@ -421,6 +423,21 @@ export class Tester {
   public get state(): typeof this._state {
     return this._state;
   } // property: get state
+
+  /**
+  /**
+   * Returns the current module and compiles it if necessary
+   */
+  public getModule(
+    update: (payload: FuzzBusyStatusMessage) => void = () => {}
+  ): string {
+    const fqSrcFile = fs.realpathSync(this._function.getModule()); // Help the module loader
+    this._lastCompiler = CompilerFactory.fromSourcefile(fqSrcFile);
+    if (!this._lastCompiler) {
+      throw new Error(`Unable to create compiler for ${fqSrcFile}`);
+    }
+    return this._lastCompiler.compileSync(update);
+  } // property: get module
 
   /**
    * Returns the active worker count.

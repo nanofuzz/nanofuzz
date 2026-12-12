@@ -33,6 +33,9 @@ import {
   clearCoverageHeatmapFromEditor,
 } from "./CoverageHeatmap";
 import { CodeCoverageMeasureStats } from "../fuzzer/measures/CoverageMeasure";
+import { IdeasPanelController } from "./IdeasPanelController";
+import seedrandom from "seedrandom";
+import { IdeaData } from "../fuzzer/ideas/Types";
 import * as ProgramFactory from "../fuzzer/analysis/ProgramFactory";
 import { AbstractProgram } from "../fuzzer/analysis/AbstractProgram";
 import * as CompilerFactory from "../fuzzer/compilers/CompilerFactory";
@@ -98,6 +101,7 @@ export class FuzzPanel {
   private _retestingReason: ReturnType<typeof this.resultsAreStale> | "user" =
     false; // retesting reason
   private _pauseTesting = false; // indicates that testing should stop
+  private _ideasPanel: IdeasPanelController | undefined; // controller for ideas panel
 
   // ------------------------ Static Methods ------------------------ //
 
@@ -567,7 +571,7 @@ export class FuzzPanel {
             this._saveColumnSortOrders(message.json);
             break;
           case "validator.add":
-            await this._doAddValidatorCmd();
+            await this._doAddValidatorCmd(message.prop);
             this._doGetValidatorsAndTransformers();
             break;
           case "transformer.add":
@@ -601,6 +605,24 @@ export class FuzzPanel {
               "workbench.action.openSettings",
               "nanofuzz.ai"
             );
+            break;
+          }
+          case "idea.accept": {
+            if (this._ideasPanel) {
+              const idea: Required<typeof message>["idea"] = JSONN.parse(
+                message.ideaSerialized
+              );
+              this._ideasPanel.accept(idea);
+            }
+            break;
+          }
+          case "idea.reject": {
+            if (this._ideasPanel) {
+              const idea: Required<typeof message>["idea"] = JSONN.parse(
+                message.ideaSerialized
+              );
+              this._ideasPanel.reject(idea);
+            }
             break;
           }
         }
@@ -877,7 +899,7 @@ export class FuzzPanel {
   /**
    * Add code skeleton for a property validator to the program source code.
    */
-  private async _doAddValidatorCmd() {
+  public async _doAddValidatorCmd(prop?: { src: string; name: string }) {
     const fn = this._fuzzEnv.function; // Function under test
     const module = this._fuzzEnv.function.getModule();
     let program: AbstractProgram;
@@ -891,11 +913,19 @@ export class FuzzPanel {
       return;
     }
 
-    const {
-      name: validatorName,
-      skeleton,
-      imports,
-    } = synthesizeValidator(fn, program.lang, Object.keys(program.functions));
+    const synth = synthesizeValidator(
+      fn,
+      program.lang,
+      Object.keys(program.functions),
+      prop?.name
+    );
+    const validatorName = prop ? prop.name : synth.name;
+    const skeleton = prop
+      ? prop.src.startsWith("\n")
+        ? prop.src
+        : `\n\n${prop.src}`
+      : synth.skeleton;
+    const imports = synth.imports;
 
     // Save the editor if dirty
     for (const editor of vscode.window.visibleTextEditors) {
@@ -950,7 +980,7 @@ export class FuzzPanel {
       }
     } catch {
       vscode.window.showErrorMessage(
-        `Unable to write property validator code skeleton to source file`
+        `Unable to write property validator code to source file`
       );
     }
   }
@@ -1246,7 +1276,7 @@ export class FuzzPanel {
    * of validators and transformers from the program source code and sends
    * it back to the front-end.
    */
-  private _doGetValidatorsAndTransformers() {
+  public _doGetValidatorsAndTransformers() {
     let program: AbstractProgram;
     try {
       program = ProgramFactory.fromFile(this._fuzzEnv.function.getModule());
@@ -1543,6 +1573,21 @@ export class FuzzPanel {
         this._postToView(message);
         this._updateHtml();
         this._focusInput = undefined;
+
+        setTimeout(() => {
+          if (!this._ideasPanel) {
+            this._ideasPanel = new IdeasPanelController({
+              webview: this._panel.webview,
+              module: this._fuzzEnv.function.getModule(),
+              fn: this._fuzzEnv.function,
+              results: result,
+              prng: seedrandom(),
+              panel: this,
+            });
+          } else {
+            this._ideasPanel.refresh(); // !!!!!!!!!!
+          }
+        }, 0);
       } catch (e: unknown) {
         this._state = FuzzPanelState.error;
         this._retestingReason = false;
@@ -1606,6 +1651,7 @@ export class FuzzPanel {
     this._errorStack = undefined;
     this._focusInput = undefined;
     this._coverageStats = undefined;
+    this._ideasPanel = undefined;
     this._updateHtml();
 
     // Save the argument overrides
@@ -1857,6 +1903,7 @@ export class FuzzPanel {
 				    <meta http-equiv="Content-Security-Policy" content="${csp}">
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <!-- VS Code UI Toolkit -->
             <script type="module" src="${getUri(webview, extensionUri, [
               "node_modules",
               "@vscode",
@@ -1877,7 +1924,7 @@ export class FuzzPanel {
             <link rel="stylesheet" type="text/css" href="${getUri(
               webview,
               extensionUri,
-              ["node_modules", "@vscode", "codicons", "dist", "codicon.css"]
+              ["build", "ui", "IdeasPanelView.css"]
             )}">
             <title>${toolName} Panel</title>
           </head>
@@ -2383,38 +2430,47 @@ export class FuzzPanel {
               id: fuzzer.FuzzResultCategory;
               name: string;
               description: string;
-              hasGrid: boolean;
+              payload: "fuzzGrid";
+              icon?: string;
             }
           | {
               id: "runInfo";
               name: string;
               description: string;
-              hasGrid: false;
+              payload: "html";
+              icon?: string;
+            }
+          | {
+              id: "ideas";
+              name: string;
+              description: string;
+              payload: "ideasGrid";
+              icon?: string;
             }
         )[] = [
           {
             id: "failure",
             name: "Testing Error",
             description: `A property validator or input transformer threw an exception for these inputs. Fix the bug in the testing code and retest.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "disagree",
             name: "Disagree",
             description: `The property and human validators disagreed about how to categorize these outputs. Usually this indicates the property validator has a bug.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "timeout",
             name: "Timeouts",
             description: `These inputs did not terminate within ${this._fuzzEnv.options.fnTimeout}ms, and no validator categorized them as passed.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "exception",
             name: "Exceptions",
             description: `These inputs resulted in a runtime exception, and no validator categorized them as passed.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "badValue",
@@ -2427,7 +2483,7 @@ export class FuzzPanel {
                   : `The human validator categorized these examples as failed.`
             }`,
             // description: `A validator categorized these outputs as failed. The heuristic validator by default fails outputs that contain null, NaN, Infinity, or undefined if no other validator categorizes them as passed.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "ok",
@@ -2435,13 +2491,13 @@ export class FuzzPanel {
             description: `A validator with precedence categorized these examples as passed, or no validator categorized them as failed.`,
             // description: `Passed. No validator categorized these outputs as failed.`,
             // description: `No validator categorized these outputs as failed, or a validator categorized them as passed.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
           {
             id: "skip",
             name: "Skipped",
             description: `These inputs were generated but skipped due to a user defined filter or assume statement.`,
-            hasGrid: true,
+            payload: "fuzzGrid",
           },
         ];
         if (this._results) {
@@ -2719,6 +2775,7 @@ export class FuzzPanel {
           tabs.push({
             id: "runInfo",
             name: `Run info`,
+            icon: "codicon-info",
             description: /*html*/ `
 
             <div class="fuzzResultHeading">What did ${toolName} do?</div>
@@ -2889,16 +2946,27 @@ export class FuzzPanel {
               } and ${coverageScope} coverage scope.
             </p>
             `,
-            hasGrid: false,
+            payload: "html",
           });
         }
+
+        // Add the ideas grid tab to the panel
+        tabs.push({
+          id: "ideas",
+          name: "ideas",
+          icon: "codicon-lightbulb",
+          payload: "ideasGrid",
+          description:
+            "The ideas below are based on the prior test run and might help you improve the test suite.",
+        });
 
         // If the prior tab no longer exists in the display set, don't use it
         if (
           this._lastTab &&
           !tabs.filter(
             (t) =>
-              t.id === this._lastTab && (!t.hasGrid || resultSummary[t.id] > 0)
+              t.id === this._lastTab &&
+              (t.payload !== "fuzzGrid" || resultSummary[t.id] > 0)
           ).length
         ) {
           this._lastTab = undefined;
@@ -2918,18 +2986,20 @@ export class FuzzPanel {
               }>`;
 
         tabs.forEach((e) => {
-          if (!e.hasGrid || resultSummary[e.id] > 0) {
+          if (e.payload !== "fuzzGrid" || resultSummary[e.id] > 0) {
             html += /*html*/ `
                 <vscode-panel-tab id="tab-${e.id}">
                   ${
-                    e.id === "runInfo"
-                      ? `<div class="codicon codicon-info"></div>`
+                    e.icon
+                      ? `<div class="codicon ${e.icon}"></div>`
                       : `<span class="FuzzResultTabLabel">${e.name}</span>`
                   }`;
-            if (e.hasGrid) {
+            if (e.payload === "fuzzGrid" || e.payload === "ideasGrid") {
               html += /*html*/ `
-                  <vscode-badge appearance="secondary">${
-                    resultSummary[e.id]
+                  <vscode-badge ${e.payload === "ideasGrid" ? `id="ideasPanelCountBadge" class="hidden"` : ""} appearance="secondary">${
+                    e.payload === "fuzzGrid"
+                      ? resultSummary[e.id]
+                      : /*html */ `<span id="ideasPanelCount">0</span>`
                   }</vscode-badge>`;
             }
             html += /*html*/ `
@@ -2944,7 +3014,7 @@ export class FuzzPanel {
 
         let i = 0;
         tabs.forEach((e) => {
-          if (!e.hasGrid || resultSummary[e.id] > 0) {
+          if (e.payload !== "fuzzGrid" || resultSummary[e.id] > 0) {
             const showThisGrid = this._focusInput
               ? this._focusInput[0] === e.id
               : this._lastTab
@@ -2959,15 +3029,16 @@ export class FuzzPanel {
                         ? e.description
                         : htmlEscape(e.description)
                     }</div>`;
-            if (e.hasGrid) {
+            if (e.payload === "fuzzGrid" || e.payload === "ideasGrid") {
               html += /*html*/ `
                     <div id="fuzzResultsGrid-${e.id}">
-                      <table class="fuzzGrid">
+                      <table class="fuzzGrid${e.payload === "ideasGrid" ? ` ideasGrid` : ``}">
                         <thead class="columnSortOrder sticky" id="fuzzResultsGrid-${e.id}-thead" /> 
                         <tbody id="fuzzResultsGrid-${e.id}-tbody" />
                       </table>
                     </div>`;
             }
+
             html += /*html*/ `
                   </div> <!-- fuzzGridPanel -->`;
           }
@@ -4143,7 +4214,6 @@ export type FuzzPanelMessageFromWebView =
         | "fuzz.coverage.show"
         | "fuzz.coverage.hide"
         | "fuzz.pause"
-        | "validator.add"
         | "validator.getList"
         | "transformer.add"
         | "transformer.show"
@@ -4153,6 +4223,12 @@ export type FuzzPanelMessageFromWebView =
         | "userGenerator.getList"
         | "open.source"
         | "open.settings.ai";
+    }
+  | { command: "validator.add"; prop?: { src: string; name: string } }
+  | {
+      command: "idea.accept" | "idea.reject";
+      ideaSerialized: string;
+      idea?: IdeaData;
     };
 
 /**
@@ -4261,4 +4337,9 @@ export type FuzzPanelMessageToWebView =
       };
     }
   | { command: "coverage.hidden" }
-  | { command: "coverage.stale" };
+  | { command: "coverage.stale" }
+  | {
+      command: "ideas.updated";
+      ideasSerialized: string; // IdeaData[]
+      ideas?: IdeaData[];
+    };
