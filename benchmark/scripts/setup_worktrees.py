@@ -14,7 +14,43 @@ WORKTREES_DIR = os.path.join(BASE_DIR, "worktrees")
 SOURCE_VENV = os.path.join(SOURCE_REPO, ".venv")
 
 
-def setup_worktrees(num_lanes=9):
+def inject_parse_string(wt_dir: str):
+    parse_py = os.path.join(wt_dir, "src", "fandango", "language", "parse", "parse.py")
+    if not os.path.exists(parse_py):
+        print(f"  Warning: parse.py not found at {parse_py}")
+        return
+    with open(parse_py, "r", encoding="utf-8") as f:
+        content = f.read()
+    if "def parse_string(" not in content:
+        snippet = '''
+
+def parse_string(
+    spec: str | list[str],
+    constraints: Optional[list[str]] = None,
+    *,
+    use_stdlib: bool = True,
+    check: bool = True,
+    start_symbol: Optional[str] = None,
+) -> tuple[Optional[Grammar], list[Constraint | SoftValue]]:
+    """
+    Convenience wrapper around parse() accepting grammar specification as a string or list of strings.
+    """
+    return parse(
+        spec,
+        constraints,
+        use_stdlib=use_stdlib,
+        check=check,
+        start_symbol=start_symbol,
+    )
+'''
+        with open(parse_py, "a", encoding="utf-8") as f:
+            f.write(snippet)
+        print(f"  {os.path.basename(wt_dir)}: injected parse_string into parse.py")
+    else:
+        print(f"  {os.path.basename(wt_dir)}: parse_string already present in parse.py")
+
+
+def setup_worktrees(num_lanes=8):
     if not os.path.exists(SOURCE_REPO):
         print(f"Error: Target repository not found at {SOURCE_REPO}")
         sys.exit(1)
@@ -40,6 +76,8 @@ def setup_worktrees(num_lanes=9):
             subprocess.run(["git", "clean", "-fd"], cwd=wt, check=True)
             subprocess.run(["git", "checkout", "-q", TARGET_COMMIT], cwd=wt, check=True)
 
+        inject_parse_string(wt)
+
         venv_link = os.path.join(wt, ".venv")
         if os.path.islink(venv_link) or os.path.exists(venv_link):
             os.remove(venv_link)
@@ -50,4 +88,5 @@ def setup_worktrees(num_lanes=9):
 
 
 if __name__ == "__main__":
-    setup_worktrees()
+    lanes = int(sys.argv[1]) if len(sys.argv) > 1 else 8
+    setup_worktrees(lanes)
