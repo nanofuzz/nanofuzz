@@ -1091,7 +1091,7 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
     tot_ctl = int(df[df["Treatment"] == CONTROL_TREATMENT]
                   ["TaskBugCount"].sum()) if not df.empty else 0
 
-    col_spec = "l | >{\\centering\\arraybackslash}p{1.2cm} >{\\centering\\arraybackslash}p{1.9cm} >{\\centering\\arraybackslash}p{1.9cm} | >{\\centering\\arraybackslash}p{1.2cm} >{\\centering\\arraybackslash}p{1.9cm} >{\\centering\\arraybackslash}p{1.9cm}"
+    col_spec = "l | r r c r | r c r"
 
     lines = [
         r"\setlength{\tabcolsep}{3pt}",
@@ -1099,10 +1099,11 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
         r"\definecolor{worsered}{RGB}{245,183,177}",
         f"\\begin{{tabular}}{{{col_spec}}}",
         r"  \toprule",
-        r"  & \multicolumn{3}{c|}{\textbf{Measure 1}} & \multicolumn{3}{c}{\textbf{Measure 2}} \\",
-        r"  & \multicolumn{3}{c|}{\textbf{Branch Coverage ($U$-test)}} & \multicolumn{3}{c}{\textbf{Elicited Bugs (Fisher's exact test)}} \\",
+        r"  & \multicolumn{4}{c|}{\textbf{Measure 1}} & \multicolumn{3}{c}{\textbf{Measure 2}} \\",
+        r"  & \multicolumn{4}{c|}{\textbf{Branch Coverage}} & \multicolumn{3}{c}{\textbf{Elicited Bugs}} \\",
+        r"  & \multicolumn{4}{c|}{($U$-test)} & \multicolumn{3}{c}{(Fisher's exact test)} \\",
         r"  \midrule",
-        r"  \textbf{Treatment} & \textbf{$\Delta$} & \textbf{Statistic} & \textbf{$p$} & \textbf{$\Delta$} & \textbf{Statistic} & \textbf{$p$} \\",
+        r"  \textbf{Treatment} & \multicolumn{1}{c}{\textbf{$\Delta$}} & \multicolumn{1}{c}{\textbf{$U$}} & \textbf{$\hat{A}_{12}$} & \multicolumn{1}{c|}{\textbf{$p$}} & \multicolumn{1}{c}{\textbf{$\Delta$}} & \textbf{OR} & \multicolumn{1}{c}{\textbf{$p$}} \\",
         r"  \midrule",
     ]
 
@@ -1112,15 +1113,19 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
 
         # Measure 1: Mann-Whitney U
         p_val_cov, u_stat = compute_mann_whitney(s_tr_cov, s_ctl_cov)
-        if np.isnan(p_val_cov) or np.isnan(u_stat):
-            c1, c2, c3 = "--", "--", "n/a"
+        n_tr = len(s_tr_cov)
+        n_ctl = len(s_ctl_cov)
+        if np.isnan(p_val_cov) or np.isnan(u_stat) or n_tr == 0 or n_ctl == 0:
+            c1, c2, c3, c4 = "--", "--", "--", "n/a"
         else:
-            m1 = float(np.mean(s_tr_cov)) if len(s_tr_cov) else 0.0
-            m2 = float(np.mean(s_ctl_cov)) if len(s_ctl_cov) else 0.0
+            m1 = float(np.mean(s_tr_cov)) if n_tr else 0.0
+            m2 = float(np.mean(s_ctl_cov)) if n_ctl else 0.0
             delta_pct_cov = (m1 / m2 - 1.0) * 100.0 if m2 != 0 else 0.0
             sign_cov = "+" if delta_pct_cov >= 0 else ""
             delta_str_cov = f"{sign_cov}{delta_pct_cov:.1f}\\%"
-            stat_str_cov = f"$U = {u_stat:.0f}$"
+            stat_str_cov = f"{u_stat:.0f}"
+            a12 = u_stat / (n_tr * n_ctl)
+            a12_str_cov = f"{a12:.2f}"
             p_str_cov = f"{p_val_cov:.4f}" if p_val_cov >= 0.0001 else "$<$0.0001"
             star_cov = star_alignment(p_val_cov)
             is_sig_cov = p_val_cov < 0.05
@@ -1128,11 +1133,13 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
             if is_sig_cov:
                 c1 = f"\\cellcolor{{{color_cov}}}{delta_str_cov}"
                 c2 = f"\\cellcolor{{{color_cov}}}{stat_str_cov}"
-                c3 = f"\\cellcolor{{{color_cov}}}{p_str_cov}{star_cov}"
+                c3 = f"\\cellcolor{{{color_cov}}}{a12_str_cov}"
+                c4 = f"\\cellcolor{{{color_cov}}}{p_str_cov}{star_cov}"
             else:
                 c1 = delta_str_cov
                 c2 = stat_str_cov
-                c3 = f"{p_str_cov}{star_cov}"
+                c3 = a12_str_cov
+                c4 = f"{p_str_cov}{star_cov}"
 
         # Measure 2: Two-tailed Fisher's exact test on raw counts
         el_tr = int(df[df["Treatment"] == tr]
@@ -1152,9 +1159,9 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
             res_fish = st.fisher_exact(fish_table)
             odds_ratio = float(res_fish.statistic)
             if np.isinf(odds_ratio):
-                stat_str_el = r"$\text{OR} = \makebox[2.0em][c]{$\infty$}$"
+                stat_str_el = r"$\infty$"
             else:
-                stat_str_el = f"$\\text{{OR}} = \\makebox[2.0em][r]{{{odds_ratio:.2f}}}$"
+                stat_str_el = f"{odds_ratio:.2f}"
             p_str_el = f"{p_val_el:.4f}" if p_val_el >= 0.0001 else "$<$0.0001"
             star_el = star_alignment(p_val_el)
             is_sig_el = p_val_el < 0.05
@@ -1169,14 +1176,14 @@ def generate_ttest_table(df: pd.DataFrame, out_path: str, stats: dict):
                 e3 = f"{p_str_el}{star_el}"
 
         lines.append(
-            f"  \\textbf{{{tr}}} & {c1} & {c2} & {c3} & {e1} & {e2} & {e3} \\\\")
+            f"  \\textbf{{{tr}}} & {c1} & {c2} & {c3} & {c4} & {e1} & {e2} & {e3} \\\\")
 
     lines.extend([
         r"  \bottomrule",
-        r"  \multicolumn{7}{c}{\footnotesize Statistically significant differences (green) are marked as:} \\",
-        r"  \multicolumn{7}{c}{\footnotesize $\ast$ ($p\!<\!0.05$), $\ast\ast$ ($p\!<\!0.01$), $\ast\ast\ast$ ($p\!<\!0.001$).} \\",
-        r"  \multicolumn{7}{c}{\footnotesize Measure 1 evaluated via two-tailed Mann--Whitney $U$ test;} \\",
-        r"  \multicolumn{7}{c}{\footnotesize Measure 2 evaluated via two-tailed Fisher's exact test.} \\",
+        r"  \multicolumn{8}{c}{\footnotesize Statistically significant differences (green) are marked as:} \\",
+        r"  \multicolumn{8}{c}{\footnotesize $\ast$ ($p\!<\!0.05$), $\ast\ast$ ($p\!<\!0.01$), $\ast\ast\ast$ ($p\!<\!0.001$).} \\",
+        r"  \multicolumn{8}{c}{\footnotesize Measure 1: Mann--Whitney $U$ test with Vargha--Delaney effect size ($\hat{A}_{12}$)} \\",
+        r"  \multicolumn{8}{c}{\footnotesize Measure 2: two-tailed Fisher's exact test with Odds Ratio ($\text{OR}$).} \\",
         r"\end{tabular}",
     ])
 
