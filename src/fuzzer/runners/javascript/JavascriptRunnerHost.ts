@@ -14,6 +14,7 @@ import seedrandom from "seedrandom";
 import { Worker } from "node:worker_threads";
 import { serialize, deserialize } from "node:v8";
 import { RunnerInput, TypeHint, ValidatorResult } from "../Types";
+import { normalizeValidatorResult } from "../Util";
 import { isError } from "../../Util";
 import { isRecord } from "../../../Util";
 
@@ -261,19 +262,9 @@ async function main() {
               input.timeout
             );
             if (vExec.tag === "value") {
-              let normVal = sanitizeOutput(vExec.value);
-              // Normalize legacy boolean | undefined returns to standard verdicts
-              if (normVal === true) {
-                normVal = "pass";
-              } else if (normVal === false) {
-                normVal = "fail";
-              } else if (normVal === undefined) {
-                normVal = "unknown";
-              }
-              validatorResults[vName] = {
-                tag: "value",
-                value: normVal,
-              };
+              const sanitized = sanitizeOutput(vExec.value);
+              const normVal = sanitized === undefined ? "unknown" : sanitized;
+              validatorResults[vName] = normalizeValidatorResult(normVal);
             } else if (vExec.tag === "timeout") {
               validatorResults[vName] = { tag: "timeout" };
             } else if (vExec.tag === "skip") {

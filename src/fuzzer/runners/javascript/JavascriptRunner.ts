@@ -6,7 +6,7 @@ import {
   RunnerResultItem,
   TypeHint,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
@@ -15,12 +15,7 @@ import {
   isCoverageMapData,
   isRecordOfFileCoverageData,
 } from "../../measures/CoverageMeasure";
-import {
-  CoverageMapData,
-  Range,
-  FunctionMapping,
-  BranchMapping,
-} from "istanbul-lib-coverage";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
@@ -146,67 +141,105 @@ export class JavascriptRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: NodeHostResponse = deserialize(rawResBuf);
+      const hostPayload: unknown = deserialize(rawResBuf);
 
-      if (hostPayload && hostPayload.coverageData) {
-        if (isRecordOfFileCoverageData(hostPayload.coverageData)) {
-          this._lastRunCoverage = hostPayload.coverageData;
-          if (!this._coverageInfo) {
-            this._coverageInfo = {};
+      const rawCovData =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "coverageData" in hostPayload &&
+        hostPayload.coverageData
+          ? hostPayload.coverageData
+          : undefined;
+
+      if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
+        this._lastRunCoverage = rawCovData;
+        if (!this._coverageInfo) {
+          this._coverageInfo = {};
+        }
+        for (const fileKey of Object.keys(rawCovData)) {
+          const fileCov = rawCovData[fileKey];
+          const normKey = normalizePathForKey(fileKey);
+          let target = this._coverageInfo[normKey];
+          if (!target) {
+            target = {
+              path: normKey,
+              statementMap: fileCov.statementMap
+                ? structuredClone(fileCov.statementMap)
+                : {},
+              fnMap: fileCov.fnMap ? structuredClone(fileCov.fnMap) : {},
+              branchMap: fileCov.branchMap
+                ? structuredClone(fileCov.branchMap)
+                : {},
+              s: {},
+              f: {},
+              b: {},
+            };
+            this._coverageInfo[normKey] = target;
           }
-          for (const fileKey of Object.keys(hostPayload.coverageData)) {
-            const fileCov = hostPayload.coverageData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            let target = this._coverageInfo[normKey];
-            if (!target) {
-              target = {
-                path: normKey,
-                statementMap: fileCov.statementMap
-                  ? structuredClone(fileCov.statementMap)
-                  : {},
-                fnMap: fileCov.fnMap ? structuredClone(fileCov.fnMap) : {},
-                branchMap: fileCov.branchMap
-                  ? structuredClone(fileCov.branchMap)
-                  : {},
-                s: {},
-                f: {},
-                b: {},
-              };
-              this._coverageInfo[normKey] = target;
+          if (fileCov.s && target.s) {
+            for (const sk of Object.keys(fileCov.s)) {
+              target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
             }
-            if (fileCov.s && target.s) {
-              for (const sk of Object.keys(fileCov.s)) {
-                target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-              }
+          }
+          if (fileCov.f && target.f) {
+            for (const fk of Object.keys(fileCov.f)) {
+              target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
             }
-            if (fileCov.f && target.f) {
-              for (const fk of Object.keys(fileCov.f)) {
-                target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-              }
-            }
-            if (fileCov.b && target.b) {
-              for (const bk of Object.keys(fileCov.b)) {
-                if (!target.b[bk]) {
-                  target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                } else if (Array.isArray(fileCov.b[bk])) {
-                  for (let i = 0; i < fileCov.b[bk].length; i++) {
-                    target.b[bk][i] =
-                      (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                  }
+          }
+          if (fileCov.b && target.b) {
+            for (const bk of Object.keys(fileCov.b)) {
+              if (!target.b[bk]) {
+                target.b[bk] = [...(fileCov.b[bk] ?? [])];
+              } else if (Array.isArray(fileCov.b[bk])) {
+                for (let i = 0; i < fileCov.b[bk].length; i++) {
+                  target.b[bk][i] =
+                    (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
                 }
               }
             }
           }
         }
-        this._coverageCallback?.(hostPayload.coverageData);
+        this._coverageCallback?.(rawCovData);
       }
 
       const expectedCount = repetitions ?? 1;
-      const results: RunnerResultItem[] = Array.isArray(hostPayload?.results)
-        ? hostPayload.results.filter(isRunnerResultItem)
-        : [];
+      const rawResults: unknown[] =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "results" in hostPayload &&
+        Array.isArray(hostPayload.results)
+          ? hostPayload.results
+          : [];
+      const results: RunnerResultItem[] = rawResults.map((item, idx) => {
+        if (!isRunnerResultItem(item)) {
+          let resultData: string;
+          try {
+            resultData = JSON.stringify(item);
+          } catch {
+            resultData = String(item);
+          }
+          return {
+            tag: "error",
+            name: "RunnerError",
+            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+            source: "host",
+          };
+        }
+        if (item.validators) {
+          return {
+            ...item,
+            validators: normalizeValidatorsMap(item.validators),
+          };
+        }
+        return item;
+      });
       const seq =
-        typeof hostPayload?.seq === "number" ? hostPayload.seq : thisSeq;
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "seq" in hostPayload &&
+        typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
       if (results.length !== expectedCount) {
         this.killHost();
         throw new Error(
@@ -237,8 +270,15 @@ export class JavascriptRunner extends AbstractRunner {
       } else {
         this._coverageInfo = undefined;
       }
+      const count = repetitions ?? 1;
       if (e.name === PutTimeoutName) {
-        return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
+        return {
+          results: Array.from({ length: count }, () => ({
+            tag: "timeout",
+          })),
+          seq: thisSeq,
+          env: {},
+        };
       } else {
         return {
           results: [
@@ -489,22 +529,6 @@ export class JavascriptRunner extends AbstractRunner {
     );
   }
 } // class: JavascriptRunner
-
-type FileCoverageData = {
-  path?: string;
-  statementMap?: { [key: string]: Range };
-  fnMap?: { [key: string]: FunctionMapping };
-  branchMap?: { [key: string]: BranchMapping };
-  s?: Record<string, number>;
-  f?: Record<string, number>;
-  b?: Record<string, number[]>;
-};
-
-type NodeHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: Record<string, FileCoverageData>;
-};
 
 function getModuleFilename(
   module: NodeJS.Module | string,

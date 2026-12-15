@@ -396,7 +396,7 @@ func DoubleValValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
       expect(batchPassRes.results[i].validators!["DoubleValValidator"]).toEqual(
         {
           tag: "value",
-          value: "pass",
+          value: ["pass"],
         }
       );
     }
@@ -449,11 +449,11 @@ func IsGreaterThanTen(r runtime.FuzzTestResult) runtime.ValidatorResult {
     expect(batchRes.results.length).toBe(2);
     expect(batchRes.results[0].validators?.["IsGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
     expect(batchRes.results[1].validators?.["IsGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "fail",
+      value: ["fail"],
     });
 
     runner.killHost();
@@ -497,7 +497,7 @@ func PanickingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     runner.killHost();
@@ -566,9 +566,9 @@ func AssumeVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
     expect(res.results[0].tag).toBe("value");
     const vals = res.results[0].validators;
     expect(vals).toBeDefined();
-    expect(vals!["PassVal"]).toEqual({ tag: "value", value: "pass" });
-    expect(vals!["FailVal"]).toEqual({ tag: "value", value: "fail" });
-    expect(vals!["UnknownVal"]).toEqual({ tag: "value", value: "unknown" });
+    expect(vals!["PassVal"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals!["FailVal"]).toEqual({ tag: "value", value: ["fail"] });
+    expect(vals!["UnknownVal"]).toEqual({ tag: "value", value: ["unknown"] });
     expect(vals!["PanicVal"].tag).toBe("error");
     if (vals!["PanicVal"].tag === "error") {
       expect(vals!["PanicVal"].message).toContain("unhandled validator panic");
@@ -617,7 +617,7 @@ func HangingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     runner.killHost();

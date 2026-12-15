@@ -528,7 +528,7 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["doubleValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -539,7 +539,7 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
       expect(batchRes.results[i].validators).toBeDefined();
       expect(batchRes.results[i].validators!["doubleValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -612,7 +612,7 @@ pub fn assertValidator(r: &FuzzTestResult) -> &'static str {
       expect(batchPassRes.results[i].validators).toBeDefined();
       expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -652,11 +652,11 @@ pub fn is_greater_than_ten(r: &FuzzTestResult) -> &'static str {
     expect(batchRes.results.length).toBe(2);
     expect(batchRes.results[0].validators?.["is_greater_than_ten"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
     expect(batchRes.results[1].validators?.["is_greater_than_ten"]).toEqual({
       tag: "value",
-      value: "fail",
+      value: ["fail"],
     });
 
     await runner.onRunEnd();
@@ -796,7 +796,7 @@ pub fn panic_validator(r: &FuzzTestResult) -> &'static str {
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     await runner.onRunEnd();
@@ -865,11 +865,11 @@ pub fn crash_validator(_r: &FuzzTestResult) -> ValidatorResult {
     expect(res.results[0].tag).toBe("value");
     const vals = res.results[0].validators;
     expect(vals).toBeDefined();
-    expect(vals!["pass_validator"]).toEqual({ tag: "value", value: "pass" });
-    expect(vals!["fail_validator"]).toEqual({ tag: "value", value: "fail" });
+    expect(vals!["pass_validator"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals!["fail_validator"]).toEqual({ tag: "value", value: ["fail"] });
     expect(vals!["unknown_validator"]).toEqual({
       tag: "value",
-      value: "unknown",
+      value: ["unknown"],
     });
     expect(vals!["panic_validator"].tag).toBe("error");
     if (vals!["panic_validator"].tag === "error") {
@@ -918,7 +918,7 @@ pub fn hanging_validator(r: &FuzzTestResult) -> ValidatorResult {
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     await runner.onRunEnd();

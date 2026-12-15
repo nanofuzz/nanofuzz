@@ -8,7 +8,7 @@ import {
   RunnerResultItem,
   ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -146,11 +146,51 @@ export class VirgilRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: VirgilHostPayload = JSONN.unpack(rawResBuf);
+      const hostPayload: unknown = JSONN.unpack(rawResBuf);
+
+      let rawResults: unknown[];
+      if (
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "results" in hostPayload &&
+        Array.isArray(hostPayload.results)
+      ) {
+        rawResults = hostPayload.results;
+      } else if (isRunnerResultItem(hostPayload)) {
+        rawResults = [hostPayload];
+      } else {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
+      }
+
+      const seq =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "seq" in hostPayload &&
+        typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
+      const hostValidators =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "validators" in hostPayload &&
+        hostPayload.validators
+          ? normalizeValidatorsMap(hostPayload.validators)
+          : undefined;
 
       // Ingest dynamic coverage data
       const rawCovData =
-        hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
+        (typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "coverageData" in hostPayload
+          ? hostPayload.coverageData
+          : undefined) ??
+        (Array.isArray(rawResults) && isRunnerResultItem(rawResults[0])
+          ? rawResults[0].coverageData
+          : undefined);
+
       if (this._coverageEnabled && this._coverageInfo) {
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
           this._lastRunCoverage = rawCovData;
@@ -188,35 +228,31 @@ export class VirgilRunner extends AbstractRunner {
         }
       }
 
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = normalizeValidators(hostPayload.validators);
-      let results: RunnerResultItem[] = [];
-
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
-          const itemCov = item.coverageData ?? rawCovData;
-          if (item.validators) {
-            return {
-              ...item,
-              validators: normalizeValidators(item.validators),
-              ...(itemCov ? { coverageData: itemCov } : {}),
-            };
+      let results: RunnerResultItem[] = rawResults.map((item, idx) => {
+        if (!isRunnerResultItem(item)) {
+          let resultData: string;
+          try {
+            resultData = JSON.stringify(item);
+          } catch {
+            resultData = String(item);
           }
           return {
-            ...item,
-            ...(itemCov ? { coverageData: itemCov } : {}),
+            tag: "error",
+            name: "RunnerError",
+            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+            source: "host",
           };
-        });
-      } else if (isRunnerResultItem(hostPayload)) {
-        results = [
-          {
-            ...hostPayload,
-            ...(rawCovData ? { coverageData: rawCovData } : {}),
-            ...(hostValidators ? { validators: hostValidators } : {}),
-          },
-        ];
-      }
+        }
+        const itemCov = item.coverageData ?? rawCovData;
+        const vals = item.validators
+          ? normalizeValidatorsMap(item.validators)
+          : hostValidators;
+        return {
+          ...item,
+          ...(itemCov ? { coverageData: itemCov } : {}),
+          ...(vals ? { validators: vals } : {}),
+        };
+      });
 
       if (results.length === 0) {
         results = [
@@ -261,10 +297,10 @@ export class VirgilRunner extends AbstractRunner {
                 )
               );
               const vResBuf = await freshHost.getResponseBuffer(3000);
-              const vPayload = JSONN.unpack<VirgilHostPayload>(vResBuf);
-              timeoutValidators = normalizeValidators(
-                vPayload.results?.[0]?.validators
-              );
+              const vPayload = JSONN.unpack<RunnerResult>(vResBuf);
+              timeoutValidators = vPayload.results?.[0]?.validators
+                ? normalizeValidatorsMap(vPayload.results[0].validators)
+                : undefined;
             } catch (err: unknown) {
               this.killHost();
               const errMsg = isError(err) ? err.message : String(err);
@@ -449,23 +485,3 @@ export class VirgilRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: VirgilRunner
-
-type VirgilHostPayload = RunnerResult & {
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: CoverageMapData;
-};
-
-function normalizeValidators(
-  raw?: Record<string, ValidatorResult>
-): Record<string, ValidatorResult> | undefined {
-  if (!raw) return undefined;
-  const norm: Record<string, ValidatorResult> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (v.tag === "value" && typeof v.value === "boolean") {
-      norm[k] = { tag: "value", value: v.value ? "pass" : "fail" };
-    } else {
-      norm[k] = v;
-    }
-  }
-  return norm;
-} // fn: normalizeValidators

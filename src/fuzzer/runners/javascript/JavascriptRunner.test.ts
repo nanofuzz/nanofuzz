@@ -309,7 +309,7 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
       });
       expect(vFail!["boolVal"]).toEqual({
         tag: "value",
-        value: "fail",
+        value: ["fail"],
       });
 
       // Case 2: x = 10 -> out = 20 > 10. All pass
@@ -322,15 +322,15 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
       expect(vPass).toBeDefined();
       expect(vPass!["assertVal"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
       expect(vPass!["tupleFailVal"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
       expect(vPass!["boolVal"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
 
       // Batch run with repetitions > 1 and validators passing
@@ -346,11 +346,11 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
         expect(batchRes.results[i].validators).toBeDefined();
         expect(batchRes.results[i].validators!["assertVal"]).toEqual({
           tag: "value",
-          value: "pass",
+          value: ["pass"],
         });
         expect(batchRes.results[i].validators!["boolVal"]).toEqual({
           tag: "value",
-          value: "pass",
+          value: ["pass"],
         });
       }
 
@@ -375,7 +375,7 @@ module.exports = { target, assertVal, tupleFailVal, boolVal };
         });
         expect(batchFailRes.results[i].validators!["boolVal"]).toEqual({
           tag: "value",
-          value: "fail",
+          value: ["fail"],
         });
       }
 
@@ -408,13 +408,13 @@ module.exports = { nextVal, isGreaterThanTen };
         batchVaryingRes.results[0].validators?.["isGreaterThanTen"]
       ).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
       expect(
         batchVaryingRes.results[1].validators?.["isGreaterThanTen"]
       ).toEqual({
         tag: "value",
-        value: "fail",
+        value: ["fail"],
       });
       await varyingRunner.onRunEnd();
 
@@ -493,15 +493,15 @@ module.exports = {
       expect(vExn).toBeDefined();
       expect(vExn!["exnValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
       expect(vExn!["stringFailValidator"]).toEqual({
         tag: "value",
-        value: "fail",
+        value: ["fail"],
       });
       expect(vExn!["stringUnknownValidator"]).toEqual({
         tag: "value",
-        value: "unknown",
+        value: ["unknown"],
       });
 
       // Case 2: Target succeeds on x = 5
@@ -511,7 +511,7 @@ module.exports = {
       expect(vOk).toBeDefined();
       expect(vOk!["exnValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
 
       await runner.onRunEnd();
@@ -557,7 +557,7 @@ module.exports = { hanging, timeoutValidator };
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["timeoutValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
 
       await runner.onRunEnd();

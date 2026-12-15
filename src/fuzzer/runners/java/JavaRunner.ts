@@ -7,7 +7,7 @@ import {
   RunnerResult,
   RunnerResultItem,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -188,27 +188,44 @@ export class JavaRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: JavaHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: unknown = JSONN.unpack(rawResBuf);
 
-      if (this._coverageEnabled && hostPayload.coverageError) {
+      const covError =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "coverageError" in hostPayload &&
+        typeof hostPayload.coverageError === "string"
+          ? hostPayload.coverageError
+          : undefined;
+      if (this._coverageEnabled && covError) {
         throw new Error(
-          `JavaRunnerHost coverage collection error: ${hostPayload.coverageError}`
+          `JavaRunnerHost coverage collection error: ${covError}`
         );
       }
 
       // Ingest dynamic coverage data if present
       let dynamicCoverage: Record<string, FileCoverageData> | undefined;
-      if (hostPayload.jacocoCoverage && this._staticCoverage) {
+      const jacocoCov =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "jacocoCoverage" in hostPayload &&
+        isJacocoCoverageRecord(hostPayload.jacocoCoverage)
+          ? hostPayload.jacocoCoverage
+          : undefined;
+      const rawCov =
+        typeof hostPayload === "object" &&
+        hostPayload !== null &&
+        "coverageData" in hostPayload
+          ? hostPayload.coverageData
+          : undefined;
+      if (jacocoCov && this._staticCoverage) {
         dynamicCoverage = mapDynamicCoverage(
           this._staticCoverage,
-          hostPayload.jacocoCoverage,
+          jacocoCov,
           this._branchSpecsMap
         );
-      } else if (
-        hostPayload.coverageData &&
-        isRecordOfFileCoverageData(hostPayload.coverageData)
-      ) {
-        dynamicCoverage = hostPayload.coverageData;
+      } else if (rawCov && isRecordOfFileCoverageData(rawCov)) {
+        dynamicCoverage = rawCov;
       }
 
       if (this._coverageEnabled && this._coverageInfo && dynamicCoverage) {
@@ -246,19 +263,50 @@ export class JavaRunner extends AbstractRunner {
         this._coverageCallback?.(dynamicCoverage);
       }
 
-      const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results
-          .filter(isRunnerResultItem)
-          .map((item) => ({
-            ...item,
-            coverageData: dynamicCoverage,
-          }));
+      if (
+        typeof hostPayload !== "object" ||
+        hostPayload === null ||
+        !("results" in hostPayload) ||
+        !Array.isArray(hostPayload.results)
+      ) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
       }
+
+      const seq =
+        "seq" in hostPayload && typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
+
+      const expectedCount = repetitions ?? 1;
+      const results: RunnerResultItem[] = hostPayload.results.map(
+        (item, idx) => {
+          if (!isRunnerResultItem(item)) {
+            let resultData: string;
+            try {
+              resultData = JSON.stringify(item);
+            } catch {
+              resultData = String(item);
+            }
+            return {
+              tag: "error",
+              name: "RunnerError",
+              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+              source: "host",
+            };
+          }
+          const itemCov = item.coverageData ?? dynamicCoverage;
+          return {
+            ...item,
+            ...(itemCov ? { coverageData: itemCov } : {}),
+            ...(item.validators
+              ? { validators: normalizeValidatorsMap(item.validators) }
+              : {}),
+          };
+        }
+      );
       if (results.length !== expectedCount) {
         this.killHost();
         throw new Error(
@@ -467,14 +515,8 @@ export class JavaRunner extends AbstractRunner {
   } // fn: onRunEnd
 } // class: JavaRunner
 
-// ============================================================================
-// Types
-// ============================================================================
-
-type JavaHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: unknown;
-  jacocoCoverage?: Record<string, JacocoClassCoverage>;
-  coverageError?: string;
-};
+function isJacocoCoverageRecord(
+  val: unknown
+): val is Record<string, JacocoClassCoverage> {
+  return typeof val === "object" && val !== null;
+} // fn: isJacocoCoverageRecord

@@ -180,7 +180,7 @@ fn main() -> io::Result<()> {
         for _ in 0..reps {
             nanofuzz_runtime::coverage::reset();
 
-            let (call_res, is_timeout) = if input.timeout > 0 {
+            let ((call_res, is_timeout), item_cov) = if input.timeout > 0 {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let thread_input = RunnerInput {
                     seq: input.seq,
@@ -201,15 +201,22 @@ fn main() -> io::Result<()> {
                             Ok(values)
                         },
                     ));
-                    let _ = tx.send(r);
+                    let cov = nanofuzz_runtime::coverage::take_multi_hits(MANIFEST);
+                    let _ = tx.send((r, cov));
                 });
                 match rx.recv_timeout(std::time::Duration::from_millis(input.timeout)) {
-                    Ok(res) => (res, false),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (Ok(Ok(Vec::new())), true),
+                    Ok((res, cov)) => ((res, false), Some(cov)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (
+                        (Ok(Ok(Vec::new())), true),
+                        Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST)),
+                    ),
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         let err_box: Box<dyn std::any::Any + Send> =
                             Box::new("Thread disconnected".to_string());
-                        (Err(err_box), false)
+                        (
+                            (Err(err_box), false),
+                            Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST)),
+                        )
                     }
                 }
             } else {
@@ -222,10 +229,9 @@ fn main() -> io::Result<()> {
                         Ok(values)
                     },
                 ));
-                (res, false)
+                let cov = nanofuzz_runtime::coverage::take_multi_hits(MANIFEST);
+                ((res, false), Some(cov))
             };
-
-            let item_cov = Some(nanofuzz_runtime::coverage::take_multi_hits(MANIFEST));
 
             if is_timeout {
                 let is_exception = false;

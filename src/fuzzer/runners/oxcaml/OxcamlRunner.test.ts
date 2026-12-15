@@ -166,7 +166,7 @@ let doubleValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["doubleValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -177,7 +177,7 @@ let doubleValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
       expect(batchRes.results[i].validators).toBeDefined();
       expect(batchRes.results[i].validators!["doubleValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -250,7 +250,7 @@ let assertValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
       expect(batchPassRes.results[i].validators).toBeDefined();
       expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -290,7 +290,7 @@ let exn_validator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtim
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     await runner.onRunEnd();
@@ -343,9 +343,9 @@ let buggy_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.valida
     expect(res.results[0].tag).toBe("value");
     const vals = res.results[0].validators;
     expect(vals).toBeDefined();
-    expect(vals!["pass_val"]).toEqual({ tag: "value", value: "pass" });
-    expect(vals!["fail_val"]).toEqual({ tag: "value", value: "fail" });
-    expect(vals!["unknown_val"]).toEqual({ tag: "value", value: "unknown" });
+    expect(vals!["pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals!["fail_val"]).toEqual({ tag: "value", value: ["fail"] });
+    expect(vals!["unknown_val"]).toEqual({ tag: "value", value: ["unknown"] });
     expect(vals!["buggy_val"].tag).toBe("error");
     if (vals!["buggy_val"].tag === "error") {
       expect(vals!["buggy_val"].message).toContain(
@@ -384,7 +384,7 @@ let hanging_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime
     expect(valRes).toBeDefined();
     expect(valRes.tag).toBe("value");
     if (valRes.tag === "value") {
-      expect(valRes.value).toBe("pass");
+      expect(valRes.value).toEqual(["pass"]);
     }
 
     await runner.onRunEnd();
@@ -1194,11 +1194,11 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     expect(batchRes.results.length).toBe(2);
     expect(batchRes.results[0].validators?.["isGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
     expect(batchRes.results[1].validators?.["isGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "fail",
+      value: ["fail"],
     });
 
     await runner.onRunEnd();

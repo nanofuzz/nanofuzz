@@ -7,8 +7,8 @@ import {
   RunnerResultItem,
   ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -136,78 +136,57 @@ export class GoRunner extends AbstractRunner {
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
 
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: GoHostResponse = JSONN.parse(
-        rawResBuf.toString("utf-8")
-      );
+      const hostPayload: unknown = JSONN.parse(rawResBuf.toString("utf-8"));
 
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
+      if (
+        typeof hostPayload !== "object" ||
+        hostPayload === null ||
+        !("results" in hostPayload) ||
+        !Array.isArray(hostPayload.results)
+      ) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
       }
 
       const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
+        "seq" in hostPayload && typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
 
-      let resultValidators: Record<string, ValidatorResult> | undefined;
-      if (hostPayload.validators) {
-        resultValidators = {};
-        for (const [k, v] of Object.entries(hostPayload.validators)) {
-          if (v.tag === "skip") {
-            resultValidators[k] = { tag: "skip", message: v.message ?? "" };
-          } else if (v.tag === "error") {
-            const vMsg = v.message ?? "";
-            if (vMsg.toLowerCase().startsWith("unsatisfied assumption")) {
-              const clean = vMsg.replace(/^unsatisfied assumption:\s*/i, "");
-              resultValidators[k] = { tag: "skip", message: clean };
-            } else {
-              resultValidators[k] = { tag: "error", message: vMsg };
-            }
-          } else {
-            resultValidators[k] = { tag: "value", value: v.value };
-          }
-        }
-      }
+      const resultValidators: Record<string, ValidatorResult> | undefined =
+        "validators" in hostPayload && hostPayload.validators
+          ? normalizeValidatorsMap(hostPayload.validators)
+          : undefined;
 
       const expectedCount = repetitions ?? 1;
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
-      }
+      const results: RunnerResultItem[] = hostPayload.results.map(
+        (item, idx) => {
+          if (!isRunnerResultItem(item)) {
+            let resultData: string;
+            try {
+              resultData = JSON.stringify(item);
+            } catch {
+              resultData = String(item);
+            }
+            return {
+              tag: "error",
+              name: "RunnerError",
+              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+              source: "host",
+            };
+          }
+          const vals = item.validators ?? resultValidators;
+          if (vals) {
+            return {
+              ...item,
+              validators: normalizeValidatorsMap(vals),
+            };
+          }
+          return item;
+        }
+      );
 
       if (results.length !== expectedCount) {
         this.killHost();
@@ -447,13 +426,3 @@ export class GoRunner extends AbstractRunner {
     }
   } // fn: killHost
 } // class: GoRunner
-
-type GoHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<
-    string,
-    { tag: "value" | "error" | "skip"; value?: unknown; message?: string }
-  >;
-};

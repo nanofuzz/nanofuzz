@@ -413,7 +413,7 @@ public class ValidatorTest {
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["doubleValValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -424,7 +424,7 @@ public class ValidatorTest {
       expect(batchRes.results[i].validators).toBeDefined();
       expect(batchRes.results[i].validators!["doubleValValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -493,7 +493,7 @@ public class AssertValidatorTest {
       expect(batchPassRes.results[i].validators).toBeDefined();
       expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
 
@@ -535,11 +535,11 @@ public class BatchVaryingTest {
     expect(batchRes.results.length).toBe(2);
     expect(batchRes.results[0].validators?.["isGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
     expect(batchRes.results[1].validators?.["isGreaterThanTen"]).toEqual({
       tag: "value",
-      value: "fail",
+      value: ["fail"],
     });
 
     await runner.onRunEnd();
@@ -608,15 +608,15 @@ public class ExceptionValidatorTest {
     expect(res.results[0].validators).toBeDefined();
     expect(res.results[0].validators!["exnValidator"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
     expect(res.results[0].validators!["failValidator"]).toEqual({
       tag: "value",
-      value: "fail",
+      value: ["fail"],
     });
     expect(res.results[0].validators!["unknownValidator"]).toEqual({
       tag: "value",
-      value: "unknown",
+      value: ["unknown"],
     });
 
     await runner.onRunEnd();
@@ -731,7 +731,7 @@ public class PutTimeoutTest {
     expect(res.results[0].validators).toBeDefined();
     expect(res.results[0].validators!["timeoutValidator"]).toEqual({
       tag: "value",
-      value: "pass",
+      value: ["pass"],
     });
 
     await runner.onRunEnd();

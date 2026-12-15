@@ -8,7 +8,7 @@ import {
   RunnerResultItem,
   TypeHint,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
 import { parseCoverageScope } from "../../measures/Util";
@@ -157,8 +157,36 @@ export class PythonRunner extends AbstractRunner {
         if ("seq" in hostPayload && typeof hostPayload.seq === "number") {
           hostSeq = hostPayload.seq;
         }
-        if ("results" in hostPayload && Array.isArray(hostPayload.results)) {
-          items = hostPayload.results.filter(isRunnerResultItem);
+        if ("results" in hostPayload) {
+          if (!Array.isArray(hostPayload.results)) {
+            this.killHost();
+            throw new Error(
+              `Runner "${this.name}" did not return valid results array`
+            );
+          }
+          items = hostPayload.results.map((item, idx) => {
+            if (!isRunnerResultItem(item)) {
+              let resultData: string;
+              try {
+                resultData = JSON.stringify(item);
+              } catch {
+                resultData = String(item);
+              }
+              return {
+                tag: "error",
+                name: "RunnerError",
+                message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+                source: "host",
+              };
+            }
+            if (item.validators) {
+              return {
+                ...item,
+                validators: normalizeValidatorsMap(item.validators),
+              };
+            }
+            return item;
+          });
         }
       }
 

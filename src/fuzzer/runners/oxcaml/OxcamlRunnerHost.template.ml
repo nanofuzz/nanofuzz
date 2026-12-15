@@ -249,7 +249,7 @@ let () =
             match call_res with
             | Error (`Timeout) ->
               let val_results = ref [] in
-              let out_msgpck = Msgpck.Nil in
+              let cur_out = Msgpck.Nil in
               let is_exn = false in
               let is_timeout = true in
               let exn_msg = "" in
@@ -281,7 +281,7 @@ let () =
               ]
             | Error (`Exn (exn_msg, bt)) ->
               let val_results = ref [] in
-              let out_msgpck = Msgpck.Nil in
+              let cur_out = Msgpck.Nil in
               let is_exn = true in
               let is_timeout = false in
               /* __NANOFUZZ_VALIDATORS__ */
@@ -303,13 +303,13 @@ let () =
                 (Msgpck.String "seq", Msgpck.Int seq);
               ]
             | Ok out_msgpck ->
-              let val_results = ref [] in
               let is_exn = false in
               let is_timeout = false in
               let exn_msg = "" in
               let bt = "" in
-              /* __NANOFUZZ_VALIDATORS__ */
-              let val_assoc =
+              let eval_item_validators cur_out =
+                let val_results = ref [] in
+                /* __NANOFUZZ_VALIDATORS__ */
                 if !val_results = [] then []
                 else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
               in
@@ -320,14 +320,14 @@ let () =
                     Msgpck.Map ([
                       (Msgpck.String "tag", Msgpck.String "value");
                       (Msgpck.String "value", v);
-                    ] @ val_assoc)
+                    ] @ eval_item_validators v)
                   ) l
                 | single ->
                   [
                     Msgpck.Map ([
                       (Msgpck.String "tag", Msgpck.String "value");
                       (Msgpck.String "value", single);
-                    ] @ val_assoc)
+                    ] @ eval_item_validators single)
                   ]
               in
               let cov_msg = cov_to_msgpck () in

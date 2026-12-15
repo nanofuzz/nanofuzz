@@ -1,7 +1,8 @@
 import { PropertyOracle } from "./PropertyOracle";
 import { Judgment } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { RunnerResult } from "../runners/Types";
+import { RunnerResult, ValidatorResult } from "../runners/Types";
+import { normalizeValidatorsMap } from "../runners/Util";
 
 describe("fuzzer.oracles.PropertyOracle", () => {
   it("Property Oracle - summary - empty", () => {
@@ -235,18 +236,23 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       { name: "vMissing", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
-    const validatorResults = {
-      vPass: { tag: "value" as const, value: "pass" },
-      vFail: { tag: "value" as const, value: "fail" },
-      vTimeout: { tag: "timeout" as const },
-      vSkip: { tag: "skip" as const, message: "assumption failed" },
+    const validatorResults: Record<string, ValidatorResult> = {
+      vPass: { tag: "value", value: ["pass"] },
+      vFail: { tag: "value", value: ["fail"] },
+      vTimeout: { tag: "timeout" },
+      vSkip: { tag: "skip", message: "assumption failed" },
       vError: {
-        tag: "error" as const,
+        tag: "error",
         name: "ValidatorException",
         message: "something went wrong",
         stack: "Stack trace line",
       },
-      vBadReturn: { tag: "value" as const, value: 12345 },
+      vBadReturn: {
+        tag: "error",
+        name: "PropertyValidatorReturnValueError",
+        message:
+          'Property validator did not return: "pass" | "fail" | "unknown" (returned 12345)',
+      },
     };
 
     const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
@@ -283,14 +289,14 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       { name: "vUnknownTuple", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
-    const validatorResults = {
+    const validatorResults: Record<string, ValidatorResult> = {
       vFailTuple: {
-        tag: "value" as const,
+        tag: "value",
         value: ["fail", "Round-trip failed"],
       },
-      vPassTuple: { tag: "value" as const, value: ["pass", "All good"] },
+      vPassTuple: { tag: "value", value: ["pass", "All good"] },
       vUnknownTuple: {
-        tag: "value" as const,
+        tag: "value",
         value: ["unknown", "Inconclusive"],
       },
     };
@@ -312,14 +318,15 @@ describe("fuzzer.oracles.PropertyOracle", () => {
 
   it("rejects non-standard return types in PropertyOracle as unknown with HarnessError", () => {
     const validators = [
-      { name: "vBool", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vString", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vNumber", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
-    const validatorResults = {
-      vBool: { tag: "value" as const, value: true },
-      vNumber: { tag: "value" as const, value: 42 },
+    const rawValidatorResults = {
+      vString: { tag: "value", value: "invalid_verdict" },
+      vNumber: { tag: "value", value: 42 },
     };
+    const validatorResults = normalizeValidatorsMap(rawValidatorResults)!;
 
     const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
       validatorResults,

@@ -397,7 +397,7 @@ def doubleValidator(r) -> str:
       );
       expectValue(result, 2);
       expect(result.validators?.["doubleValidator"]).toEqual(
-        jasmine.objectContaining({ tag: "value", value: "pass" })
+        jasmine.objectContaining({ tag: "value", value: ["pass"] })
       );
     });
 
@@ -444,7 +444,7 @@ def boolValidator(r) -> bool:
       expect(result.validators?.["boolValidator"]).toEqual(
         jasmine.objectContaining({
           tag: "value",
-          value: false,
+          value: ["fail"],
         })
       );
 
@@ -507,7 +507,7 @@ def boolValidator(r):
               ).toEqual(
                 jasmine.objectContaining({
                   tag: "value",
-                  value: false,
+                  value: ["fail"],
                 })
               );
             }
@@ -527,7 +527,7 @@ def boolValidator(r):
               ).toEqual(
                 jasmine.objectContaining({
                   tag: "value",
-                  value: "pass",
+                  value: ["pass"],
                 })
               );
               expect(
@@ -535,7 +535,7 @@ def boolValidator(r):
               ).toEqual(
                 jasmine.objectContaining({
                   tag: "value",
-                  value: "pass",
+                  value: ["pass"],
                 })
               );
               expect(
@@ -543,7 +543,7 @@ def boolValidator(r):
               ).toEqual(
                 jasmine.objectContaining({
                   tag: "value",
-                  value: true,
+                  value: ["pass"],
                 })
               );
             }
@@ -594,19 +594,19 @@ def direct_unknown_validator(r) -> str:
       expect(result.validators?.["exn_validator"]).toEqual(
         jasmine.objectContaining({
           tag: "value",
-          value: "pass",
+          value: ["pass"],
         })
       );
       expect(result.validators?.["direct_fail_validator"]).toEqual(
         jasmine.objectContaining({
           tag: "value",
-          value: "fail",
+          value: ["fail"],
         })
       );
       expect(result.validators?.["direct_unknown_validator"]).toEqual(
         jasmine.objectContaining({
           tag: "value",
-          value: "unknown",
+          value: ["unknown"],
         })
       );
     });
@@ -636,7 +636,7 @@ def timeout_validator(r) -> str:
       expect(result.validators?.["timeout_validator"]).toEqual(
         jasmine.objectContaining({
           tag: "value",
-          value: "pass",
+          value: ["pass"],
         })
       );
     });

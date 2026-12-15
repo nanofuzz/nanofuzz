@@ -1,5 +1,5 @@
 import { CoverageMapData } from "istanbul-lib-coverage";
-import { ExceptionDetails, VmGlobals } from "../Types";
+import { ExceptionDetails, ValidatorJudgment, VmGlobals } from "../Types";
 
 /**
  * Overrides for configuring runner instances.
@@ -67,7 +67,7 @@ export type BranchExit = {
 export type ValidatorResult =
   | {
       tag: "value";
-      value: unknown;
+      value: ValidatorJudgment;
     }
   | {
       tag: "error";
@@ -86,28 +86,28 @@ export type ValidatorResult =
 export type RunnerResultItem =
   | {
       tag: "timeout";
-      coverageData?: Record<string, number[]>;
+      coverageData?: Record<string, number[]> | CoverageMapData;
       coverageArcs?: Record<string, Arc[]>;
       validators?: Record<string, ValidatorResult>;
     }
   | ({
       tag: "error";
       source?: "put" | "host"; // if the error originated within the put
-      coverageData?: Record<string, number[]>;
+      coverageData?: Record<string, number[]> | CoverageMapData;
       coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
       validators?: Record<string, ValidatorResult>;
     } & ExceptionDetails)
   | {
       tag: "skip";
       message: string;
-      coverageData?: Record<string, number[]>;
+      coverageData?: Record<string, number[]> | CoverageMapData;
       coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
       validators?: Record<string, ValidatorResult>;
     }
   | {
       tag: "value";
       value: unknown;
-      coverageData?: Record<string, number[]>;
+      coverageData?: Record<string, number[]> | CoverageMapData;
       coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
       validators?: Record<string, ValidatorResult>;
     };

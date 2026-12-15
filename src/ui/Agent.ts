@@ -18,7 +18,7 @@ import { CompanionManager } from "../fuzzer/analysis/CompanionManager";
 import * as CompilerFactory from "../fuzzer/compilers/CompilerFactory";
 import { RunnerFactory } from "../fuzzer/runners/RunnerFactory";
 import { AbstractRunner } from "../fuzzer/runners/AbstractRunner";
-import { RunnerResult } from "../fuzzer/runners/Types";
+import { RunnerResult, ValidatorResult } from "../fuzzer/runners/Types";
 import {
   ArgOptions,
   ArgTag,
@@ -2162,17 +2162,8 @@ function determineRunnerOutcome(res: RunnerResult): {
   }
   if (primary.validators) {
     for (const [vName, vRes] of Object.entries(primary.validators)) {
-      if (vRes.tag === "value") {
-        const val = vRes.value;
-        const isFail =
-          val === false ||
-          val === "fail" ||
-          (Array.isArray(val) &&
-            val.length > 0 &&
-            (val[0] === false || val[0] === "fail"));
-        if (isFail) {
-          return { outcome: "validator_fail", failingValidator: vName };
-        }
+      if (vRes.tag === "value" && vRes.value[0] === "fail") {
+        return { outcome: "validator_fail", failingValidator: vName };
       }
     }
   }
@@ -2203,14 +2194,8 @@ function isSameRunnerOutcome(
   if (basePrimary.tag === "timeout") {
     return candPrimary.tag === "timeout";
   }
-  const isValFail = (r: { tag: string; value?: unknown }) => {
-    if (r.tag !== "value") return false;
-    const v = r.value;
-    return (
-      v === false ||
-      v === "fail" ||
-      (Array.isArray(v) && v.length > 0 && (v[0] === false || v[0] === "fail"))
-    );
+  const isValFail = (r: ValidatorResult) => {
+    return r.tag === "value" && r.value[0] === "fail";
   };
 
   const baseValFails = Object.entries(basePrimary.validators ?? {})

@@ -6,7 +6,7 @@ import {
   RunnerResult,
   RunnerResultItem,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -139,12 +139,23 @@ export class RustRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RustHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
 
       // Ingest dynamic coverage data
       if (this._coverageEnabled && this._coverageInfo) {
         const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
+          (typeof hostPayload === "object" &&
+          hostPayload !== null &&
+          "coverageData" in hostPayload
+            ? hostPayload.coverageData
+            : undefined) ??
+          (typeof hostPayload === "object" &&
+          hostPayload !== null &&
+          "results" in hostPayload &&
+          Array.isArray(hostPayload.results) &&
+          isRunnerResultItem(hostPayload.results[0])
+            ? hostPayload.results[0].coverageData
+            : undefined);
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
           this._lastRunCoverage = rawCovData;
           for (const fileKey of Object.keys(rawCovData)) {
@@ -181,13 +192,48 @@ export class RustRunner extends AbstractRunner {
         }
       }
 
-      const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
+      if (
+        typeof hostPayload !== "object" ||
+        hostPayload === null ||
+        !("results" in hostPayload) ||
+        !Array.isArray(hostPayload.results)
+      ) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
       }
+
+      const rawSeq =
+        "seq" in hostPayload && typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
+      const expectedCount = repetitions ?? 1;
+      const results: RunnerResultItem[] = hostPayload.results.map(
+        (item, idx) => {
+          if (!isRunnerResultItem(item)) {
+            let resultData: string;
+            try {
+              resultData = JSON.stringify(item);
+            } catch {
+              resultData = String(item);
+            }
+            return {
+              tag: "error",
+              name: "RunnerError",
+              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+              source: "host",
+            };
+          }
+          if (item.validators) {
+            return {
+              ...item,
+              validators: normalizeValidatorsMap(item.validators),
+            };
+          }
+          return item;
+        }
+      );
 
       if (results.length !== expectedCount) {
         this.killHost();
@@ -198,7 +244,7 @@ export class RustRunner extends AbstractRunner {
 
       return {
         results,
-        seq,
+        seq: rawSeq,
         env: {},
       };
     } catch (e: unknown) {
@@ -398,9 +444,3 @@ export class RustRunner extends AbstractRunner {
     this._abortSimulation = { stderr, exitCode };
   } // fn: simulateHostAbortForTest
 } // class: RustRunner
-
-type RustHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: CoverageMapData;
-};

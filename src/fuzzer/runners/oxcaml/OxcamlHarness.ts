@@ -947,11 +947,6 @@ function generateHarnessSource(
 
     validatorLines.push(
       `if List.mem "${v.name}" validators then begin
-        let first_out =
-          match out_msgpck with
-          | Msgpck.List (h :: _) -> h
-          | _ -> out_msgpck
-        in
         let ftr =
           let exc_det =
             if is_exn then
@@ -966,7 +961,7 @@ function generateHarnessSource(
           in
           Nanofuzz_runtime.make_fuzz_test_result_with_details
             ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
-            ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
+            ~out:(Nanofuzz_runtime.msgpck_to_yojson cur_out)
             ~exception_:is_exn
             ~timeout:is_timeout
             ~exception_details:exc_det

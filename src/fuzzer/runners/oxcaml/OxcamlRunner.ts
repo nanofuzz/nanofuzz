@@ -7,7 +7,7 @@ import {
   TypeHint,
   RunnerInput,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -130,65 +130,61 @@ export class OxcamlRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: OxcamlHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
 
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
+      if (
+        typeof hostPayload !== "object" ||
+        hostPayload === null ||
+        !("results" in hostPayload) ||
+        !Array.isArray(hostPayload.results)
+      ) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
       }
 
+      const rawSeq = "seq" in hostPayload && typeof hostPayload.seq === "number"
+        ? hostPayload.seq
+        : thisSeq;
       const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-
-      let results: RunnerResultItem[] = [];
       const retDef = this._env?.function?.getReturnArg();
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
-          if (item.tag === "value" && retDef && item.value !== undefined) {
-            return {
-              ...item,
-              value: transformHostResult(item.value, retDef),
-            };
+      const results: RunnerResultItem[] = hostPayload.results.map((rawItem, idx) => {
+        if (!isRunnerResultItem(rawItem)) {
+          let resultData: string;
+          try {
+            resultData = JSON.stringify(rawItem);
+          } catch {
+            resultData = String(rawItem);
           }
-          return item;
-        });
-      }
+          return {
+            tag: "error",
+            name: "RunnerError",
+            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+            source: "host",
+          };
+        }
+        const validators = rawItem.validators
+          ? normalizeValidatorsMap(rawItem.validators)
+          : undefined;
+        if (rawItem.tag === "value") {
+          const transformedVal =
+            retDef && rawItem.value !== undefined
+              ? transformHostResult(rawItem.value, retDef)
+              : rawItem.value;
+          return {
+            tag: "value",
+            value: transformedVal,
+            coverageData: rawItem.coverageData,
+            coverageArcs: rawItem.coverageArcs,
+            ...(validators ? { validators } : {}),
+          };
+        }
+        return {
+          ...rawItem,
+          ...(validators ? { validators } : {}),
+        };
+      });
 
       if (results.length !== expectedCount) {
         this.killHost();
@@ -199,7 +195,7 @@ export class OxcamlRunner extends AbstractRunner {
 
       return {
         results,
-        seq,
+        seq: rawSeq,
         env: {},
       };
     } catch (e: unknown) {
@@ -339,12 +335,6 @@ export class OxcamlRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: OxcamlRunner
-
-type OxcamlHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: CoverageMapData;
-};
 
 /**
  * Transforms the raw value returned from the OCaml host process back to JavaScript domain types.

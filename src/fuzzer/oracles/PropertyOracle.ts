@@ -2,7 +2,7 @@ import { Judgment, ValidatorJudgment } from "./Types";
 import { HarnessError, Result } from "../Types";
 import { isError } from "../Util";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { ValidatorResult } from "../runners/Types";
+import { normalizeValidatorsMap } from "../runners/Util";
 
 export class PropertyOracle {
   protected _propRunners: AbstractRunner[] = [];
@@ -20,16 +20,17 @@ export class PropertyOracle {
    * @returns Array of judgments and any harness errors encountered
    */
   public static mapJudgments(
-    validatorResults: Record<string, ValidatorResult> = {},
+    validatorResults: Record<string, unknown> = {},
     validators: { name: string }[],
     fnTimeout: number
   ): { judgments: ValidatorJudgment[]; harnessErrors: HarnessError[] } {
     const judgments: ValidatorJudgment[] = [];
     const harnessErrors: HarnessError[] = [];
+    const normalizedMap = normalizeValidatorsMap(validatorResults);
 
     validators.forEach((vRef, i) => {
       const fnName = vRef.name || `validator_${i}`;
-      const vOut = validatorResults[fnName];
+      const vOut = normalizedMap[fnName];
 
       if (!vOut) {
         judgments.push(["unknown"]);
@@ -38,27 +39,7 @@ export class PropertyOracle {
 
       switch (vOut.tag) {
         case "value": {
-          try {
-            const evaluated = PropertyOracle.parseValidatorOutput(vOut.value);
-            judgments.push(
-              evaluated.message !== undefined
-                ? [evaluated.judgment, evaluated.message]
-                : [evaluated.judgment]
-            );
-          } catch (e: unknown) {
-            judgments.push(["unknown"]);
-            const msg = isError(e)
-              ? e.message
-              : 'Property validator did not return: "pass" | "fail" | "unknown"';
-            harnessErrors.push({
-              kind: "exception",
-              stage: "validator",
-              fnName,
-              message: msg,
-              display: `(${fnName} PropertyValidatorReturnValueError) ${msg}`,
-              stack: "<no stack>",
-            });
-          }
+          judgments.push(vOut.value);
           break;
         }
 
@@ -162,18 +143,21 @@ export class PropertyOracle {
             return err;
           }
           case "value": {
-            try {
-              const evaluated = PropertyOracle.parseValidatorOutput(
-                primary.value
-              );
-              return evaluated.message !== undefined
-                ? [evaluated.judgment, evaluated.message]
-                : [evaluated.judgment];
-            } catch (e: unknown) {
-              return isError(e)
-                ? e
-                : new PropertyValidatorReturnValueError(primary.value);
+            const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+              { [runner.name]: primary },
+              [{ name: runner.name }],
+              timeout ?? 0
+            );
+            if (harnessErrors.length > 0) {
+              const he = harnessErrors[0];
+              const err = new Error(he.message);
+              err.name = "PropertyValidatorError";
+              if ("stack" in he && he.stack) {
+                err.stack = he.stack;
+              }
+              return err;
             }
+            return judgments[0];
           }
         }
       } else {
@@ -218,40 +202,6 @@ export class PropertyOracle {
     }
     return summary;
   } // fn: summarize
-
-  /**
-   * Evaluates raw validator return values and assigns a strongly-typed verdict and optional message.
-   *
-   * @param raw Raw value returned from validator execution
-   * @returns Evaluated validator output
-   */
-  public static parseValidatorOutput(raw: unknown): {
-    judgment: Judgment;
-    message?: string;
-  } {
-    let rawVal = raw;
-    let customMsg: string | undefined = undefined;
-
-    if (
-      Array.isArray(rawVal) &&
-      rawVal.length >= 2 &&
-      typeof rawVal[1] === "string"
-    ) {
-      customMsg = rawVal[1];
-      rawVal = rawVal[0];
-    }
-
-    switch (rawVal) {
-      case "pass":
-        return { judgment: "pass", message: customMsg };
-      case "fail":
-        return { judgment: "fail", message: customMsg };
-      case "unknown":
-        return { judgment: "unknown", message: customMsg };
-      default:
-        throw new PropertyValidatorReturnValueError(raw);
-    }
-  } // fn: parseValidatorOutput
 }
 
 /**
