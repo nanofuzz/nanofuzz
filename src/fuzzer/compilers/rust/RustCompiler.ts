@@ -369,14 +369,6 @@ export class RustCompiler {
         // ignore parallel worker cleanup collisions
       }
     }
-
-    const runtimeCrate = findRuntimeCrate();
-    if (runtimeCrate) {
-      const stamp = path.join(runtimeCrate, "target", ".nanofuzz_rustc_stamp");
-      if (fs.existsSync(stamp)) {
-        fs.rmSync(stamp, { force: true });
-      }
-    }
   } // fn: clean
 
   /**
@@ -679,6 +671,12 @@ type RustCompilationRecord = {
   compiledAt: string;
 };
 
+/**
+ * Type guard that verifies an unknown object matches the RustCompilationRecord schema.
+ *
+ * @param obj Value to inspect
+ * @returns True if obj is a valid RustCompilationRecord
+ */
 function isRustCompilationRecord(obj: unknown): obj is RustCompilationRecord {
   return (
     typeof obj === "object" &&
@@ -693,6 +691,16 @@ function isRustCompilationRecord(obj: unknown): obj is RustCompilationRecord {
   );
 } // fn: isRustCompilationRecord
 
+/**
+ * Parses JSON diagnostics and plaintext messages from rustc / cargo compiler output.
+ *
+ * @param stdout Standard output from compiler execution
+ * @param stderr Standard error from compiler execution
+ * @param inputFile Source file path being compiled
+ * @param commandCli Command line string used for compilation
+ * @param cargoTomlPath Optional path to ancestor Cargo.toml manifest
+ * @returns Structured error details with parsed diagnostics and rendered lines
+ */
 function parseRustCompilerOutput(
   stdout: string,
   stderr: string,
@@ -776,6 +784,11 @@ function parseRustCompilerOutput(
   };
 } // fn: parseRustCompilerOutput
 
+/**
+ * Searches candidate project and extension directories for the nanofuzz-runtime crate root.
+ *
+ * @returns Path to the directory containing Cargo.toml, or undefined if not found
+ */
 function findRuntimeCrate(): string | undefined {
   const currModuleDir = path.dirname(path.resolve(module.filename));
   const projectRoot = findInAncestor(currModuleDir, "package.json");
@@ -801,6 +814,14 @@ function findRuntimeCrate(): string | undefined {
   return undefined;
 } // fn: findRuntimeCrate
 
+/**
+ * Locates the compiled libnanofuzz_runtime.rlib library artifact.
+ * Rebuilds the runtime crate and updates the stamp file if the compiler version changed.
+ *
+ * @param userProjectPath Optional path to the user project being compiled
+ * @param rustcVer Optional rustc version string for cache freshness checking
+ * @returns Path to the resolved .rlib file, or undefined if not found
+ */
 function findRuntimeRlib(
   userProjectPath?: string,
   rustcVer?: string
@@ -826,12 +847,16 @@ function findRuntimeRlib(
           [
             "build",
             "--manifest-path",
-            path.join(runtimeCrate, "Cargo.toml"),
+            path.resolve(runtimeCrate, "Cargo.toml"),
             "--target-dir",
-            targetDir,
+            path.resolve(targetDir),
           ],
           {
             cwd: runtimeCrate,
+            env: {
+              ...process.env,
+              __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: "1",
+            },
             stdio: "ignore",
             windowsHide: true,
             timeout: 60000,
@@ -927,6 +952,12 @@ export type CargoMetadata = {
   workspace_root: string;
 };
 
+/**
+ * Type guard that validates whether an object matches the CargoMetadata interface.
+ *
+ * @param obj Value to inspect
+ * @returns True if obj has valid packages and workspace_root properties
+ */
 function isCargoMetadata(obj: unknown): obj is CargoMetadata {
   return (
     typeof obj === "object" &&

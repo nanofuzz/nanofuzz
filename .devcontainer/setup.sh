@@ -4,7 +4,7 @@ set -euo pipefail
 export PATH="/usr/local/cargo/bin:$PATH"
 
 echo "==> Setting up Python virtual environment..."
-python -m venv .venv
+python -m venv --clear .venv
 .venv/bin/pip install -r requirements.txt
 
 echo "==> Installing Yarn dependencies..."

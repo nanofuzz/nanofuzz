@@ -180,6 +180,10 @@ if (fs.existsSync(rustRuntimeDir)) {
         ["build", "--target-dir", rustTargetDir],
         {
           cwd: rustRuntimeDir,
+          env: {
+            ...process.env,
+            __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: "1",
+          },
           stdio: "inherit",
         }
       );
@@ -211,7 +215,14 @@ if (fs.existsSync(rustRuntimeDir)) {
     const destDeps = path.join(destRustRuntime, "target", "debug", "deps");
     fs.mkdirSync(destDeps, { recursive: true });
     for (const f of fs.readdirSync(rustTargetDeps)) {
-      if (f.endsWith(".rlib") || f.endsWith(".rmeta") || f.endsWith(".d")) {
+      if (
+        f.endsWith(".rlib") ||
+        f.endsWith(".rmeta") ||
+        f.endsWith(".d") ||
+        f.endsWith(".so") ||
+        f.endsWith(".dylib") ||
+        f.endsWith(".dll")
+      ) {
         fs.copyFileSync(path.join(rustTargetDeps, f), path.join(destDeps, f));
       }
     }
