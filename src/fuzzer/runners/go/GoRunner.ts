@@ -122,7 +122,7 @@ export class GoRunner extends AbstractRunner {
       const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},
@@ -160,7 +160,6 @@ export class GoRunner extends AbstractRunner {
           ? normalizeValidatorsMap(hostPayload.validators)
           : undefined;
 
-      const expectedCount = repetitions ?? 1;
       const results: RunnerResultItem[] = hostPayload.results.map(
         (item, idx) => {
           if (!isRunnerResultItem(item)) {
@@ -188,10 +187,10 @@ export class GoRunner extends AbstractRunner {
         }
       );
 
-      if (results.length !== expectedCount) {
+      if (results.length !== repetitions) {
         this.killHost();
         throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
         );
       }
 

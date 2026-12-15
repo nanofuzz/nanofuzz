@@ -131,7 +131,7 @@ export class VirgilRunner extends AbstractRunner {
       const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},

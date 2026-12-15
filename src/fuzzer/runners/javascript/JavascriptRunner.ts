@@ -123,7 +123,7 @@ export class JavascriptRunner extends AbstractRunner {
       const input: RunnerInput = {
         args: inputs,
         seq: thisSeq,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},
@@ -202,7 +202,6 @@ export class JavascriptRunner extends AbstractRunner {
         this._coverageCallback?.(rawCovData);
       }
 
-      const expectedCount = repetitions ?? 1;
       const rawResults: unknown[] =
         typeof hostPayload === "object" &&
         hostPayload !== null &&
@@ -240,10 +239,10 @@ export class JavascriptRunner extends AbstractRunner {
         typeof hostPayload.seq === "number"
           ? hostPayload.seq
           : thisSeq;
-      if (results.length !== expectedCount) {
+      if (results.length !== repetitions) {
         this.killHost();
         throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
         );
       }
 
@@ -270,10 +269,9 @@ export class JavascriptRunner extends AbstractRunner {
       } else {
         this._coverageInfo = undefined;
       }
-      const count = repetitions ?? 1;
       if (e.name === PutTimeoutName) {
         return {
-          results: Array.from({ length: count }, () => ({
+          results: Array.from({ length: repetitions }, () => ({
             tag: "timeout",
           })),
           seq: thisSeq,
@@ -468,7 +466,7 @@ export class JavascriptRunner extends AbstractRunner {
    */
   public killHost(): void {
     this._killHost();
-  }
+  } // fn: killHost
 
   /**
    * Kill the current Node host
@@ -530,6 +528,13 @@ export class JavascriptRunner extends AbstractRunner {
   }
 } // class: JavascriptRunner
 
+/**
+ * Extracts target module/script file path from a NodeJS.Module, string, or FuzzEnv.
+ *
+ * @param module Module object or string file path
+ * @param env Fuzz execution environment
+ * @returns Resolved module file path
+ */
 function getModuleFilename(
   module: NodeJS.Module | string,
   env?: FuzzEnv
@@ -549,12 +554,24 @@ function getModuleFilename(
     return env.function.getModule();
   }
   return "";
-}
+} // fn: getModuleFilename
 
+/**
+ * Checks whether an argument definition represents a UUID string.
+ *
+ * @param arg Argument definition
+ * @returns True if argument is a UUID string
+ */
 function isUuidArg(arg: ArgDef): boolean {
   return arg.getTypeRef() === "UUID" && arg.getType() === ArgTag.STRING;
-}
+} // fn: isUuidArg
 
+/**
+ * Determines the base TypeHint for an argument definition without array dimensions.
+ *
+ * @param arg Argument definition
+ * @returns Base TypeHint description
+ */
 function getBaseTypeHint(arg: ArgDef): TypeHint {
   if (isUuidArg(arg)) {
     return "uuid";
@@ -609,8 +626,14 @@ function getBaseTypeHint(arg: ArgDef): TypeHint {
     default:
       return "default";
   }
-}
+} // fn: getBaseTypeHint
 
+/**
+ * Determines the full TypeHint for an argument definition including array dimensions.
+ *
+ * @param arg Argument definition
+ * @returns TypeHint representation
+ */
 function getTypeHint(arg: ArgDef): TypeHint {
   const dims = arg.getDim();
   let hint: TypeHint = getBaseTypeHint(arg);

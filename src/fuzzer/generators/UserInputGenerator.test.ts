@@ -146,7 +146,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
   it("treat runner failure as an internal error", async () => {
     const mockRunner = new MockRunner("testFnGenerator", async () => {
       throw new Error(
-        'Runner "testFnGenerator" IPC contract violation: requested 10 repetition(s) but host returned 0'
+        'Runner "testFnGenerator" returned 0 results, expected 10'
       );
     });
 
@@ -163,7 +163,7 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
 
     expect(caughtError instanceof Error).toBeTrue();
     if (caughtError instanceof Error) {
-      expect(caughtError.message).toContain("IPC contract violation");
+      expect(caughtError.message).toContain("returned 0 results, expected 10");
     }
     expect(gen.nextable()).toBe(false);
   });

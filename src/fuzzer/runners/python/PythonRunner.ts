@@ -128,7 +128,7 @@ export class PythonRunner extends AbstractRunner {
       const input: RunnerInput = {
         args: inputs,
         seq: thisSeq,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},
@@ -150,7 +150,6 @@ export class PythonRunner extends AbstractRunner {
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload = JSONN.unpack<unknown>(rawResBuf);
 
-      const expectedCount = repetitions ?? 1;
       let items: RunnerResultItem[] = [];
       let hostSeq = thisSeq;
       if (hostPayload && typeof hostPayload === "object") {
@@ -190,10 +189,10 @@ export class PythonRunner extends AbstractRunner {
         }
       }
 
-      if (items.length !== expectedCount) {
+      if (items.length !== repetitions) {
         this.killHost();
         throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${items.length}`
+          `Runner "${this.name}" returned ${items.length} results, expected ${repetitions}`
         );
       }
 

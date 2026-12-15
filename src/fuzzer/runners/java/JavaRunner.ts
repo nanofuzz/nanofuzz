@@ -173,7 +173,7 @@ export class JavaRunner extends AbstractRunner {
       const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},
@@ -280,7 +280,6 @@ export class JavaRunner extends AbstractRunner {
           ? hostPayload.seq
           : thisSeq;
 
-      const expectedCount = repetitions ?? 1;
       const results: RunnerResultItem[] = hostPayload.results.map(
         (item, idx) => {
           if (!isRunnerResultItem(item)) {
@@ -307,10 +306,10 @@ export class JavaRunner extends AbstractRunner {
           };
         }
       );
-      if (results.length !== expectedCount) {
+      if (results.length !== repetitions) {
         this.killHost();
         throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
         );
       }
 
@@ -515,6 +514,12 @@ export class JavaRunner extends AbstractRunner {
   } // fn: onRunEnd
 } // class: JavaRunner
 
+/**
+ * Type guard verifying whether an unknown value is a record of Jacoco class coverage data.
+ *
+ * @param val Candidate value to inspect
+ * @returns True if `val` is a non-null object
+ */
 function isJacocoCoverageRecord(
   val: unknown
 ): val is Record<string, JacocoClassCoverage> {

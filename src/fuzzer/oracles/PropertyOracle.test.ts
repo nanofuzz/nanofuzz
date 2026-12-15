@@ -172,9 +172,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
 
   it("handle runner semantic failure", async () => {
     const mockRunnerViolation = new MockPropRunner("violationVal", async () => {
-      throw new Error(
-        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
-      );
+      throw new Error('Runner "violationVal" returned 0 results, expected 1');
     });
 
     const oracle = new PropertyOracle([mockRunnerViolation]);
@@ -188,7 +186,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(err instanceof Error).toBeTrue();
     if (err instanceof Error) {
       expect(err.message).toContain(
-        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
+        'Runner "violationVal" returned 0 results, expected 1'
       );
     }
   });
@@ -202,7 +200,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
             tag: "error",
             name: "Error",
             message:
-              'Runner "violationResultVal" IPC contract violation: requested 1 repetition(s) but host returned 0',
+              'Runner "violationResultVal" returned 0 results, expected 1',
           },
         ],
         seq: 0,
@@ -221,7 +219,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(err instanceof Error).toBeTrue();
     if (err instanceof Error) {
       expect(err.name).toBe("Error");
-      expect(err.message).toContain("IPC contract violation");
+      expect(err.message).toContain("returned 0 results, expected 1");
     }
   });
 

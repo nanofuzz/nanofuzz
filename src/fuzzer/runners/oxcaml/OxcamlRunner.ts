@@ -114,7 +114,7 @@ export class OxcamlRunner extends AbstractRunner {
       const input: RunnerInput = {
         seq: thisSeq,
         args: inputs,
-        repetitions: repetitions ?? 1,
+        repetitions,
         timeout: timeout ?? 0,
         validators: validators ?? [],
         env: env ?? {},
@@ -144,52 +144,54 @@ export class OxcamlRunner extends AbstractRunner {
         );
       }
 
-      const rawSeq = "seq" in hostPayload && typeof hostPayload.seq === "number"
-        ? hostPayload.seq
-        : thisSeq;
-      const expectedCount = repetitions ?? 1;
+      const rawSeq =
+        "seq" in hostPayload && typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
       const retDef = this._env?.function?.getReturnArg();
-      const results: RunnerResultItem[] = hostPayload.results.map((rawItem, idx) => {
-        if (!isRunnerResultItem(rawItem)) {
-          let resultData: string;
-          try {
-            resultData = JSON.stringify(rawItem);
-          } catch {
-            resultData = String(rawItem);
+      const results: RunnerResultItem[] = hostPayload.results.map(
+        (rawItem, idx) => {
+          if (!isRunnerResultItem(rawItem)) {
+            let resultData: string;
+            try {
+              resultData = JSON.stringify(rawItem);
+            } catch {
+              resultData = String(rawItem);
+            }
+            return {
+              tag: "error",
+              name: "RunnerError",
+              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+              source: "host",
+            };
+          }
+          const validators = rawItem.validators
+            ? normalizeValidatorsMap(rawItem.validators)
+            : undefined;
+          if (rawItem.tag === "value") {
+            const transformedVal =
+              retDef && rawItem.value !== undefined
+                ? transformHostResult(rawItem.value, retDef)
+                : rawItem.value;
+            return {
+              tag: "value",
+              value: transformedVal,
+              coverageData: rawItem.coverageData,
+              coverageArcs: rawItem.coverageArcs,
+              ...(validators ? { validators } : {}),
+            };
           }
           return {
-            tag: "error",
-            name: "RunnerError",
-            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-            source: "host",
-          };
-        }
-        const validators = rawItem.validators
-          ? normalizeValidatorsMap(rawItem.validators)
-          : undefined;
-        if (rawItem.tag === "value") {
-          const transformedVal =
-            retDef && rawItem.value !== undefined
-              ? transformHostResult(rawItem.value, retDef)
-              : rawItem.value;
-          return {
-            tag: "value",
-            value: transformedVal,
-            coverageData: rawItem.coverageData,
-            coverageArcs: rawItem.coverageArcs,
+            ...rawItem,
             ...(validators ? { validators } : {}),
           };
         }
-        return {
-          ...rawItem,
-          ...(validators ? { validators } : {}),
-        };
-      });
+      );
 
-      if (results.length !== expectedCount) {
+      if (results.length !== repetitions) {
         this.killHost();
         throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
+          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
         );
       }
 

@@ -660,7 +660,7 @@ module.exports = { target, buggyValidator, hangingValidator };
       expect(resEmpty.results[0].tag).toBe("error");
       if (resEmpty.results[0].tag === "error") {
         expect(resEmpty.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+          'Runner "f" returned 0 results, expected 1'
         );
       }
 
@@ -674,7 +674,7 @@ module.exports = { target, buggyValidator, hangingValidator };
       expect(resUndefined.results[0].tag).toBe("error");
       if (resUndefined.results[0].tag === "error") {
         expect(resUndefined.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+          'Runner "f" returned 0 results, expected 1'
         );
       }
 
@@ -696,7 +696,7 @@ module.exports = { target, buggyValidator, hangingValidator };
       expect(resMismatched.results[0].tag).toBe("error");
       if (resMismatched.results[0].tag === "error") {
         expect(resMismatched.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 4 repetition(s) but host returned 2'
+          'Runner "f" returned 2 results, expected 4'
         );
       }
 
