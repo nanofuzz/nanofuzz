@@ -679,4 +679,78 @@ def crashingVal(r: FuzzTestResult) -> bool {
 
     await runner.onRunEnd();
   });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockVirgilHostPayload extends VirgilHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableVirgilRunner extends VirgilRunner {
+      public setMockHost(host: VirgilHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableVirgilRunner("dummy.v3", "compute");
+
+    // host returns empty results []
+    const mockHost1 = new MockVirgilHostPayload({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "compute" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockVirgilHostPayload({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "compute" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockVirgilHostPayload({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "compute" returned 2 results, expected 4'
+      );
+    }
+  });
 });

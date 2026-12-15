@@ -150,44 +150,46 @@ export class PythonRunner extends AbstractRunner {
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload = JSONN.unpack<unknown>(rawResBuf);
 
-      let items: RunnerResultItem[] = [];
-      let hostSeq = thisSeq;
-      if (hostPayload && typeof hostPayload === "object") {
-        if ("seq" in hostPayload && typeof hostPayload.seq === "number") {
-          hostSeq = hostPayload.seq;
-        }
-        if ("results" in hostPayload) {
-          if (!Array.isArray(hostPayload.results)) {
-            this.killHost();
-            throw new Error(
-              `Runner "${this.name}" did not return valid results array`
-            );
-          }
-          items = hostPayload.results.map((item, idx) => {
-            if (!isRunnerResultItem(item)) {
-              let resultData: string;
-              try {
-                resultData = JSON.stringify(item);
-              } catch {
-                resultData = String(item);
-              }
-              return {
-                tag: "error",
-                name: "RunnerError",
-                message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-                source: "host",
-              };
-            }
-            if (item.validators) {
-              return {
-                ...item,
-                validators: normalizeValidatorsMap(item.validators),
-              };
-            }
-            return item;
-          });
-        }
+      if (
+        typeof hostPayload !== "object" ||
+        hostPayload === null ||
+        !("results" in hostPayload) ||
+        !Array.isArray(hostPayload.results)
+      ) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" did not return valid results array`
+        );
       }
+
+      const hostSeq =
+        "seq" in hostPayload && typeof hostPayload.seq === "number"
+          ? hostPayload.seq
+          : thisSeq;
+
+      const items: RunnerResultItem[] = hostPayload.results.map((item, idx) => {
+        if (!isRunnerResultItem(item)) {
+          let resultData: string;
+          try {
+            resultData = JSON.stringify(item);
+          } catch {
+            resultData = String(item);
+          }
+          return {
+            tag: "error",
+            name: "RunnerError",
+            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
+            source: "host",
+          };
+        }
+        if (item.validators) {
+          return {
+            ...item,
+            validators: normalizeValidatorsMap(item.validators),
+          };
+        }
+        return item;
+      });
 
       if (items.length !== repetitions) {
         this.killHost();

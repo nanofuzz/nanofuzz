@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { OxcamlRunner } from "./OxcamlRunner";
+import { OxcamlHost } from "./OxcamlHost";
 import { RunnerFactory } from "../RunnerFactory";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import { ArgDef } from "../../analysis/ArgDef";
@@ -10,6 +11,7 @@ import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
+import * as JSONN from "../../../Jsonn";
 
 describe("fuzzer/runners/oxcaml/OxcamlRunner: ", () => {
   let tempDir: string;
@@ -1233,6 +1235,80 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     }
 
     await runner.onRunEnd();
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockOxcamlHost extends OxcamlHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableOxcamlRunner extends OxcamlRunner {
+      public setMockHost(host: OxcamlHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableOxcamlRunner("dummy.ml", "double_fn");
+
+    // host returns empty results []
+    const mockHost1 = new MockOxcamlHost({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "double_fn" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockOxcamlHost({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "double_fn" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockOxcamlHost({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "double_fn" returned 2 results, expected 4'
+      );
+    }
   });
 });
 

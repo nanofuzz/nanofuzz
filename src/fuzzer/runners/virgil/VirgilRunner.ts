@@ -228,7 +228,7 @@ export class VirgilRunner extends AbstractRunner {
         }
       }
 
-      let results: RunnerResultItem[] = rawResults.map((item, idx) => {
+      const results: RunnerResultItem[] = rawResults.map((item, idx) => {
         if (!isRunnerResultItem(item)) {
           let resultData: string;
           try {
@@ -254,14 +254,11 @@ export class VirgilRunner extends AbstractRunner {
         };
       });
 
-      if (results.length === 0) {
-        results = [
-          {
-            tag: "error",
-            name: "UnknownVirgilRunnerError",
-            message: "Invalid response from host",
-          },
-        ];
+      if (results.length !== repetitions) {
+        this.killHost();
+        throw new Error(
+          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
+        );
       }
 
       return {
