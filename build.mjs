@@ -997,29 +997,35 @@ function validateBuildToolchains(skipCheck = false) {
         pythonInterpreter,
         [
           "-c",
-          "import sys, importlib.util\n" +
-            "print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')\n" +
-            "print(bool(importlib.util.find_spec('coverage')))\n" +
-            "print(bool(importlib.util.find_spec('msgpack')))",
+          "import sys, importlib.util, json\n" +
+            "print(json.dumps({\n" +
+            "  'version': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',\n" +
+            "  'hasCoverage': bool(importlib.util.find_spec('coverage')),\n" +
+            "  'hasMsgpack': bool(importlib.util.find_spec('msgpack'))\n" +
+            "}))",
         ],
         { encoding: "utf8", stdio: "pipe" }
       );
-      if (res.status === 0) {
-        const [pyVer, hasCov, hasMsg] = res.stdout.trim().split("\n");
-        if (!isVersionGte(pyVer, "3.13.0")) {
+      if (res.status === 0 && res.stdout) {
+        const info = JSON.parse(res.stdout);
+        if (!isVersionGte(info.version, "3.13.0")) {
           errors.push(
-            `  - Python: found v${pyVer}, but >= 3.13.0 is required (see CONTRIBUTING.md)`
+            `  - Python: found v${info.version}, but >= 3.13.0 is required (see CONTRIBUTING.md)`
           );
         }
-        if (hasCov !== "True" || hasMsg !== "True") {
+        if (!info.hasCoverage || !info.hasMsgpack) {
           const missing = [
-            hasCov !== "True" && "coverage",
-            hasMsg !== "True" && "msgpack",
+            !info.hasCoverage && "coverage",
+            !info.hasMsgpack && "msgpack",
           ].filter(Boolean);
           errors.push(
             `  - Python packages missing from ${pythonInterpreter}: ${missing.join(", ")}`
           );
         }
+      } else {
+        errors.push(
+          `  - Python: failed to check version on ${pythonInterpreter}`
+        );
       }
     } catch {
       errors.push(
