@@ -11,6 +11,22 @@ import pkg from "./package.json" with { type: "json" };
 // NaNofuzz version
 const version = JSON.stringify(pkg.version);
 
+// Validate required build toolchains upfront
+const noToolchainCheck =
+  process.argv.includes("--no-toolchain-check") ||
+  process.env.NANOFUZZ_NO_TOOLCHAIN_CHECK === "1";
+
+const toolchainReport = validateBuildToolchains(noToolchainCheck);
+const {
+  cargoBin,
+  rustcBin,
+  duneBin,
+  mvnBin,
+  goBin,
+  virgilBin,
+  pythonInterpreter,
+} = toolchainReport;
+
 // Clear the build folder
 fs.rmSync("./build", { recursive: true, force: true });
 
@@ -101,104 +117,37 @@ if (fs.existsSync(tsRuntimeDir)) {
 // Build and copy Rust runtime crate (nanofuzz-runtime)
 const rustRuntimeDir = path.resolve("./packages/runtime/rust");
 if (fs.existsSync(rustRuntimeDir)) {
-  const rustTargetDeps = path.join(rustRuntimeDir, "target", "debug", "deps");
+  const rustTargetDir = path.join(rustRuntimeDir, "target");
+  const rustTargetDeps = path.join(rustTargetDir, "debug", "deps");
 
-  const findRlib = () => {
-    if (!fs.existsSync(rustTargetDeps)) return undefined;
-    const files = fs.readdirSync(rustTargetDeps);
-    const rlibs = files
-      .filter((f) => f.startsWith("libnanofuzz_runtime") && f.endsWith(".rlib"))
-      .sort((a, b) => {
-        const aTime = fs.statSync(path.join(rustTargetDeps, a)).mtimeMs;
-        const bTime = fs.statSync(path.join(rustTargetDeps, b)).mtimeMs;
-        return bTime - aTime;
-      });
-    return rlibs.length > 0 ? path.join(rustTargetDeps, rlibs[0]) : undefined;
-  };
-
-  const getRustcVer = (cargoBin) => {
-    try {
-      const rustcBin = path.join(
-        path.dirname(cargoBin),
-        process.platform === "win32" ? "rustc.exe" : "rustc"
-      );
-      const res = ChildProcess.spawnSync(rustcBin, ["--version"], {
-        encoding: "utf8",
-        stdio: "pipe",
-      });
-      return res.status === 0 && res.stdout ? res.stdout.trim() : undefined;
-    } catch {
-      return undefined;
+  ChildProcess.execFileSync(
+    cargoBin,
+    ["build", "--target-dir", rustTargetDir],
+    {
+      cwd: rustRuntimeDir,
+      env: {
+        ...process.env,
+        __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: "1",
+      },
+      stdio: "inherit",
     }
-  };
+  );
 
-  const isRustRuntimeStale = (rlibPath, currentRustcVer) => {
-    if (!rlibPath || !fs.existsSync(rlibPath)) return true;
-    const stampFile = path.join(
-      rustRuntimeDir,
-      "target",
-      ".nanofuzz_rustc_stamp"
+  const res = ChildProcess.spawnSync(rustcBin, ["--version"], {
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  if (res.status !== 0 || !res.stdout) {
+    throw new Error(
+      `Failed to determine rustc version from ${rustcBin}: ${res.stderr || "unknown error"}`
     );
-    if (!fs.existsSync(stampFile)) return true;
-    if (
-      currentRustcVer &&
-      fs.readFileSync(stampFile, "utf8").trim() !== currentRustcVer
-    ) {
-      return true;
-    }
-    const rlibMtime = fs.statSync(rlibPath).mtimeMs;
-    const cargoToml = path.join(rustRuntimeDir, "Cargo.toml");
-    if (
-      fs.existsSync(cargoToml) &&
-      fs.statSync(cargoToml).mtimeMs > rlibMtime
-    ) {
-      return true;
-    }
-    const srcDir = path.join(rustRuntimeDir, "src");
-    if (fs.existsSync(srcDir)) {
-      const checkMtime = (dir) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            if (checkMtime(full)) return true;
-          } else if (fs.statSync(full).mtimeMs > rlibMtime) {
-            return true;
-          }
-        }
-        return false;
-      };
-      return checkMtime(srcDir);
-    }
-    return false;
-  };
-
-  const cargoBin = resolveCargo();
-  const currentRustcVer = cargoBin ? getRustcVer(cargoBin) : undefined;
-  let rustRlib = findRlib();
-
-  if (!rustRlib || isRustRuntimeStale(rustRlib, currentRustcVer)) {
-    if (cargoBin) {
-      ChildProcess.execFileSync(cargoBin, ["build"], {
-        cwd: rustRuntimeDir,
-        stdio: "inherit",
-      });
-
-      if (currentRustcVer) {
-        const targetDir = path.join(rustRuntimeDir, "target");
-        fs.mkdirSync(targetDir, { recursive: true });
-        fs.writeFileSync(
-          path.join(targetDir, ".nanofuzz_rustc_stamp"),
-          currentRustcVer,
-          "utf8"
-        );
-      }
-      rustRlib = findRlib();
-    } else {
-      console.warn(
-        "WARNING: Cargo not found. Rust runtime crate was not prebuilt (see ./CONTRIBUTING.md)"
-      );
-    }
   }
+  fs.mkdirSync(rustTargetDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(rustTargetDir, ".nanofuzz_rustc_stamp"),
+    res.stdout.trim(),
+    "utf8"
+  );
 
   const destRustRuntime = path.resolve("./build/extension/nanofuzz-runtime");
   fs.mkdirSync(destRustRuntime, { recursive: true });
@@ -212,17 +161,17 @@ if (fs.existsSync(rustRuntimeDir)) {
     fs.mkdirSync(destDeps, { recursive: true });
     for (const f of fs.readdirSync(rustTargetDeps)) {
       if (
-        f.startsWith("libnanofuzz_runtime") &&
-        (f.endsWith(".rlib") || f.endsWith(".rmeta") || f.endsWith(".d"))
+        f.endsWith(".rlib") ||
+        f.endsWith(".rmeta") ||
+        f.endsWith(".d") ||
+        f.endsWith(".so") ||
+        f.endsWith(".dylib") ||
+        f.endsWith(".dll")
       ) {
         fs.copyFileSync(path.join(rustTargetDeps, f), path.join(destDeps, f));
       }
     }
-    const stampFile = path.join(
-      rustRuntimeDir,
-      "target",
-      ".nanofuzz_rustc_stamp"
-    );
+    const stampFile = path.join(rustTargetDir, ".nanofuzz_rustc_stamp");
     if (fs.existsSync(stampFile)) {
       fs.copyFileSync(
         stampFile,
@@ -236,25 +185,17 @@ if (fs.existsSync(rustRuntimeDir)) {
 // Build and copy OCaml runtime library (nanofuzz_runtime)
 const oxRuntimeDir = path.resolve("./packages/runtime/oxcaml");
 if (fs.existsSync(oxRuntimeDir)) {
-  const duneBin = resolveDune();
-  if (duneBin) {
-    try {
-      const duneDir = path.dirname(duneBin);
-      const pathEnvKey =
-        Object.keys(process.env).find((k) => k.toLowerCase() === "path") ||
-        "PATH";
-      ChildProcess.execFileSync(duneBin, ["build"], {
-        cwd: oxRuntimeDir,
-        env: {
-          ...process.env,
-          [pathEnvKey]: `${duneDir}${path.delimiter}${process.env[pathEnvKey] || ""}`,
-        },
-        stdio: "inherit",
-      });
-    } catch {
-      console.warn("WARNING: dune build failed for nanofuzz_runtime");
-    }
-  }
+  const duneDir = path.dirname(duneBin);
+  const pathEnvKey =
+    Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "PATH";
+  ChildProcess.execFileSync(duneBin, ["build"], {
+    cwd: oxRuntimeDir,
+    env: {
+      ...process.env,
+      [pathEnvKey]: `${duneDir}${path.delimiter}${process.env[pathEnvKey] || ""}`,
+    },
+    stdio: "inherit",
+  });
 
   const destOxRuntime = path.resolve(
     "./build/extension/nanofuzz_runtime_oxcaml"
@@ -402,23 +343,8 @@ if (fs.existsSync(virgilTreeSitterDir)) {
 }
 
 // Copy Python imports
-let interpreter = "python";
-if (!fs.existsSync(path.resolve(path.join(".", ".venv")))) {
-  interpreter = "python";
-  console.warn(
-    `WARNING: Did not find Python virtual environment in ./.venv (see ./CONTRIBUTING.md)`
-  );
-} else {
-  const venvBin = path.resolve(
-    path.join(".", ".venv", process.platform === "win32" ? "Scripts" : "bin")
-  );
-  interpreter = path.resolve(path.join(venvBin, "python3"));
-  if (!fs.existsSync(interpreter)) {
-    interpreter = path.resolve(path.join(venvBin, "python"));
-  }
-}
 [{ name: "coverage" }, { name: "msgpack" }].forEach((pkg) => {
-  const libdir = resolvePythonModule(pkg.name, interpreter);
+  const libdir = resolvePythonModule(pkg.name, pythonInterpreter);
   if (libdir === undefined) {
     throw new Error(
       `Could not find Python package ${pkg.name}. Is it installed? (see ./CONTRIBUTING.md)`
@@ -822,3 +748,393 @@ function resolveMaven() {
   }
   return undefined;
 } // fn: resolveMaven
+
+/**
+ * Resolves the rustc executable location from cargo path or PATH.
+ *
+ * @param cargoPath Path to cargo
+ * @returns Path to rustc or undefined if not found
+ */
+function resolveRustc(cargoPath) {
+  const rustcBinName = process.platform === "win32" ? "rustc.exe" : "rustc";
+  const candidates = [];
+  if (cargoPath) {
+    candidates.push(path.join(path.dirname(cargoPath), rustcBinName));
+  }
+  candidates.push(rustcBinName);
+  for (const candidate of candidates) {
+    try {
+      const res = ChildProcess.spawnSync(candidate, ["--version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (res.status === 0) {
+        return candidate;
+      }
+    } catch {
+      // not found or not executable
+    }
+  }
+  return undefined;
+} // fn: resolveRustc
+
+/**
+ * Resolves the go executable location.
+ *
+ * @returns Path to go or undefined if not found
+ */
+function resolveGo() {
+  const goBinName = process.platform === "win32" ? "go.exe" : "go";
+  const candidates = [goBinName];
+  if (process.env.GOROOT) {
+    candidates.unshift(path.join(process.env.GOROOT, "bin", goBinName));
+  }
+  for (const candidate of candidates) {
+    try {
+      const res = ChildProcess.spawnSync(candidate, ["version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (res.status === 0) {
+        return candidate;
+      }
+    } catch {
+      // not found or not executable
+    }
+  }
+  return undefined;
+} // fn: resolveGo
+
+/**
+ * Resolves the Virgil compiler (v3c or v3c-host) executable location.
+ *
+ * @returns Path to v3c or undefined if not found
+ */
+function resolveVirgil() {
+  const candidates = [];
+  if (process.env.VIRGIL_LOC) {
+    candidates.push(path.join(process.env.VIRGIL_LOC, "bin", "v3c-host"));
+    candidates.push(path.join(process.env.VIRGIL_LOC, "bin", "v3c"));
+  }
+  const home = os.homedir();
+  if (home) {
+    candidates.push(path.join(home, ".virgil", "bin", "v3c-host"));
+    candidates.push(path.join(home, ".virgil", "bin", "v3c"));
+  }
+  candidates.push(
+    "/usr/local/virgil/bin/v3c-host",
+    "/usr/local/virgil/bin/v3c"
+  );
+  candidates.push("v3c-host", "v3c");
+  for (const candidate of candidates) {
+    try {
+      const res = ChildProcess.spawnSync(candidate, ["-version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (res.status === 0) {
+        return candidate;
+      }
+    } catch {
+      // not found or not executable
+    }
+  }
+  return undefined;
+} // fn: resolveVirgil
+
+/**
+ * Resolves a Python interpreter that has the required dependencies (coverage, msgpack).
+ *
+ * @returns Path to python interpreter or undefined if not found
+ */
+function resolvePythonInterpreter() {
+  const venvDir = path.resolve("./.venv");
+  const venvBin = path.join(
+    venvDir,
+    process.platform === "win32" ? "Scripts" : "bin"
+  );
+  const candidates = [
+    path.join(venvBin, process.platform === "win32" ? "python.exe" : "python3"),
+    path.join(venvBin, process.platform === "win32" ? "python.exe" : "python"),
+    process.platform === "win32" ? "python.exe" : "python3",
+    "python",
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const res = ChildProcess.spawnSync(
+        candidate,
+        ["-c", "import coverage, msgpack; print('ok')"],
+        {
+          encoding: "utf8",
+          stdio: "pipe",
+        }
+      );
+      if (res.status === 0 && res.stdout.trim() === "ok") {
+        return candidate;
+      }
+    } catch {
+      // not found or not executable
+    }
+  }
+  return undefined;
+} // fn: resolvePythonInterpreter
+
+/**
+ * Parses semantic version numbers from a string.
+ *
+ * @param str Version string
+ * @returns [major, minor, patch] or null
+ */
+function parseSemver(str) {
+  if (!str) return null;
+  const match = str.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!match) return null;
+  return [
+    parseInt(match[1], 10),
+    parseInt(match[2], 10),
+    parseInt(match[3] || "0", 10),
+  ];
+} // fn: parseSemver
+
+/**
+ * Compares two semantic version strings.
+ *
+ * @param actual Actual version string
+ * @param required Required version string
+ * @returns true if actual >= required
+ */
+function isVersionGte(actual, required) {
+  const a = parseSemver(actual);
+  const r = parseSemver(required);
+  if (!a || !r) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] > r[i]) return true;
+    if (a[i] < r[i]) return false;
+  }
+  return true;
+} // fn: isVersionGte
+
+/**
+ * Validates all required build toolchains and their minimum versions upfront.
+ *
+ * @param skipCheck Whether to bypass validation
+ * @returns Map of resolved tool paths
+ */
+function validateBuildToolchains(skipCheck = false) {
+  const cargoBin = resolveCargo();
+  const rustcBin = resolveRustc(cargoBin);
+  const duneBin = resolveDune();
+  const mvnBin = resolveMaven();
+  const goBin = resolveGo();
+  const virgilBin = resolveVirgil();
+  const pythonInterpreter = resolvePythonInterpreter();
+
+  if (skipCheck) {
+    console.warn(
+      "WARNING: Skipping toolchain validation (--no-toolchain-check).\n" +
+        "Build or tests may fail if required compilers are missing or outdated.\n"
+    );
+    return {
+      cargoBin: cargoBin || "cargo",
+      rustcBin: rustcBin || "rustc",
+      duneBin: duneBin || "dune",
+      mvnBin: mvnBin || "mvn",
+      goBin: goBin || "go",
+      virgilBin: virgilBin || "v3c",
+      pythonInterpreter: pythonInterpreter || "python3",
+    };
+  }
+
+  const errors = [];
+
+  // Node.js (>= 24.0.0)
+  const nodeVer = process.versions.node;
+  if (!isVersionGte(nodeVer, "24.0.0")) {
+    errors.push(
+      `  - Node.js: found v${nodeVer}, but >= 24.0.0 is required (see package.json)`
+    );
+  }
+
+  // Cargo & Rustc (>= 1.80.0)
+  if (!cargoBin) {
+    errors.push(
+      "  - Cargo: not found on PATH or in CARGO_HOME (required: cargo >= 1.80)"
+    );
+  }
+  if (!rustcBin) {
+    errors.push(
+      "  - Rust compiler (rustc): not found (required: rustc >= 1.80)"
+    );
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(rustcBin, ["--version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      const match =
+        res.status === 0 ? res.stdout.match(/rustc (\d+\.\d+\.\d+)/) : null;
+      const ver = match ? match[1] : null;
+      if (!ver || !isVersionGte(ver, "1.80.0")) {
+        errors.push(
+          `  - Rust compiler (rustc): found ${ver ? "v" + ver : "unknown"}, but >= 1.80.0 is required`
+        );
+      }
+    } catch {
+      errors.push("  - Rust compiler (rustc): failed to execute --version");
+    }
+  }
+
+  // Python (>= 3.13.0 with coverage and msgpack)
+  if (!pythonInterpreter) {
+    errors.push(
+      "  - Python: no Python 3.13+ interpreter found with 'coverage' and 'msgpack' packages installed.\n" +
+        "    Please configure .venv with requirements.txt (e.g. 'python3 -m venv .venv && .venv/bin/pip install -r requirements.txt')"
+    );
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(
+        pythonInterpreter,
+        [
+          "-c",
+          "import sys, importlib.util, json\n" +
+            "print(json.dumps({\n" +
+            "  'version': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',\n" +
+            "  'hasCoverage': bool(importlib.util.find_spec('coverage')),\n" +
+            "  'hasMsgpack': bool(importlib.util.find_spec('msgpack'))\n" +
+            "}))",
+        ],
+        { encoding: "utf8", stdio: "pipe" }
+      );
+      if (res.status === 0 && res.stdout) {
+        const info = JSON.parse(res.stdout);
+        if (!isVersionGte(info.version, "3.13.0")) {
+          errors.push(
+            `  - Python: found v${info.version}, but >= 3.13.0 is required (see CONTRIBUTING.md)`
+          );
+        }
+        if (!info.hasCoverage || !info.hasMsgpack) {
+          const missing = [
+            !info.hasCoverage && "coverage",
+            !info.hasMsgpack && "msgpack",
+          ].filter(Boolean);
+          errors.push(
+            `  - Python packages missing from ${pythonInterpreter}: ${missing.join(", ")}`
+          );
+        }
+      } else {
+        errors.push(
+          `  - Python: failed to check version on ${pythonInterpreter}`
+        );
+      }
+    } catch {
+      errors.push(
+        `  - Python: failed to check version on ${pythonInterpreter}`
+      );
+    }
+  }
+
+  // Maven (>= 3.8.0)
+  if (!mvnBin) {
+    errors.push(
+      "  - Maven (mvn): not found on PATH, M2_HOME, or MAVEN_HOME (required: mvn >= 3.8.0)"
+    );
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(mvnBin, ["--version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+        shell: process.platform === "win32",
+      });
+      const match =
+        res.status === 0
+          ? res.stdout.match(/Apache Maven (\d+\.\d+\.\d+)/)
+          : null;
+      const ver = match ? match[1] : null;
+      if (!ver || !isVersionGte(ver, "3.8.0")) {
+        errors.push(
+          `  - Maven (mvn): found ${ver ? "v" + ver : "unknown"}, but >= 3.8.0 is required`
+        );
+      }
+    } catch {
+      errors.push("  - Maven (mvn): failed to execute --version");
+    }
+  }
+
+  // Go (>= 1.22.0)
+  if (!goBin) {
+    errors.push("  - Go: not found on PATH or GOROOT (required: go >= 1.22.0)");
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(goBin, ["version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      const match =
+        res.status === 0
+          ? res.stdout.match(/go version go(\d+\.\d+(?:\.\d+)?)/)
+          : null;
+      const ver = match ? match[1] : null;
+      if (!ver || !isVersionGte(ver, "1.22.0")) {
+        errors.push(
+          `  - Go: found ${ver ? "v" + ver : "unknown"}, but >= 1.22.0 is required`
+        );
+      }
+    } catch {
+      errors.push("  - Go: failed to execute version");
+    }
+  }
+
+  // Dune (>= 2.8.0)
+  if (!duneBin) {
+    errors.push(
+      "  - Dune: not found on PATH or in OPAM switch (see CONTRIBUTING.md)"
+    );
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(duneBin, ["--version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      const ver = res.status === 0 ? res.stdout.trim() : null;
+      if (!ver || !isVersionGte(ver, "2.8.0")) {
+        errors.push(
+          `  - Dune: found ${ver ? "v" + ver : "unknown"}, but >= 2.8.0 is required`
+        );
+      }
+    } catch {
+      errors.push("  - Dune: failed to execute --version");
+    }
+  }
+
+  // Virgil (v3c or v3c-host on !win32)
+  if (process.platform !== "win32") {
+    if (!virgilBin) {
+      errors.push(
+        "  - Virgil compiler (v3c): not found on PATH, VIRGIL_LOC, or ~/.virgil/bin (see CONTRIBUTING.md)"
+      );
+    }
+  }
+
+  if (errors.length > 0) {
+    console.error(
+      "\n================================================================================" +
+        "\nERROR: Required build toolchains are missing or outdated:\n" +
+        errors.join("\n") +
+        "\n\nFor installation instructions, see ./CONTRIBUTING.md." +
+        "\nTo bypass this check at your own risk, run with: --no-toolchain-check" +
+        "\n================================================================================\n"
+    );
+    process.exit(1);
+  }
+
+  return {
+    cargoBin,
+    rustcBin,
+    duneBin,
+    mvnBin,
+    goBin,
+    virgilBin,
+    pythonInterpreter,
+  };
+} // fn: validateBuildToolchains

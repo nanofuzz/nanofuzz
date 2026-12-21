@@ -3,7 +3,9 @@
 {
   "name": "NaNofuzz Dev Container (Node.js, Typescript, Python, Rust, Java, OxCaml, Go, Virgil)",
   // Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:24-bookworm",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
 
   // Features to add to the dev container. More info: https://containers.dev/features.
   "features": {
@@ -14,7 +16,7 @@
       "version": "3.13"
     },
     "ghcr.io/devcontainers/features/rust:1": {
-      "version": "latest"
+      "version": "1.100.1"
     },
     "ghcr.io/devcontainers/features/go:1": {
       "version": "1.22"
@@ -39,11 +41,9 @@
   },
 
   // Use 'postCreateCommand' to run commands after the container is created.
-  "postCreateCommand": "bash .devcontainer/setup.sh"
+  "postCreateCommand": "bash .devcontainer/setup.sh",
 
   // Configure tool-specific properties.
   // "customizations": {},
-
-  // Uncomment to connect as root instead. More info: https://aka.ms/dev-containers-non-root.
-  // "remoteUser": "root"
+  "remoteUser": "node"
 }
