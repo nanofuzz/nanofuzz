@@ -718,12 +718,36 @@ export class OxcamlProgram extends AbstractProgram {
         ? mliExports.has(name)
         : !name.startsWith("_");
 
+      // Locate the preceding 'and' keyword if this is a mutually recursive binding
+      let andNode: Parser.SyntaxNode | undefined;
+      let prevNode: Parser.SyntaxNode | null = bindingNode.previousSibling;
+      while (prevNode && prevNode.type !== "let_binding") {
+        if (prevNode.type === "and") {
+          andNode = prevNode;
+          break;
+        }
+        prevNode = prevNode.previousSibling;
+      }
+
+      const startOffset = andNode ? andNode.startIndex : itemNode.startIndex;
+      const isOnlyBinding = !itemNode.children.some(
+        (c) => c.type === "let_binding" && c.id !== bindingNode.id
+      );
+      const endOffset = isOnlyBinding
+        ? itemNode.endIndex
+        : bindingNode.endIndex;
+      const src = this._src.slice(startOffset, endOffset);
+
       try {
         const fnRef = this._getFunctionFromNode(
           itemNode,
           bindingNode,
           nameNode,
-          isExported
+          isExported,
+          startOffset,
+          endOffset,
+          src,
+          andNode
         );
         if (fnRef) {
           supported[fnRef.name] = fnRef;
@@ -736,10 +760,10 @@ export class OxcamlProgram extends AbstractProgram {
           function: {
             module: this._filename,
             name,
-            src: itemNode.text,
+            src,
             lang: OxcamlProgram.lang,
-            startOffset: itemNode.startIndex,
-            endOffset: itemNode.endIndex,
+            startOffset,
+            endOffset,
             isExported,
             isVoid: false,
             args: [],
@@ -823,7 +847,8 @@ export class OxcamlProgram extends AbstractProgram {
     const fnRef = this._functions.supported[fnName] ?? unsuppFn;
     if (!fnRef || !fnRef.src) return callees;
 
-    const tree = Parser.parse("oxcaml", fnRef.src);
+    const parseSrc = fnRef.src.replace(/^\s*and(\b|(?=\[))/, "let");
+    const tree = Parser.parse("oxcaml", parseSrc);
     if (!tree) {
       throw new Error(
         `Tree-sitter failed to parse OCaml function "${fnName}" in module "${this._filename}"`
@@ -848,6 +873,7 @@ export class OxcamlProgram extends AbstractProgram {
         callees.add(cap.node.text);
       }
     }
+    callees.delete("and");
 
     return callees;
   } // fn: _findCallees
@@ -859,13 +885,21 @@ export class OxcamlProgram extends AbstractProgram {
    * @param bindingNode The let_binding node
    * @param nameNode The function identifier node
    * @param isExported True if the function is exposed in the module interface
+   * @param startOffset Starting offset in source file
+   * @param endOffset Ending offset in source file
+   * @param src Function source text
+   * @param andNode Optional 'and' node preceding the binding
    * @returns The constructed FunctionRef
    */
   protected _getFunctionFromNode(
     itemNode: Parser.SyntaxNode,
     bindingNode: Parser.SyntaxNode,
     nameNode: Parser.SyntaxNode,
-    isExported: boolean
+    isExported: boolean,
+    startOffset: number = itemNode.startIndex,
+    endOffset: number = itemNode.endIndex,
+    src: string = itemNode.text,
+    andNode?: Parser.SyntaxNode
   ): FunctionRef {
     // Return type
     const returnTypeNode = bindingNode.childForFieldName("type");
@@ -892,16 +926,31 @@ export class OxcamlProgram extends AbstractProgram {
       }
     }
 
-    const cmt = extractLeadingDocComment(itemNode);
+    const cmt = extractBindingDocComment(itemNode, bindingNode, andNode);
     let putTargets = AbstractProgram.extractPutTargets(cmt);
     if (!putTargets) {
-      for (const child of [...itemNode.children, ...bindingNode.children]) {
-        if (child.type === "item_attribute" || child.type === "attribute") {
-          const extracted = AbstractProgram.extractPutTargets(child.text);
-          if (extracted) {
-            putTargets = extracted;
-            break;
+      const candidateNodes: Parser.SyntaxNode[] = [...bindingNode.children];
+      let p = bindingNode.previousSibling;
+      const boundary = andNode ?? itemNode.children[0];
+      while (p && p !== boundary && p.type !== "let_binding") {
+        if (p.type === "item_attribute" || p.type === "attribute") {
+          candidateNodes.push(p);
+        }
+        p = p.previousSibling;
+      }
+      if (!andNode) {
+        for (const child of itemNode.children) {
+          if (child.type === "let_binding") break;
+          if (child.type === "item_attribute" || child.type === "attribute") {
+            candidateNodes.push(child);
           }
+        }
+      }
+      for (const child of candidateNodes) {
+        const extracted = AbstractProgram.extractPutTargets(child.text);
+        if (extracted) {
+          putTargets = extracted;
+          break;
         }
       }
     }
@@ -909,10 +958,10 @@ export class OxcamlProgram extends AbstractProgram {
     const fnRef: FunctionRef = {
       module: this._filename,
       name: nameNode.text,
-      src: itemNode.text,
+      src,
       lang: OxcamlProgram.lang,
-      startOffset: itemNode.startIndex,
-      endOffset: itemNode.endIndex,
+      startOffset,
+      endOffset,
       isExported,
       isVoid,
       args,
@@ -1521,6 +1570,25 @@ function isOxcamlPrimitiveOrBuiltin(name: string): boolean {
 } // fn: isOxcamlPrimitiveOrBuiltin
 
 /**
+ * Formats doc comments by stripping comment delimiter syntax.
+ *
+ * @param text Raw comment text
+ * @returns Cleaned doc comment string
+ */
+function formatDocComment(text: string): string {
+  let trimmed = text.trim();
+  if (trimmed.startsWith("(**")) {
+    trimmed = trimmed.slice(3);
+  } else if (trimmed.startsWith("(*")) {
+    trimmed = trimmed.slice(2);
+  }
+  if (trimmed.endsWith("*)")) {
+    trimmed = trimmed.slice(0, -2);
+  }
+  return trimmed.trim();
+} // fn: formatDocComment
+
+/**
  * Extracts leading doc comments preceding an OCaml definition node.
  *
  * @param node The AST definition node
@@ -1532,19 +1600,51 @@ function extractLeadingDocComment(node: Parser.SyntaxNode): string | undefined {
     prev = node.previousSibling;
   }
   if (prev && prev.type === "comment") {
-    let text = prev.text.trim();
-    if (text.startsWith("(**")) {
-      text = text.slice(3);
-    } else if (text.startsWith("(*")) {
-      text = text.slice(2);
-    }
-    if (text.endsWith("*)")) {
-      text = text.slice(0, -2);
-    }
-    return text.trim();
+    return formatDocComment(prev.text);
   }
   return undefined;
 } // fn: extractLeadingDocComment
+
+/**
+ * Extracts leading doc comments preceding a let_binding or its introducing 'and' token.
+ *
+ * @param itemNode The parent value_definition AST node
+ * @param bindingNode The let_binding AST node
+ * @param andNode Optional 'and' token node if mutually recursive
+ * @returns Docstring text if present, or undefined
+ */
+function extractBindingDocComment(
+  itemNode: Parser.SyntaxNode,
+  bindingNode: Parser.SyntaxNode,
+  andNode?: Parser.SyntaxNode
+): string | undefined {
+  let prev = bindingNode.previousSibling;
+  while (
+    prev &&
+    prev.type !== "and" &&
+    prev.type !== "let" &&
+    prev.type !== "rec" &&
+    prev.type !== "let_binding"
+  ) {
+    if (prev.type === "comment") {
+      return formatDocComment(prev.text);
+    }
+    prev = prev.previousSibling;
+  }
+
+  if (andNode) {
+    let p: Parser.SyntaxNode | null = andNode.previousSibling;
+    while (p && p.type !== "let_binding") {
+      if (p.type === "comment") {
+        return formatDocComment(p.text);
+      }
+      p = p.previousSibling;
+    }
+    return undefined;
+  }
+
+  return extractLeadingDocComment(itemNode);
+} // fn: extractBindingDocComment
 
 const BUILTIN_OCAML_MODULES = new Set([
   "Stdlib",

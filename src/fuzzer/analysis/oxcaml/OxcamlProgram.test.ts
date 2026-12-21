@@ -283,6 +283,89 @@ let compute (x : int) : int =
     expect(callees.has("string_of_int")).toBeTrue();
   });
 
+  it("parses mutually recursive and multiple let/and bindings with distinct start and end offsets", () => {
+    const src = `let rec is_even (n : int) : bool =
+  if n = 0 then true else is_odd (n - 1)
+and is_odd (n : int) : bool =
+  if n = 0 then false else is_even (n - 1)
+and is_zero (n : int) : bool =
+  n = 0
+`;
+    const program = ProgramFactory.fromSource(() => src, "oxcaml");
+    const isEven = program.functionsExported["is_even"];
+    const isOdd = program.functionsExported["is_odd"];
+    const isZero = program.functionsExported["is_zero"];
+
+    expect(isEven).toBeDefined();
+    expect(isOdd).toBeDefined();
+    expect(isZero).toBeDefined();
+
+    const evenRef = isEven.getRef();
+    const oddRef = isOdd.getRef();
+    const zeroRef = isZero.getRef();
+
+    // is_even starts at 'let' (offset 0)
+    expect(evenRef.startOffset).toBe(0);
+    expect(src.slice(evenRef.startOffset, evenRef.startOffset + 3)).toBe("let");
+    expect(evenRef.src).toContain("let rec is_even");
+    expect(evenRef.src).not.toContain("and is_odd");
+
+    // is_odd starts at 'and' (not 0)
+    expect(oddRef.startOffset).toBeGreaterThan(evenRef.endOffset - 1);
+    expect(src.slice(oddRef.startOffset, oddRef.startOffset + 3)).toBe("and");
+    expect(oddRef.src).toContain("and is_odd");
+    expect(oddRef.src).not.toContain("let rec is_even");
+
+    // is_zero starts at 'and' (not at is_even or is_odd)
+    expect(zeroRef.startOffset).toBeGreaterThan(oddRef.endOffset - 1);
+    expect(src.slice(zeroRef.startOffset, zeroRef.startOffset + 3)).toBe("and");
+    expect(zeroRef.src).toContain("and is_zero");
+
+    // Mutual recursion callees are extracted per-function without false positives
+    const evenCallees = isEven.getCallees();
+    expect(evenCallees.has("is_odd")).toBeTrue();
+    expect(evenCallees.has("is_even")).toBeFalse();
+
+    const oddCallees = isOdd.getCallees();
+    expect(oddCallees.has("is_even")).toBeTrue();
+    expect(oddCallees.has("is_odd")).toBeFalse();
+  });
+
+  it("extracts distinct doc comments for mutually recursive let/and bindings", () => {
+    const src = `(** Checks if number is even *)
+let rec is_even (n : int) : bool =
+  if n = 0 then true else is_odd (n - 1)
+(** Checks if number is odd *)
+and is_odd (n : int) : bool =
+  if n = 0 then false else is_even (n - 1)
+`;
+    const program = ProgramFactory.fromSource(() => src, "oxcaml");
+    const isEven = program.functionsExported["is_even"];
+    const isOdd = program.functionsExported["is_odd"];
+
+    expect(isEven.getCmt()).toBe("Checks if number is even");
+    expect(isOdd.getCmt()).toBe("Checks if number is odd");
+  });
+
+  it("isolates unsupported functions in let/and bindings with correct start offsets", () => {
+    const src = `let rec valid_fn (x : int) : int =
+  x
+and unsupported_fn (cb : int -> int) : int =
+  cb 42
+`;
+    const program = ProgramFactory.fromSource(() => src, "oxcaml");
+    expect(program.functionsExported["valid_fn"]).toBeDefined();
+    expect(program.functionsExported["unsupported_fn"]).toBeUndefined();
+
+    const unsupp = program.functionsNotSupported["unsupported_fn"];
+    expect(unsupp).toBeDefined();
+    expect(unsupp.function).toBeDefined();
+    expect(unsupp.function!.startOffset).toBeGreaterThan(0);
+    expect(
+      src.slice(unsupp.function!.startOffset, unsupp.function!.startOffset + 3)
+    ).toBe("and");
+  });
+
   it("classifies functions with missing type annotations as unsupported", () => {
     const src = `
 let unannotated a b = a + b
@@ -378,9 +461,13 @@ let unsupported_child (cb : int -> int) : int = cb 42
 
       expect(childProg.isRoot()).toBeFalse();
       expect(childProg.functions["valid_child"]).toBeDefined();
-      expect(childProg.functions["valid_child"].getArgDefs()[0].getName()).toBe("x");
+      expect(childProg.functions["valid_child"].getArgDefs()[0].getName()).toBe(
+        "x"
+      );
       expect(childProg.functions["unsupported_child"]).toBeUndefined();
-      expect(childProg.functionsNotSupported["unsupported_child"]).toBeDefined();
+      expect(
+        childProg.functionsNotSupported["unsupported_child"]
+      ).toBeDefined();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
