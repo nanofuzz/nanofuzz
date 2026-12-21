@@ -926,6 +926,314 @@ pub fn hanging_validator(r: &FuzzTestResult) -> ValidatorResult {
     await runner.onRunEnd();
   });
 
+  it("isolates mixed property validators (pass, assert fail, error, timeout) when PUT returns value across 1 and 3 repetitions", async () => {
+    const rsPath = path.join(tempDir, "put_value_matrix.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+use std::time::SystemTime;
+
+pub fn compute_val(x: i32) -> u64 {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    now.wrapping_add(x as u64)
+}
+
+pub fn pass_val(_r: &FuzzTestResult) -> &'static str {
+    "pass"
+}
+
+pub fn assert_fail_val(_r: &FuzzTestResult) -> &'static str {
+    nanofuzz_runtime::assert!(false, "custom assert failure");
+    "pass"
+}
+
+pub fn error_val(_r: &FuzzTestResult) -> &'static str {
+    panic!("validator crashed unexpectedly");
+}
+
+pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
+    loop {}
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["compute_val"];
+    const vPass = program.functionsExported["pass_val"];
+    const vAssert = program.functionsExported["assert_fail_val"];
+    const vError = program.functionsExported["error_val"];
+    const vHang = program.functionsExported["hanging_val"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vAssert.getRef(),
+      vError.getRef(),
+      vHang.getRef(),
+    ]);
+
+    const runner = new RustRunner(rsPath, "compute_val", env);
+    await runner.onRunStart();
+
+    const validatorNames = [
+      "pass_val",
+      "assert_fail_val",
+      "error_val",
+      "hanging_val",
+    ];
+
+    const res1 = await runner.run([10], 150, validatorNames, {}, 1);
+    expect(res1.results.length).toBe(1);
+    expect(res1.results[0].tag).toBe("value");
+    const vals1 = res1.results[0].validators;
+    expect(vals1).toBeDefined();
+    expect(vals1!["pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals1!["assert_fail_val"]).toEqual({
+      tag: "value",
+      value: ["fail", "custom assert failure"],
+    });
+    expect(vals1!["error_val"].tag).toBe("error");
+    if (vals1!["error_val"].tag === "error") {
+      expect(vals1!["error_val"].message).toContain(
+        "validator crashed unexpectedly"
+      );
+    }
+    expect(vals1!["hanging_val"]).toEqual({ tag: "timeout" });
+
+    const res3 = await runner.run([10], 150, validatorNames, {}, 3);
+    expect(res3.results.length).toBe(3);
+    for (let i = 0; i < 3; i++) {
+      expect(res3.results[i].tag).toBe("value");
+      const v = res3.results[i].validators;
+      expect(v).toBeDefined();
+      expect(v!["pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+      expect(v!["assert_fail_val"]).toEqual({
+        tag: "value",
+        value: ["fail", "custom assert failure"],
+      });
+      expect(v!["error_val"].tag).toBe("error");
+      if (v!["error_val"].tag === "error") {
+        expect(v!["error_val"].message).toContain(
+          "validator crashed unexpectedly"
+        );
+      }
+      expect(v!["hanging_val"]).toEqual({ tag: "timeout" });
+    }
+    if (res3.results[0].tag === "value" && res3.results[1].tag === "value") {
+      expect(res3.results[0].value).not.toEqual(res3.results[1].value);
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("isolates mixed property validators (pass, assert fail, error, timeout) when PUT panics across 1 and 3 repetitions", async () => {
+    const rsPath = path.join(tempDir, "put_panic_matrix.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn panicking_put(x: i32) -> i32 {
+    panic!("put panic: invalid value {}", x);
+}
+
+pub fn exn_pass_val(r: &FuzzTestResult) -> &'static str {
+    if r.exception {
+        "pass"
+    } else {
+        "fail"
+    }
+}
+
+pub fn assert_fail_val(_r: &FuzzTestResult) -> &'static str {
+    nanofuzz_runtime::assert!(false, "custom assert failure");
+    "pass"
+}
+
+pub fn error_val(_r: &FuzzTestResult) -> &'static str {
+    panic!("validator crashed unexpectedly");
+}
+
+pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
+    loop {}
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["panicking_put"];
+    const vPass = program.functionsExported["exn_pass_val"];
+    const vAssert = program.functionsExported["assert_fail_val"];
+    const vError = program.functionsExported["error_val"];
+    const vHang = program.functionsExported["hanging_val"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vAssert.getRef(),
+      vError.getRef(),
+      vHang.getRef(),
+    ]);
+
+    const runner = new RustRunner(rsPath, "panicking_put", env);
+    await runner.onRunStart();
+
+    const validatorNames = [
+      "exn_pass_val",
+      "assert_fail_val",
+      "error_val",
+      "hanging_val",
+    ];
+
+    const res1 = await runner.run([42], 150, validatorNames, {}, 1);
+    expect(res1.results.length).toBe(1);
+    const item1 = res1.results[0];
+    expect(item1.tag).toBe("error");
+    if (item1.tag === "error") {
+      expect(item1.isPanic).toBe(true);
+      expect(item1.message).toContain("put panic: invalid value 42");
+    }
+    const vals1 = item1.validators;
+    expect(vals1).toBeDefined();
+    expect(vals1!["exn_pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals1!["assert_fail_val"]).toEqual({
+      tag: "value",
+      value: ["fail", "custom assert failure"],
+    });
+    expect(vals1!["error_val"].tag).toBe("error");
+    if (vals1!["error_val"].tag === "error") {
+      expect(vals1!["error_val"].message).toContain(
+        "validator crashed unexpectedly"
+      );
+    }
+    expect(vals1!["hanging_val"]).toEqual({ tag: "timeout" });
+
+    const res3 = await runner.run([42], 150, validatorNames, {}, 3);
+    expect(res3.results.length).toBe(3);
+    for (let i = 0; i < 3; i++) {
+      const item3 = res3.results[i];
+      expect(item3.tag).toBe("error");
+      if (item3.tag === "error") {
+        expect(item3.isPanic).toBe(true);
+        expect(item3.message).toContain("put panic: invalid value 42");
+      }
+      const v = item3.validators;
+      expect(v).toBeDefined();
+      expect(v!["exn_pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+      expect(v!["assert_fail_val"]).toEqual({
+        tag: "value",
+        value: ["fail", "custom assert failure"],
+      });
+      expect(v!["error_val"].tag).toBe("error");
+      if (v!["error_val"].tag === "error") {
+        expect(v!["error_val"].message).toContain(
+          "validator crashed unexpectedly"
+        );
+      }
+      expect(v!["hanging_val"]).toEqual({ tag: "timeout" });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("isolates mixed property validators (pass, assert fail, error, timeout) when PUT times out across 1 and 3 repetitions", async () => {
+    const rsPath = path.join(tempDir, "put_timeout_matrix.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};
+
+pub fn hanging_target(x: i32) -> i32 {
+    loop {}
+}
+
+pub fn timeout_pass_val(r: &FuzzTestResult) -> &'static str {
+    if r.timeout {
+        "pass"
+    } else {
+        "fail"
+    }
+}
+
+pub fn assert_fail_val(_r: &FuzzTestResult) -> &'static str {
+    nanofuzz_runtime::assert!(false, "custom assert failure");
+    "pass"
+}
+
+pub fn error_val(_r: &FuzzTestResult) -> &'static str {
+    panic!("validator crashed unexpectedly");
+}
+
+pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
+    loop {}
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["hanging_target"];
+    const vPass = program.functionsExported["timeout_pass_val"];
+    const vAssert = program.functionsExported["assert_fail_val"];
+    const vError = program.functionsExported["error_val"];
+    const vHang = program.functionsExported["hanging_val"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vAssert.getRef(),
+      vError.getRef(),
+      vHang.getRef(),
+    ]);
+
+    const runner = new RustRunner(rsPath, "hanging_target", env);
+    await runner.onRunStart();
+
+    const validatorNames = [
+      "timeout_pass_val",
+      "assert_fail_val",
+      "error_val",
+      "hanging_val",
+    ];
+
+    const res1 = await runner.run([1], 150, validatorNames, {}, 1);
+    expect(res1.results.length).toBe(1);
+    expect(res1.results[0].tag).toBe("timeout");
+    const vals1 = res1.results[0].validators;
+    expect(vals1).toBeDefined();
+    expect(vals1!["timeout_pass_val"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
+    expect(vals1!["assert_fail_val"]).toEqual({
+      tag: "value",
+      value: ["fail", "custom assert failure"],
+    });
+    expect(vals1!["error_val"].tag).toBe("error");
+    if (vals1!["error_val"].tag === "error") {
+      expect(vals1!["error_val"].message).toContain(
+        "validator crashed unexpectedly"
+      );
+    }
+    expect(vals1!["hanging_val"]).toEqual({ tag: "timeout" });
+
+    const res3 = await runner.run([1], 150, validatorNames, {}, 3);
+    expect(res3.results.length).toBe(3);
+    for (let i = 0; i < 3; i++) {
+      expect(res3.results[i].tag).toBe("timeout");
+      const v = res3.results[i].validators;
+      expect(v).toBeDefined();
+      expect(v!["timeout_pass_val"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(v!["assert_fail_val"]).toEqual({
+        tag: "value",
+        value: ["fail", "custom assert failure"],
+      });
+      expect(v!["error_val"].tag).toBe("error");
+      if (v!["error_val"].tag === "error") {
+        expect(v!["error_val"].message).toContain(
+          "validator crashed unexpectedly"
+        );
+      }
+      expect(v!["hanging_val"]).toEqual({ tag: "timeout" });
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("provenance environment: propagates extra env variables into rust host environment", async () => {
     const rsPath = path.join(tempDir, "prov.rs");
     fs.writeFileSync(

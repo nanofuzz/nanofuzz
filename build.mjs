@@ -156,6 +156,13 @@ if (fs.existsSync(rustRuntimeDir)) {
     filter: (src) => !src.includes(`${path.sep}target`),
   });
 
+  const canonicalRustRuntime = path.resolve("./build/runtime/rust");
+  fs.mkdirSync(canonicalRustRuntime, { recursive: true });
+  fs.cpSync(rustRuntimeDir, canonicalRustRuntime, {
+    recursive: true,
+    filter: (src) => !src.includes(`${path.sep}target`),
+  });
+
   if (fs.existsSync(rustTargetDeps)) {
     const destDeps = path.join(destRustRuntime, "target", "debug", "deps");
     fs.mkdirSync(destDeps, { recursive: true });

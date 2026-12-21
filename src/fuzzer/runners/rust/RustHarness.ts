@@ -241,7 +241,7 @@ export function buildRustHarness(
 
   // Instrument target file (fileId = 0)
   const targetSrc = fs.readFileSync(normTarget, "utf8");
-  const targetCov = instrumentRustSource(targetSrc, normTarget, 0);
+  const targetCov = instrumentRustSource(targetSrc, normTarget, 0, false);
 
   const staticCovMap: Record<string, FileCoverageData> = {
     [normTarget.replace(/\\/g, "/")]: targetCov.staticCov,
@@ -250,6 +250,8 @@ export function buildRustHarness(
     {
       fileId: 0,
       filePath: normTarget,
+      sCount: Object.keys(targetCov.staticCov.s).length,
+      fCount: Object.keys(targetCov.staticCov.f).length,
       branchArms: targetCov.branchArms,
     },
   ];
@@ -264,11 +266,13 @@ export function buildRustHarness(
     const localFile = localModules[i];
     const fileId = i + 1;
     const localSrc = fs.readFileSync(localFile, "utf8");
-    const localCov = instrumentRustSource(localSrc, localFile, fileId);
+    const localCov = instrumentRustSource(localSrc, localFile, fileId, false);
     staticCovMap[localFile.replace(/\\/g, "/")] = localCov.staticCov;
     manifestEntries.push({
       fileId,
       filePath: localFile,
+      sCount: Object.keys(localCov.staticCov.s).length,
+      fCount: Object.keys(localCov.staticCov.f).length,
       branchArms: localCov.branchArms,
     });
 
@@ -296,6 +300,8 @@ export function buildRustHarness(
     manifestEntries.push({
       fileId,
       filePath: item.origPath,
+      sCount: Object.keys(extCov.staticCov.s).length,
+      fCount: Object.keys(extCov.staticCov.f).length,
       branchArms: extCov.branchArms,
     });
     vendoredFilesToWrite.push({
@@ -431,6 +437,7 @@ nanofuzz_prng = { package = "fastrand", version = "2" }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 rmp-serde = "1.3"
+libc = "0.2"
 ${vendoredDepLines.join("\n")}
 ${extraDependencies}
 ${patchSection}
@@ -699,16 +706,20 @@ function generateHarnessSource(
                         is_timeout,
                         exc_details,
                     );
-                    let v_res = catch_unwind(AssertUnwindSafe(|| {
-                        target::${v.name}(&ftr)
-                    }));
+                    let ftr_clone = ftr.clone();
+                    let v_res = invoke_with_timeout(
+                        move || {
+                            target::${v.name}(&ftr_clone)
+                        },
+                        input.timeout,
+                    );
                     match v_res {
-                        Ok(v_out) => {
+                        InvocationResult::Ok(v_out) => {
                             let json_out = serde_json::to_value(&v_out)
                                 .unwrap_or_else(|_| serde_json::json!(format!("{:?}", v_out)));
                             vm.insert("${v.name}".to_string(), ValidatorResult::Value { value: json_out });
                         }
-                        Err(e) => {
+                        InvocationResult::Panic(e) => {
                             if let Some(assump) = e.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>() {
                                 vm.insert("${v.name}".to_string(), ValidatorResult::Skip { message: assump.message.clone() });
                             } else if let Some(ae) = e.downcast_ref::<nanofuzz_runtime::AssertionError>() {
@@ -724,6 +735,9 @@ function generateHarnessSource(
                                 }
                             }
                         }
+                        InvocationResult::Timeout => {
+                            vm.insert("${v.name}".to_string(), ValidatorResult::Timeout);
+                        }
                     }
                 }`);
   }
@@ -735,16 +749,49 @@ ${validatorBlocks.join("\n")}
                 let validators_res = if vm.is_empty() { None } else { Some(vm) };`
       : `                let validators_res = None;`;
 
+  let stmtOffset = 0;
+  let fnOffset = 0;
+  let branchArmOffset = 0;
+
+  const entries = manifestEntries ?? [
+    { fileId: 0, filePath: normPath, sCount: 0, fCount: 0, branchArms: [] },
+  ];
+
+  const coverageFileEntries: string[] = [];
+
+  for (const m of entries) {
+    const mStmtOffset = stmtOffset;
+    stmtOffset += m.sCount;
+    const mFnOffset = fnOffset;
+    fnOffset += m.fCount;
+    const mBranchOffset = branchArmOffset;
+    const totalArms = m.branchArms.reduce((sum, [, arms]) => sum + arms, 0);
+    branchArmOffset += totalArms;
+
+    const armsPayload = m.branchArms
+      .map(([bId, arms]) => `(${bId}, ${arms})`)
+      .join(", ");
+
+    coverageFileEntries.push(
+      `    FileCoverageMeta {
+        file_id: ${m.fileId},
+        path: r#"${m.filePath.replace(/\\/g, "/")}"#,
+        stmt_offset: ${mStmtOffset},
+        stmt_count: ${m.sCount},
+        fn_offset: ${mFnOffset},
+        fn_count: ${m.fCount},
+        branch_arm_offset: ${mBranchOffset},
+        branch_arms: &[${armsPayload}],
+    }`
+    );
+  }
+
+  const totalStmts = Math.max(1, stmtOffset);
+  const totalFns = Math.max(1, fnOffset);
+  const totalBranchArms = Math.max(1, branchArmOffset);
+
   const template = getHarnessTemplate();
   const staticCovPayload = JSON.stringify(staticCovMap ?? {});
-  const manifestPayload = (
-    manifestEntries ?? [{ fileId: 0, filePath: normPath, branchArms: [] }]
-  )
-    .map(
-      (m) =>
-        `(${m.fileId}, r#"${m.filePath.replace(/\\/g, "/")}"#, &[${m.branchArms.map(([bId, arms]) => `(${bId}, ${arms})`).join(", ")}])`
-    )
-    .join(",\n    ");
 
   let rendered = template
     .replaceAll(
@@ -752,7 +799,13 @@ ${validatorBlocks.join("\n")}
       (instTargetPath ?? targetFile).replace(/\\/g, "/")
     )
     .replaceAll("/* __NANOFUZZ_SHIM__ */", shimDef)
-    .replaceAll("/* __NANOFUZZ_COVERAGE_MANIFEST__ */", manifestPayload)
+    .replaceAll("/* __NANOFUZZ_TOTAL_STMTS__ */", String(totalStmts))
+    .replaceAll("/* __NANOFUZZ_TOTAL_FNS__ */", String(totalFns))
+    .replaceAll("/* __NANOFUZZ_TOTAL_BRANCH_ARMS__ */", String(totalBranchArms))
+    .replaceAll(
+      "/* __NANOFUZZ_COVERAGE_FILES__ */",
+      coverageFileEntries.join(",\n")
+    )
     .replaceAll("/* __NANOFUZZ_STATIC_COV_JSON__ */", staticCovPayload)
     .replaceAll(
       "/* __NANOFUZZ_ARG_CONVERSIONS__ */",
@@ -874,9 +927,7 @@ export function instrumentRustSource(
     };
     f[currentFIdx] = 0;
 
-    const fnProbe = useExternC
-      ? ` unsafe { __nanofuzz_hit_fn(${fileId}, ${currentFIdx}); }; `
-      : ` nanofuzz_runtime::coverage::hit_fn(${fileId}, ${currentFIdx}); `;
+    const fnProbe = ` unsafe { __nanofuzz_hit_fn(${fileId}, ${currentFIdx}); }; `;
     insertions.push({
       pos: bodyNode.startIndex + 1,
       text: fnProbe,
@@ -937,9 +988,7 @@ export function instrumentRustSource(
         },
       };
       s[currentSIdx] = 0;
-      const stmtProbe = useExternC
-        ? `unsafe { __nanofuzz_hit_stmt(${fileId}, ${currentSIdx}); }; `
-        : `nanofuzz_runtime::coverage::hit_stmt(${fileId}, ${currentSIdx}); `;
+      const stmtProbe = `unsafe { __nanofuzz_hit_stmt(${fileId}, ${currentSIdx}); }; `;
       insertions.push({
         pos: targetNode.startIndex,
         text: stmtProbe,
@@ -1018,9 +1067,7 @@ export function instrumentRustSource(
     };
     b[currentBIdx] = [0, 0];
 
-    const branchProbe0 = useExternC
-      ? ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 0); }; `
-      : ` nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, 0); `;
+    const branchProbe0 = ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 0); }; `;
     insertions.push({
       pos: thenBlock.startIndex + 1,
       text: branchProbe0,
@@ -1028,17 +1075,13 @@ export function instrumentRustSource(
 
     if (elseNode) {
       if (elseNode.type === "block") {
-        const branchProbe1 = useExternC
-          ? ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; `
-          : ` nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, 1); `;
+        const branchProbe1 = ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; `;
         insertions.push({
           pos: elseNode.startIndex + 1,
           text: branchProbe1,
         });
       } else if (elseNode.type === "if_expression") {
-        const branchProbe1 = useExternC
-          ? `{ unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; `
-          : `{ nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, 1); `;
+        const branchProbe1 = `{ unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; `;
         insertions.push({
           pos: elseNode.startIndex,
           text: branchProbe1,
@@ -1049,9 +1092,7 @@ export function instrumentRustSource(
         });
       }
     } else {
-      const branchProbe1 = useExternC
-        ? ` else { unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; } `
-        : ` else { nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, 1); } `;
+      const branchProbe1 = ` else { unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, 1); }; } `;
       insertions.push({
         pos: thenBlock.endIndex,
         text: branchProbe1,
@@ -1136,17 +1177,13 @@ export function instrumentRustSource(
 
       if (valNode) {
         if (valNode.type === "block") {
-          const matchArmProbe = useExternC
-            ? ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, ${j}); }; `
-            : ` nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, ${j}); `;
+          const matchArmProbe = ` unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, ${j}); }; `;
           insertions.push({
             pos: valNode.startIndex + 1,
             text: matchArmProbe,
           });
         } else {
-          const matchArmProbe = useExternC
-            ? `{ unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, ${j}); }; `
-            : `{ nanofuzz_runtime::coverage::hit_branch(${fileId}, ${currentBIdx}, ${j}); `;
+          const matchArmProbe = `{ unsafe { __nanofuzz_hit_branch(${fileId}, ${currentBIdx}, ${j}); }; `;
           insertions.push({
             pos: valNode.startIndex,
             text: matchArmProbe,
@@ -1214,9 +1251,7 @@ export function instrumentRustSource(
     );
   }
 
-  if (useExternC) {
-    instrumentedSrc += `\n#[allow(dead_code)]\nunsafe extern "C" {\n    fn __nanofuzz_hit_stmt(file_id: u32, id: u32);\n    fn __nanofuzz_hit_fn(file_id: u32, id: u32);\n    fn __nanofuzz_hit_branch(file_id: u32, branch_id: u32, arm_id: u32);\n}\n`;
-  }
+  instrumentedSrc += `\n#[allow(dead_code)]\nunsafe extern "C" {\n    fn __nanofuzz_hit_stmt(file_id: u32, id: u32);\n    fn __nanofuzz_hit_fn(file_id: u32, id: u32);\n    fn __nanofuzz_hit_branch(file_id: u32, branch_id: u32, arm_id: u32);\n}\n`;
 
   const staticCov: FileCoverageData = {
     path: targetFile,
@@ -1307,14 +1342,16 @@ function findRuntimeCrate(): string | undefined {
 
   if (projectRoot) {
     const rootDir = path.dirname(projectRoot);
-    candidates.push(path.join(rootDir, "packages", "runtime", "rust"));
+    candidates.push(path.join(rootDir, "build", "runtime", "rust"));
     candidates.push(
       path.join(rootDir, "build", "extension", "nanofuzz-runtime")
     );
+    candidates.push(path.join(rootDir, "packages", "runtime", "rust"));
   }
 
-  candidates.push(path.resolve("./packages/runtime/rust"));
+  candidates.push(path.resolve("./build/runtime/rust"));
   candidates.push(path.resolve("./build/extension/nanofuzz-runtime"));
+  candidates.push(path.resolve("./packages/runtime/rust"));
 
   for (const c of candidates) {
     if (fs.existsSync(path.join(c, "Cargo.toml"))) {
@@ -1665,5 +1702,7 @@ function findRsFilesRecursive(dir: string): string[] {
 type CoverageManifestEntry = {
   fileId: number;
   filePath: string;
+  sCount: number;
+  fCount: number;
   branchArms: Array<[number, number]>;
 };
