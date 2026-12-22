@@ -62,9 +62,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     expect(Object.keys(staticCov.branchMap).length).toBe(1);
     expect(staticCov.branchMap["0"].locations.length).toBe(2);
 
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_stmt");
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_fn");
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_branch");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_stmt");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_fn");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch");
   });
 
   it("extracts branches with bypass exits for if without else", () => {
@@ -84,7 +84,7 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     const branch = staticCov.branchMap["0"];
     expect(branch.locations.length).toBe(2);
     expect(instrumentedSrc).toContain(
-      "else { nanofuzz_runtime::coverage::hit_branch(0, 0, 1); }"
+      "else { unsafe { __nanofuzz_hit_branch(0, 0, 1); }; } "
     );
   });
 
@@ -120,18 +120,10 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
       "/test/helper.rs",
       42
     );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_fn(42, 0);"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_stmt(42,"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_branch(42, 0, 0);"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_branch(42, 0, 1);"
-    );
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_fn(42, 0);");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_stmt(42,");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch(42, 0, 0);");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch(42, 0, 1);");
   });
 
   it("tracks dynamic line, function, and branch coverage during RustRunner execution", async () => {

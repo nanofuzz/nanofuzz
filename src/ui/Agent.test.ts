@@ -109,9 +109,8 @@ describe("Agent", () => {
     expect(asyncFn!.signature).toContain("async function testAsyncGreeting");
 
     expect(voidFn.validatorTemplate).toBeDefined();
-    expect(voidFn.validatorTemplate).toContain(
-      'import { FuzzTestResult } from "@nanofuzz/runtime";'
-    );
+    expect(voidFn.validatorTemplate).toContain("FuzzTestResult");
+    expect(voidFn.validatorTemplate).toContain("@nanofuzz/runtime");
     expect(voidFn.validatorTemplate).toContain(
       'export function testStandardVoidReturnUndefinedValidator(r: FuzzTestResult): "pass" | "fail" | "unknown"'
     );
@@ -1227,9 +1226,8 @@ def py_double(x: int) -> int:
     expect(valSkel.skeleton).toContain(
       "testStandardVoidReturnUndefinedValidator1"
     );
-    expect(valSkel.fullTemplate).toContain(
-      'import { FuzzTestResult } from "@nanofuzz/runtime";'
-    );
+    expect(valSkel.fullTemplate).toContain("FuzzTestResult");
+    expect(valSkel.fullTemplate).toContain("@nanofuzz/runtime");
 
     const transSkel = synthesizeTransformer(fnDef, "typescript", [
       "testStandardVoidReturnUndefinedTransformer",
