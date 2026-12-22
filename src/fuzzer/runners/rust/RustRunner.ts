@@ -33,7 +33,6 @@ export class RustRunner extends AbstractRunner {
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
@@ -159,7 +158,6 @@ export class RustRunner extends AbstractRunner {
             ? hostPayload.results[0].coverageData
             : undefined);
         if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
           for (const fileKey of Object.keys(rawCovData)) {
             const fileCov = rawCovData[fileKey];
             const normKey = normalizePathForKey(fileKey);
@@ -390,13 +388,6 @@ export class RustRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
 
   /**
    * Registers a callback to be invoked with coverage data.

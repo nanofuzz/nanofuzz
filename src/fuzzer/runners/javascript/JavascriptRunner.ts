@@ -41,7 +41,6 @@ export class JavascriptRunner extends AbstractRunner {
   protected _seq = 0;
   protected _coverageInfo: CoverageMapData | undefined = undefined;
   protected _staticCoverage: CoverageMapData | undefined = undefined;
-  protected _lastRunCoverage?: CoverageMapData;
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
   protected _overrides: RunnerOverrides;
@@ -152,7 +151,6 @@ export class JavascriptRunner extends AbstractRunner {
           : undefined;
 
       if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-        this._lastRunCoverage = rawCovData;
         if (!this._coverageInfo) {
           this._coverageInfo = {};
         }
@@ -309,13 +307,6 @@ export class JavascriptRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // property: get coverageInfo
-
-  /**
-   * Gets the single most recent execution's coverage data.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // get: lastRunCoverage
 
   /**
    * Registers a callback to be invoked when coverage data is available.

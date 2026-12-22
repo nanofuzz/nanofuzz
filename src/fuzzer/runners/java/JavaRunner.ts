@@ -45,7 +45,6 @@ export class JavaRunner extends AbstractRunner {
   protected _fqClassName?: string = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
   protected _branchSpecsMap?: Record<string, JavaBranchSpec[]> = undefined;
   protected _directImportClasspath: string[] = [];
   protected _pgmFiles: string[] = [];
@@ -82,13 +81,6 @@ export class JavaRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns the coverage info from the most recent test run execution.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // get: lastRunCoverage
 
   /**
    * Registers a callback to receive coverage hits after each test execution.
@@ -229,7 +221,6 @@ export class JavaRunner extends AbstractRunner {
       }
 
       if (this._coverageEnabled && this._coverageInfo && dynamicCoverage) {
-        this._lastRunCoverage = dynamicCoverage;
         for (const fileKey of Object.keys(dynamicCoverage)) {
           const fileCov = dynamicCoverage[fileKey];
           const normKey = normalizePathForKey(fileKey);

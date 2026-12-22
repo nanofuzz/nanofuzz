@@ -86,29 +86,25 @@ export type ValidatorResult =
 export type RunnerResultItem =
   | {
       tag: "timeout";
-      coverageData?: Record<string, number[]> | CoverageMapData;
-      coverageArcs?: Record<string, Arc[]>;
+      coverageData?: CoverageMapData;
       validators?: Record<string, ValidatorResult>;
     }
   | ({
       tag: "error";
       source?: "put" | "host"; // if the error originated within the put
-      coverageData?: Record<string, number[]> | CoverageMapData;
-      coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
+      coverageData?: CoverageMapData;
       validators?: Record<string, ValidatorResult>;
     } & ExceptionDetails)
   | {
       tag: "skip";
       message: string;
-      coverageData?: Record<string, number[]> | CoverageMapData;
-      coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
+      coverageData?: CoverageMapData;
       validators?: Record<string, ValidatorResult>;
     }
   | {
       tag: "value";
       value: unknown;
-      coverageData?: Record<string, number[]> | CoverageMapData;
-      coverageArcs?: Record<string, Arc[]>; // arcs taken by this call
+      coverageData?: CoverageMapData;
       validators?: Record<string, ValidatorResult>;
     };
 

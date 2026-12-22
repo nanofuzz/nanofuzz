@@ -103,6 +103,7 @@ if os.path.exists(_VENDOR_DIR):
 try:
     import msgpack
     import coverage
+    from coverage.bytecode import BranchArcResolver, bytes_to_lines
 except ModuleNotFoundError as e:
     print(f"ERROR {e}")
     exit(3)
@@ -176,6 +177,16 @@ class RunnerInput(TypedDict):
     collect: NotRequired[CollectOptions]
 
 
+class FileCoverage(TypedDict):
+    path: str
+    statementMap: dict[str, dict[str, Any]]
+    fnMap: dict[str, dict[str, Any]]
+    branchMap: dict[str, dict[str, Any]]
+    s: dict[str, int]
+    f: dict[str, int]
+    b: dict[str, list[int]]
+
+
 class RunnerResultItem(TypedDict, total=False):
     tag: Literal["value", "error", "skip", "timeout"]
     value: Any
@@ -183,8 +194,7 @@ class RunnerResultItem(TypedDict, total=False):
     message: str
     stack: str
     source: Literal["put", "host"]
-    coverageData: dict[str, List[int]]
-    coverageArcs: dict[str, List[List[int]]]
+    coverageData: dict[str, FileCoverage]
     validators: dict[str, Any]
 
 
@@ -200,8 +210,7 @@ class RunnerErrorResult(TypedDict, total=False):
     stack: str
     source: Literal["put", "host"]
     seq: int
-    coverageData: dict[str, List[int]]
-    coverageArcs: dict[str, List[List[int]]]
+    coverageData: dict[str, FileCoverage]
     validators: dict[str, Any]
 
 
@@ -371,6 +380,9 @@ def loadPythonFn(filename: str, modulename: str, fn: str) -> Tuple[Union[RunnerE
 
 
 def unwrap_jsonn(val: Any) -> Any:
+    """Unwraps JSONN-encoded objects (e.g. BigInt, Uint8Array, Map, Set, undefined)
+    from their wire format into native Python objects.
+    """
     PlaceHolderValueKey = "____JSONN____61581952310____VALUE____"
     PlaceHolderBigIntKey = "____JSONN____61581952310____BIGINT____"
     PlaceHolderUint8ArrayKey = "____JSONN____61581952310____UINT8ARRAY____"
@@ -410,6 +422,7 @@ _input_buf = bytearray()
 
 
 def get_inputs() -> RunnerInput:
+    """Reads a length-prefixed msgpack message from stdin and decodes it as RunnerInput."""
     global _input_buf
     logging.debug(f"[{pid}] Waiting for input")
     while True:
@@ -627,6 +640,89 @@ def static_coverage_all(cov: coverage.Coverage, filenames: List[str]) -> dict[st
     return res
 
 
+# =====================================================================
+# Coverage Schemas & sys.monitoring (PEP 669) Dynamic Tracer
+# =====================================================================
+
+class FileCoverageSchema:
+    """Compiles static coverage metadata for a single file into Istanbul-compatible
+    statement, function, and branch templates. Provides bidirectional mappings
+    between source line/arc locations and 0-based template indices for O(1) hit recording.
+    """
+
+    def __init__(self, filename: str, info: dict):
+        self.filename = filename
+        self.norm_filename = get_norm_path(filename)
+
+        executable = info.get("executable", [])
+        self.statement_map = {}
+        self.line_to_sidx = {}
+        self.s_template = {}
+        for i, line in enumerate(sorted(executable)):
+            sidx = str(i)
+            self.statement_map[sidx] = {
+                "start": {"line": line, "column": 0},
+                "end": {"line": line, "column": 999},
+            }
+            self.line_to_sidx[line] = sidx
+            self.s_template[sidx] = 0
+
+        functions = info.get("functions", [])
+        self.fn_map = {}
+        self.fn_name_to_idx = {}
+        self.fn_template = {}
+        for i, fn in enumerate(functions):
+            fn_idx = str(i)
+            self.fn_map[fn_idx] = {
+                "name": fn["name"],
+                "decl": {"start": {"line": fn["declLine"], "column": 0}, "end": {"line": fn["declLine"], "column": 999}},
+                "loc": {"start": {"line": fn["startLine"], "column": 0}, "end": {"line": fn["endLine"], "column": 999}},
+                "line": fn["declLine"],
+            }
+            self.fn_name_to_idx[fn["name"]] = fn_idx
+            self.fn_template[fn_idx] = 0
+
+        branches = info.get("branches", [])
+        self.branch_map = {}
+        self.b_template = {}
+        self.arc_to_bidx = {}
+        for i, branch in enumerate(branches):
+            b_idx = str(i)
+            src_line = branch["line"]
+            exits = branch.get("exits", [])
+            self.branch_map[b_idx] = {
+                "loc": {"start": {"line": src_line, "column": 0}, "end": {"line": src_line, "column": 999}},
+                "type": "branch",
+                "locations": [
+                    {"start": {"line": exit["line"], "column": 0}, "end": {
+                        "line": exit["line"], "column": 999}}
+                    for exit in exits
+                ],
+                "line": src_line,
+            }
+            self.b_template[b_idx] = [0] * len(exits)
+            for arm_idx, exit in enumerate(exits):
+                self.arc_to_bidx[(src_line, exit["dest"])] = (b_idx, arm_idx)
+
+
+def build_coverage_file_map(schemas: dict[str, FileCoverageSchema]) -> dict[str, FileCoverage]:
+    """Constructs a clean baseline Istanbul CoverageMapData dictionary for all monitored
+    files, containing empty/zeroed statement, function, and branch hit maps.
+    """
+    cov_map: dict[str, FileCoverage] = {}
+    for filename, s in schemas.items():
+        cov_map[filename] = {
+            "path": filename,
+            "statementMap": s.statement_map,
+            "fnMap": s.fn_map,
+            "branchMap": s.branch_map,
+            "s": dict(s.s_template),
+            "f": dict(s.fn_template),
+            "b": {k: list(v) for k, v in s.b_template.items()},
+        }
+    return cov_map
+
+
 VALID_COVERAGE_SCOPES = ("project", "project directimports")
 
 
@@ -731,7 +827,177 @@ def program_files(
     return sorted(files)
 
 
+_file_to_idx: dict[str, int] = {}
+
+
+def init_file_to_idx(pgm_files: List[str]) -> None:
+    """Initializes the cached file-path-to-index mapping dictionary (_file_to_idx)
+    using both raw paths and normalized realpaths for fast O(1) index lookups.
+    """
+    global _file_to_idx
+    _file_to_idx = {f: i for i, f in enumerate(pgm_files)}
+    for i, f in enumerate(pgm_files):
+        try:
+            _file_to_idx[get_norm_path(f)] = i
+        except Exception:
+            pass
+
+
+_file_schemas: dict[str, FileCoverageSchema] = {}
+_file_lookup: dict[str, str] = {}
+_code_resolvers: dict[int, Any] = {}
+_mon_s_hits: dict[str, dict[str, int]] = {}
+_mon_f_hits: dict[str, dict[str, int]] = {}
+_mon_b_hits: dict[str, dict[str, list[int]]] = {}
+_monitoring_active = False
+
+TOOL_ID = sys.monitoring.COVERAGE_ID
+
+
+def _sysmon_on_line(code: Any, line: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for LINE events.
+    Records statement hits for monitored files; returns sys.monitoring.DISABLE for unmonitored code.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        sidx = s.line_to_sidx.get(line)
+        if sidx is not None:
+            _mon_s_hits[norm][sidx] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def _sysmon_on_start(code: Any, offset: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for PY_START events.
+    Records function entry hits for monitored files; returns sys.monitoring.DISABLE for unmonitored code.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        fn_idx = s.fn_name_to_idx.get(code.co_name)
+        if fn_idx is not None:
+            _mon_f_hits[norm][fn_idx] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def _sysmon_on_branch(code: Any, b_off: int, d_off: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for BRANCH events.
+    Resolves bytecode branch offsets to source line arcs via BranchArcResolver and records branch arm hits.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        cid = id(code)
+        r = _code_resolvers.get(cid)
+        if r is None:
+            r = BranchArcResolver(code, bytes_to_lines(code), {})
+            _code_resolvers[cid] = r
+        arc = r.resolve(b_off, d_off)
+        if arc:
+            target = s.arc_to_bidx.get(arc)
+            if target is not None:
+                _mon_b_hits[norm][target[0]][target[1]] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def init_sys_monitoring(schemas: dict[str, FileCoverageSchema]) -> None:
+    """Initializes and registers PEP 669 sys.monitoring callbacks for LINE, PY_START,
+    and BRANCH events using sys.monitoring.COVERAGE_ID.
+    """
+    global _file_schemas, _file_lookup, _code_resolvers
+    _file_schemas = schemas
+    _file_lookup = {}
+    for f in schemas:
+        _file_lookup[f] = f
+        try:
+            _file_lookup[get_norm_path(f)] = f
+        except Exception:
+            pass
+    _code_resolvers = {}
+    sys.monitoring.use_tool_id(TOOL_ID, "nanofuzz")
+    sys.monitoring.set_events(
+        TOOL_ID,
+        sys.monitoring.events.PY_START
+        | sys.monitoring.events.LINE
+        | sys.monitoring.events.BRANCH,
+    )
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.LINE, _sysmon_on_line)
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.PY_START, _sysmon_on_start)
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.BRANCH, _sysmon_on_branch)
+
+
+def reset_sys_monitoring_hits() -> None:
+    """Resets active statement, function, and branch hit maps to baseline zeroes
+    prior to executing an isolated test repetition.
+    """
+    global _mon_s_hits, _mon_f_hits, _mon_b_hits
+    _mon_s_hits = {f: dict(s.s_template) for f, s in _file_schemas.items()}
+    _mon_f_hits = {f: dict(s.fn_template) for f, s in _file_schemas.items()}
+    _mon_b_hits = {
+        f: {k: list(v) for k, v in s.b_template.items()}
+        for f, s in _file_schemas.items()
+    }
+
+
+def take_sys_monitoring_coverage() -> dict[str, FileCoverage]:
+    """Extracts an independent, non-aliased snapshot of Istanbul CoverageMapData
+    capturing exact statement, function, and branch frequencies for the completed repetition.
+    """
+    snapshot: dict[str, FileCoverage] = {}
+    for f, s in _file_schemas.items():
+        snapshot[f] = {
+            "path": f,
+            "statementMap": s.statement_map,
+            "fnMap": s.fn_map,
+            "branchMap": s.branch_map,
+            "s": dict(_mon_s_hits.get(f, s.s_template)),
+            "f": dict(_mon_f_hits.get(f, s.fn_template)),
+            "b": {k: list(v) for k, v in _mon_b_hits.get(f, s.b_template).items()},
+        }
+    return snapshot
+
+
+# =====================================================================
+# Argument Transformation & Output Sanitization
+# =====================================================================
+
 def transform_arg(val: Any, hint: Any, arg_index: int = 0) -> Any:
+    """Transforms wire-format input arguments into native Python types expected by the target PUT
+    (e.g., PRNG functions, UUIDs, byte arrays, decimals).
+    """
     if isinstance(val, dict) and val.get("__nanofuzz_type") == "prng":
         raw_seed = val.get("seed")
         if raw_seed is not None and (not isinstance(raw_seed, str) or len(raw_seed) > 0):
@@ -846,6 +1112,7 @@ def transform_arg(val: Any, hint: Any, arg_index: int = 0) -> Any:
 
 
 def sanitize_output(obj: Any) -> Any:
+    """Sanitizes PUT output values for msgpack serialization, converting complex or circular types."""
     if isinstance(obj, (bytes, bytearray)):
         return list(obj)
     if isinstance(obj, (set, frozenset, tuple, list)):
@@ -866,6 +1133,7 @@ def sanitize_output(obj: Any) -> Any:
 
 
 def default_serializer(obj: Any) -> Any:
+    """Custom serializer for msgpack handling bytes, sets, and UUIDs."""
     if isinstance(obj, (bytes, bytearray)):
         return list(obj)
     if isinstance(obj, (set, frozenset)):
@@ -876,21 +1144,9 @@ def default_serializer(obj: Any) -> Any:
         f"Object of type {type(obj).__name__} is not serializable")
 
 
-_file_to_idx: dict[str, int] = {}
-
-
-def init_file_to_idx(pgm_files: List[str]) -> None:
-    """Initializes the cached file-path-to-index mapping dictionary (_file_to_idx)
-    using both raw paths and normalized realpaths for fast O(1) index lookups.
-    """
-    global _file_to_idx
-    _file_to_idx = {f: i for i, f in enumerate(pgm_files)}
-    for i, f in enumerate(pgm_files):
-        try:
-            _file_to_idx[get_norm_path(f)] = i
-        except Exception:
-            pass
-
+# =====================================================================
+# PUT Execution & Runner Loop
+# =====================================================================
 
 def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: coverage.Coverage, covInfo: dict[str, dict[str, List]], pgm_files: List[str]) -> RunnerResult:
     global _tracer_running
@@ -920,16 +1176,6 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
     if extra_env and isinstance(extra_env, dict):
         os.environ.update(extra_env)
 
-    if coverage_enabled:
-        cov.get_data().erase()
-        if not _tracer_running:
-            cov.start()
-            _tracer_running = True
-    else:
-        if _tracer_running:
-            cov.stop()
-            _tracer_running = False
-
     error = None
     error_name = "PythonPutError"
     skip = None
@@ -952,7 +1198,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
 
     for _ in range(repetitions):
         if coverage_enabled:
-            cov.get_data().erase()
+            reset_sys_monitoring_hits()
 
         r_error = None
         r_error_name = "PythonPutError"
@@ -1072,65 +1318,48 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                         "value": sanitize_output(v_value),
                     }
 
-        r_cov_data = {}
-        r_cov_arcs = {}
-        if coverage_enabled:
-            d = cov.get_data()
-            for file in d.measured_files():
-                idx = _file_to_idx.get(file)
-                if idx is None:
-                    try:
-                        norm_file = get_norm_path(file)
-                        idx = _file_to_idx.get(norm_file)
-                        if idx is not None:
-                            _file_to_idx[file] = idx
-                    except Exception:
-                        pass
-                if idx is not None:
-                    lines = d.lines(file)
-                    if lines:
-                        r_cov_data[idx] = sorted(lines)
-                        arcs = d.arcs(file)
-                        if arcs:
-                            r_cov_arcs[idx] = sorted(
-                                [src, dest] for src, dest in arcs)
+        r_cov_map = take_sys_monitoring_coverage() if coverage_enabled else None
 
         val_dict = validator_results if validator_results else {}
 
         if r_timeout:
-            results.append({
+            item_res: RunnerResultItem = {
                 "tag": "timeout",
-                "coverageData": r_cov_data,
-                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            })
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
         elif r_skip is not None:
-            results.append({
+            item_res: RunnerResultItem = {
                 "tag": "skip",
                 "message": str(r_skip),
-                "coverageData": r_cov_data,
-                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            })
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
         elif r_error is not None:
-            results.append({
+            item_res: RunnerResultItem = {
                 "tag": "error",
                 "name": r_error_name,
                 "message": str(r_error),
                 "source": "put",
                 "stack": "".join(traceback.format_exception(r_error)),
-                "coverageData": r_cov_data,
-                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            })
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
         else:
-            results.append({
+            item_res: RunnerResultItem = {
                 "tag": "value",
                 "value": r_val,
-                "coverageData": r_cov_data,
-                "coverageArcs": r_cov_arcs,
                 "validators": val_dict,
-            })
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
 
     return {
         "results": results,
@@ -1139,12 +1368,16 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
 
 
 def put_result(result: RunnerResult) -> None:
+    """Serializes and sends a RunnerResult execution response to stdout."""
     logging.debug(f"[{pid}] Returning result")
     send_msg(result)
     logging.debug(f"[{pid}]  - Result returned")
 
 
 def send_msg(data: Any) -> None:
+    """Packs and writes a message to stdout formatted as a 4-byte big-endian length prefix
+    followed by the msgpack payload.
+    """
     try:
         msg = cast(bytes, msgpack.packb(
             data, default=default_serializer, use_bin_type=True))
@@ -1314,21 +1547,12 @@ if __name__ == "__main__":
 
         init_file_to_idx(pgm_files)
 
-        # Pre-warm the coverage machinery. The first `cov.start()` installs the
-        # tracer, which costs far more than a steady-state call and can push the
-        # first test over `fnTimeout` on its own -- and because a timeout kills
-        # the host, the respawned host pays it again, cascading into a run where
-        # every test times out.
-        #
-        # This must happen *before* the handshake below, so the cost is charged to
-        # the caller's startup budget (seconds) rather than its per-test budget
-        # (~100ms). Nothing runs between start and stop, so no coverage is
-        # recorded, and the final erase leaves the data empty for the first test.
-        cov.get_data().erase()
-        cov.start()
-        cov.stop()
-        cov.get_data().erase()
-        logging.debug(f"[{pid}] Pre-warmed coverage tracer")
+        # Build FileCoverageSchema for each monitored file
+        schemas = {f: FileCoverageSchema(
+            f, covInfo.get(f, {})) for f in pgm_files}
+        init_sys_monitoring(schemas)
+        reset_sys_monitoring_hits()
+        coverage_file_map = build_coverage_file_map(schemas)
     except Exception as e:
         _startup_hb.stop()
         err_res: RunnerErrorResult = {
@@ -1353,7 +1577,8 @@ if __name__ == "__main__":
     logging.debug(f"[{pid}] Sent READY message")
 
     # Send the initial coverage info once
-    send_msg({"covInfo": initialCoverage, "files": pgm_files})
+    send_msg({"coverageFileMap": coverage_file_map,
+             "covInfo": initialCoverage, "files": pgm_files})
     logging.debug(
         f"[{pid}] Sent initialCoverage for {len(initialCoverage)} file(s)")
 

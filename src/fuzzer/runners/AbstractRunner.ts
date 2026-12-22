@@ -39,15 +39,6 @@ export abstract class AbstractRunner {
   } // get: coverageInfo
 
   /**
-   * Optional coverage info from the most recent run execution.
-   * TODO: Remove & deliver coverage per-repetition inside
-   * RunnerResult.results[i].coverageData
-   */
-  public get lastRunCoverage(): RunnerCoverage | undefined {
-    return undefined;
-  } // get: lastRunCoverage
-
-  /**
    * Registers a callback to receive coverage hits after test execution.
    *
    * @param `callback` function called when coverage hits are produced

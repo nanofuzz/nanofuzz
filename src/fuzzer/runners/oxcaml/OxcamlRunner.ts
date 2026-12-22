@@ -35,7 +35,6 @@ export class OxcamlRunner extends AbstractRunner {
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
@@ -177,7 +176,6 @@ export class OxcamlRunner extends AbstractRunner {
               tag: "value",
               value: transformedVal,
               coverageData: rawItem.coverageData,
-              coverageArcs: rawItem.coverageArcs,
               ...(validators ? { validators } : {}),
             };
           }
@@ -306,16 +304,9 @@ export class OxcamlRunner extends AbstractRunner {
   } // get: coverageInfo
 
   /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
-
-  /**
    * Registers a callback to be invoked with coverage data.
    */
-  public override onCoverage(callback: (covData: unknown) => void): void {
+  public onCoverage(callback: (covData: unknown) => void): void {
     this._coverageCallback = callback;
   } // fn: onCoverage
 

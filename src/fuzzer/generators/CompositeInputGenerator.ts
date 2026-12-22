@@ -483,7 +483,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           }
         });
 
-        const transformedCandidate: InputAndSource = {
+        const transformedCandidate: TransformedInputAndSource = {
           ...untransformedCandidate,
           value: transformedValue,
           source: changed
@@ -496,6 +496,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
                 },
               }
             : untransformedCandidate.source,
+          transformerResult,
         };
         return { candidate: transformedCandidate };
       } else {

@@ -1,6 +1,5 @@
 import { AbstractRunner } from "../AbstractRunner";
 import {
-  Arc,
   PythonCoverageMapData,
   RunnerInput,
   RunnerOverrides,
@@ -9,6 +8,8 @@ import {
   TypeHint,
 } from "../Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { CoverageMapData } from "istanbul-lib-coverage";
+import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
 import { parseCoverageScope } from "../../measures/Util";
@@ -39,7 +40,6 @@ export class PythonRunner extends AbstractRunner {
   protected _seq = 0;
   protected _coverageInfo?: PythonCoverageMapData = undefined;
   protected _staticCoverage?: PythonCoverageMapData = undefined;
-  protected _lastRunCoverage?: PythonCoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
@@ -92,6 +92,9 @@ export class PythonRunner extends AbstractRunner {
     }
     this._pythonEnv = PythonRunner.envFor(this._filename);
     await this._getHost();
+    if (!this._coverageEnabled) {
+      this._coverageInfo = undefined;
+    }
   } // fn: onRunStart
 
   /**
@@ -210,64 +213,25 @@ export class PythonRunner extends AbstractRunner {
         );
       }
 
-      // Refresh the dynamic coverage with what this call executed.
-      if (!this._coverageEnabled) {
-        this._coverageInfo = undefined;
-        this._lastRunCoverage = undefined;
-      } else {
-        if (!this._coverageInfo) {
-          this._coverageInfo = {};
-        }
-        const primary = result.results[0];
-        const coverageData = primary?.coverageData;
-        const coverageArcs = primary?.coverageArcs;
-
-        if (isRecord(coverageData)) {
-          // Clear previous call's dynamic lines and arcs
-          for (const filename of Object.keys(this._coverageInfo)) {
-            delete this._coverageInfo[filename].lines;
-            delete this._coverageInfo[filename].arcs;
+      if (this._coverageInfo) {
+        for (const item of result.results) {
+          const covData = item.coverageData;
+          if (isRecordOfFileCoverageData(covData)) {
+            for (const [filename, fileCov] of Object.entries(covData)) {
+              if (this._coverageInfo[filename]) {
+                const lines: number[] = [];
+                if (fileCov.statementMap && fileCov.s) {
+                  for (const [sKey, hits] of Object.entries(fileCov.s)) {
+                    if (hits > 0 && fileCov.statementMap[sKey]) {
+                      lines.push(fileCov.statementMap[sKey].start.line);
+                    }
+                  }
+                }
+                this._coverageInfo[filename].lines = lines;
+              }
+            }
           }
-          const lastRunCoverage: PythonCoverageMapData = {};
-          for (const key of Object.keys(coverageData)) {
-            const idx = Number(key);
-            const filename =
-              !isNaN(idx) && this._pgmFiles && this._pgmFiles[idx] !== undefined
-                ? this._pgmFiles[idx]
-                : key;
-            if (!this._coverageInfo[filename]) {
-              this._coverageInfo[filename] = {
-                executable: [],
-                functions: [],
-                branches: [],
-              };
-            }
-            const linesVal = coverageData[key];
-            if (isNumberArray(linesVal)) {
-              this._coverageInfo[filename].lines = linesVal;
-            }
-            const arcsVal = isRecord(coverageArcs)
-              ? coverageArcs[key]
-              : undefined;
-            if (isArcArray(arcsVal)) {
-              this._coverageInfo[filename].arcs = arcsVal;
-            }
-
-            lastRunCoverage[filename] = {
-              ...this._coverageInfo[filename],
-              lines: this._coverageInfo[filename].lines
-                ? [...this._coverageInfo[filename].lines]
-                : undefined,
-              arcs: this._coverageInfo[filename].arcs
-                ? [...this._coverageInfo[filename].arcs]
-                : undefined,
-            };
-          }
-          this._lastRunCoverage = lastRunCoverage;
-        } else {
-          this._lastRunCoverage = undefined;
         }
-        this._coverageCallback?.(this._coverageInfo);
       }
 
       return result;
@@ -281,7 +245,6 @@ export class PythonRunner extends AbstractRunner {
       } else {
         this._coverageInfo = undefined;
       }
-      this._lastRunCoverage = undefined;
       if (e.name === PutTimeoutName) {
         return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
       } else {
@@ -327,13 +290,6 @@ export class PythonRunner extends AbstractRunner {
   public override get coverageInfo(): PythonCoverageMapData | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
-
-  /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): PythonCoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
 
   /**
    * Registers a callback to be invoked with coverage data
@@ -717,9 +673,6 @@ export class PythonRunner extends AbstractRunner {
         if (extracted) {
           this._coverageInfo = extracted.covInfo;
           this._pgmFiles = extracted.files;
-        } else if (isPythonCoverageMapData(rawCov)) {
-          this._coverageInfo = rawCov;
-          this._pgmFiles = Object.keys(rawCov);
         } else {
           this._coverageInfo = {};
           this._pgmFiles = [];
@@ -1024,27 +977,11 @@ export type BranchExit = {
   line: number; // where to display this exit
 };
 
-function isNumberArray(val: unknown): val is number[] {
-  return Array.isArray(val) && val.every((item) => typeof item === "number");
-}
-
-function isArcArray(val: unknown): val is Arc[] {
-  return (
-    Array.isArray(val) &&
-    val.every(
-      (item) =>
-        Array.isArray(item) &&
-        item.length === 2 &&
-        typeof item[0] === "number" &&
-        typeof item[1] === "number"
-    )
-  );
-}
-
 function extractStartupCoverage(val: unknown):
   | {
       covInfo: PythonCoverageMapData;
       files: string[];
+      coverageFileMap?: CoverageMapData;
     }
   | undefined {
   if (
@@ -1056,8 +993,13 @@ function extractStartupCoverage(val: unknown):
     Array.isArray(val.files)
   ) {
     const files = val.files.filter((f): f is string => typeof f === "string");
+    const coverageFileMap =
+      "coverageFileMap" in val &&
+      isRecordOfFileCoverageData(val.coverageFileMap)
+        ? val.coverageFileMap
+        : undefined;
     if (isPythonCoverageMapData(val.covInfo)) {
-      return { covInfo: val.covInfo, files };
+      return { covInfo: val.covInfo, files, coverageFileMap };
     }
   }
   return undefined;

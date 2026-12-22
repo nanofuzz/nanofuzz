@@ -11,7 +11,10 @@ import {
   FuzzTestResults,
 } from "../../Types";
 import { FunctionDef } from "../../analysis/FunctionDef";
-import { CoverageMeasure } from "../../measures/CoverageMeasure";
+import {
+  CoverageMeasure,
+  isRecordOfFileCoverageData,
+} from "../../measures/CoverageMeasure";
 import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
@@ -793,7 +796,7 @@ def sample(prng: int) -> float:
         expect(typeof batchRes.results[0].value).toBe("number");
       }
       // Each individual result item must have its own isolated, non-empty coverageData,
-      // asserting the EXACT hit count/lines executed for single-execution per repetition.
+      // asserting the exact hit count for single-execution per repetition (s['0'] === 1, not accumulating).
       expect(batchRes.results.length).toBe(4);
       const firstCov = batchRes.results[0].coverageData;
       expect(firstCov).toBeDefined();
@@ -801,12 +804,53 @@ def sample(prng: int) -> float:
         const itemCov = batchRes.results[i].coverageData;
         expect(itemCov).toBeDefined();
         expect(itemCov).toEqual(firstCov);
-        const lines = Object.values(itemCov || {})[0];
-        expect(Array.isArray(lines)).toBeTrue();
-        if (Array.isArray(lines)) {
-          // sample function body line is executed exactly once
-          expect(lines).toEqual([3]);
+        if (isRecordOfFileCoverageData(itemCov)) {
+          const fileCov = Object.values(itemCov)[0];
+          expect(fileCov.s["1"]).toBe(1);
+          expect(fileCov.f["0"]).toBe(1);
         }
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore residual file lock cleanup errors on Windows
+      }
+    }
+  });
+
+  it("omits coverageData when coverage is disabled", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-");
+    const pyPath = path.join(tmpDir, "nocov_test.py");
+    const pyCode = `def add_nums(a: int, b: int) -> int:
+    return a + b
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const pgm = ProgramFactory.fromFile(pyPath);
+      const fnDef = pgm.functionsExported["add_nums"];
+      const env = createFuzzEnv(fnDef, {
+        measures: {
+          CoverageMeasure: { enabled: false, weight: 0 },
+          FailedTestMeasure: { enabled: true, weight: 1 },
+        },
+      });
+      const runner = new PythonRunner(pyPath, "add_nums", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([1, 2], 5000, [], {}, 3);
+      expect(res.results.length).toBe(3);
+      for (const item of res.results) {
+        expect(item.tag).toBe("value");
+        expect(item.coverageData).toBeUndefined();
       }
 
       await runner.onRunEnd();
@@ -2065,6 +2109,9 @@ def x(val: int) -> int:
       expect(res.results[0].tag).toBe("value");
 
       if (res.results[0].tag === "value") {
+        if (res.results[0].coverageData) {
+          measure.recordHits(res.results[0].coverageData);
+        }
         const testResult: FuzzTestResult = {
           pinned: false,
           inputGenerated: {
@@ -2206,6 +2253,9 @@ def x(val: int) -> int:
         measure.onBeforeNextTestExecution();
         const r = await runner.run([0], 2000);
         if (r.results[0]?.tag === "value") {
+          if (r.results[0].coverageData) {
+            measure.recordHits(r.results[0].coverageData);
+          }
           measure.measure(
             {
               tick,
@@ -2835,6 +2885,164 @@ def crash_or_ok(should_crash: bool) -> str:
       );
     }
   });
+
+  it("cross-checks multi-file complex control flow between coverage.py baseline and sys.monitoring collector", async () => {
+    const tmpDir = getTmpDir("nanofuzz-py-crosscheck-");
+    const calcPath = path.join(tmpDir, "calc.py");
+    const appPath = path.join(tmpDir, "app.py");
+
+    const calcCode = `def factorial(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * factorial(n - 1)
+
+def loop_accum(n: int) -> int:
+    total = 0
+    for i in range(n):
+        total += (i * 2) if i % 2 == 0 else (i * 3)
+    return total
+`;
+
+    const appCode = `import calc
+
+def compute(x: int) -> int:
+    fact = calc.factorial(x)
+    accum = calc.loop_accum(x)
+    return fact + accum
+`;
+    fs.writeFileSync(calcPath, calcCode, "utf8");
+    fs.writeFileSync(appPath, appCode, "utf8");
+
+    try {
+      // Run under coverage.py baseline to capture executed lines and branch arcs
+      const covPyScript = `import coverage, os, sys, json
+tmpdir = sys.argv[1]
+app_file = os.path.realpath(os.path.join(tmpdir, 'app.py'))
+calc_file = os.path.realpath(os.path.join(tmpdir, 'calc.py'))
+sys.path.insert(0, tmpdir)
+import app
+cov = coverage.Coverage(branch=True, source=[tmpdir])
+cov.start()
+res = app.compute(5)
+cov.stop()
+d = cov.get_data()
+out = {
+    'calc_lines': sorted(d.lines(calc_file) or []),
+    'calc_arcs': sorted(d.arcs(calc_file) or []),
+    'app_lines': sorted(d.lines(app_file) or []),
+    'app_arcs': sorted(d.arcs(app_file) or []),
+    'res': res
+}
+print(json.dumps(out))
+`;
+      const pyProc = spawnSync("python3", ["-c", covPyScript, tmpDir], {
+        encoding: "utf8",
+      });
+      expect(pyProc.status).toBe(0);
+      const covPyData = JSON.parse(pyProc.stdout);
+      expect(covPyData.res).toBe(120 + 24); // factorial(5)=120, loop_accum(5)=24
+
+      // Run under our PythonRunner with the new sys.monitoring collector
+      const program = ProgramFactory.fromFile(appPath, "python");
+      const fnDef = program.functionsExported["compute"];
+      const env = createFuzzEnv(fnDef, { fnTimeout: 5000 });
+
+      const runner = new PythonRunner(appPath, "compute", env);
+      await runner.onRunStart();
+
+      const runResult = await runner.run([5], 5000, [], {}, 1);
+      expect(runResult.results.length).toBe(1);
+      expect(runResult.results[0].tag).toBe("value");
+      if (runResult.results[0].tag === "value") {
+        expect(runResult.results[0].value).toBe(144);
+      }
+
+      const rawItemCov = runResult.results[0].coverageData;
+      expect(isRecordOfFileCoverageData(rawItemCov)).toBeTrue();
+      if (isRecordOfFileCoverageData(rawItemCov)) {
+        const normApp = Object.keys(rawItemCov).find((k) =>
+          k.endsWith("app.py")
+        );
+        const normCalc = Object.keys(rawItemCov).find((k) =>
+          k.endsWith("calc.py")
+        );
+        expect(normApp).toBeDefined();
+        expect(normCalc).toBeDefined();
+
+        const appCov = rawItemCov[normApp!];
+        const calcCov = rawItemCov[normCalc!];
+
+        // Cross-check: every single line reported by coverage.py must have hit count >= 1 in our collector
+        const calcHitLines = Object.entries(calcCov.s)
+          .filter(([, hits]) => hits > 0)
+          .map(([sKey]) => calcCov.statementMap[sKey].start.line);
+
+        for (const l of covPyData.calc_lines) {
+          expect(calcHitLines).toContain(l);
+        }
+
+        const appHitLines = Object.entries(appCov.s)
+          .filter(([, hits]) => hits > 0)
+          .map(([sKey]) => appCov.statementMap[sKey].start.line);
+
+        for (const l of covPyData.app_lines) {
+          expect(appHitLines).toContain(l);
+        }
+
+        // Exact frequency checks: factorial is recursive with depth 5 -> entered 5 times
+        expect(calcCov.f["0"]).toBe(5);
+
+        // loop_accum loop executes 5 times -> loop body statement executes 5 times
+        const loopBodyStmt = Object.entries(calcCov.statementMap).find(
+          ([, loc]) => loc.start.line === 9
+        );
+        expect(loopBodyStmt).toBeDefined();
+        if (loopBodyStmt) {
+          expect(calcCov.s[loopBodyStmt[0]]).toBe(5);
+        }
+
+        // Branch arm checks: factorial if n <= 1 took true branch once (base case) and false branch 4 times
+        const factBranch = Object.entries(calcCov.branchMap).find(
+          ([, b]) => b.line === 2
+        );
+        expect(factBranch).toBeDefined();
+        if (factBranch) {
+          const armHits = calcCov.b[factBranch[0]];
+          expect(armHits).toEqual([1, 4]);
+        }
+      }
+
+      // Multi-repetition test: assert each repetition returns distinct, non-aliased coverage instances
+      const batchResult = await runner.run([5], 5000, [], {}, 3);
+      expect(batchResult.results.length).toBe(3);
+
+      const covRep0 = batchResult.results[0].coverageData;
+      const covRep1 = batchResult.results[1].coverageData;
+      const covRep2 = batchResult.results[2].coverageData;
+
+      expect(covRep0).toBeDefined();
+      expect(covRep1).toBeDefined();
+      expect(covRep2).toBeDefined();
+
+      // References must NOT be identical (no accidental shared object reference)
+      expect(covRep0).not.toBe(covRep1);
+      expect(covRep1).not.toBe(covRep2);
+
+      // Contents must match for identical deterministic calls
+      expect(covRep0).toEqual(covRep1);
+      expect(covRep1).toEqual(covRep2);
+
+      await runner.onRunEnd();
+    } finally {
+      if (fs.existsSync(tmpDir)) {
+        try {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  });
 });
 
 // ============================================================================
@@ -2847,8 +3055,16 @@ def crash_or_ok(should_crash: bool) -> str:
  */
 function createFuzzEnv(
   fnDef: FunctionDef,
-  optionsOverrides?: Partial<FuzzEnv["options"]>
+  optionsOverrides?: Partial<
+    Omit<FuzzEnv["options"], "measures"> & {
+      measures?: Partial<FuzzEnv["options"]["measures"]>;
+    }
+  >
 ): FuzzEnv {
+  const defaultMeasures = {
+    CoverageMeasure: { enabled: true, weight: 1 },
+    FailedTestMeasure: { enabled: true, weight: 1 },
+  };
   return {
     function: fnDef,
     options: {
@@ -2863,8 +3079,8 @@ function createFuzzEnv(
       useProperty: false,
       useTransformer: false,
       measures: {
-        CoverageMeasure: { enabled: true, weight: 1 },
-        FailedTestMeasure: { enabled: true, weight: 1 },
+        ...defaultMeasures,
+        ...(optionsOverrides?.measures ?? {}),
       },
       generators: {
         RandomInputGenerator: { enabled: true },

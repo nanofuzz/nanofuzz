@@ -33,7 +33,6 @@ export class GoRunner extends AbstractRunner {
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
@@ -398,13 +397,6 @@ export class GoRunner extends AbstractRunner {
   public get staticCoverage(): CoverageMapData | undefined {
     return this._staticCoverage;
   } // fn: staticCoverage
-
-  /**
-   * Returns the dynamic coverage delta captured during the last test execution.
-   */
-  public get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // fn: lastRunCoverage
 
   /**
    * Registers a listener callback triggered on every dynamic coverage update.

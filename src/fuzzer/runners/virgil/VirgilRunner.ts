@@ -10,7 +10,6 @@ import {
 } from "../Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { isError, normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -33,7 +32,6 @@ export class VirgilRunner extends AbstractRunner {
   protected _compileError?: Error;
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _coverageCallback?: (covData: unknown) => void;
@@ -180,54 +178,6 @@ export class VirgilRunner extends AbstractRunner {
           ? normalizeValidatorsMap(hostPayload.validators)
           : undefined;
 
-      // Ingest dynamic coverage data
-      const rawCovData =
-        (typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "coverageData" in hostPayload
-          ? hostPayload.coverageData
-          : undefined) ??
-        (Array.isArray(rawResults) && isRunnerResultItem(rawResults[0])
-          ? rawResults[0].coverageData
-          : undefined);
-
-      if (this._coverageEnabled && this._coverageInfo) {
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
-      }
-
       const results: RunnerResultItem[] = rawResults.map((item, idx) => {
         if (!isRunnerResultItem(item)) {
           let resultData: string;
@@ -243,7 +193,7 @@ export class VirgilRunner extends AbstractRunner {
             source: "host",
           };
         }
-        const itemCov = item.coverageData ?? rawCovData;
+        const itemCov = item.coverageData;
         const vals = item.validators
           ? normalizeValidatorsMap(item.validators)
           : hostValidators;
@@ -443,15 +393,6 @@ export class VirgilRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns coverage metrics recorded from the most recent test run.
-   *
-   * @returns CoverageMapData with hit counts
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
 
   /**
    * Registers a callback invoked whenever dynamic coverage information arrives from the host.

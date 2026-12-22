@@ -241,11 +241,20 @@ export class FuzzExecutor {
       valTime = performance.now() - startValTime;
     }
 
-    // TODO: Remove runner.lastRunCoverage side-channel
-    const activeRunners = this._getActiveRunners(worker, candidate);
-    const coverageHits = activeRunners
-      .map((r) => r.lastRunCoverage)
-      .filter((c): c is RunnerCoverage => c !== undefined);
+    // Collect per-execution coverage hits from input transformation and PUT execution
+    const coverageHits: RunnerCoverage[] = [];
+    if (candidate.transformerResult) {
+      for (const item of candidate.transformerResult.results) {
+        if (item.coverageData) {
+          coverageHits.push(item.coverageData);
+        }
+      }
+    }
+    for (const item of exeOutput.results) {
+      if (item.coverageData) {
+        coverageHits.push(item.coverageData);
+      }
+    }
 
     return {
       result,

@@ -500,7 +500,10 @@ export class CoverageMeasure extends AbstractMeasure {
       const fileSummary = fileCov.toSummary();
       const raw = fileCov.data;
       const data: FileCoverageData =
-        typeof raw === "object" && raw !== null && "data" in raw && isFileCoverageData(raw.data)
+        typeof raw === "object" &&
+        raw !== null &&
+        "data" in raw &&
+        isFileCoverageData(raw.data)
           ? raw.data
           : isFileCoverageData(raw)
             ? raw
@@ -1432,12 +1435,24 @@ export function emptyCoverageMapData(files: string[]): CoverageMapData {
   return cov;
 } // fn: emptyCoverageMapData
 
+/**
+ * Checks if the given value is file coverage data.
+ *
+ * @param val The value to check.
+ * @returns True if the value is a record of file coverage data, false otherwise.
+ */
 export function isRecordOfFileCoverageData(
   val: unknown
 ): val is Record<string, FileCoverageData> {
   return typeof val === "object" && val !== null;
 } // fn: isRecordOfFileCoverageData
 
+/**
+ * Checks if the given value is file coverage data.
+ *
+ * @param obj The value to check.
+ * @returns True if the value is file coverage data, false otherwise.
+ */
 function isFileCoverageData(obj: unknown): obj is FileCoverageData {
   return typeof obj === "object" && obj !== null && "statementMap" in obj;
 } // fn: isFileCoverageData
@@ -1562,5 +1577,5 @@ export function formatLineRanges(lines: number[]): string {
   return ranges.join(", ");
 } // fn: formatLineRanges
 
-export { isPythonCoverageMapData, isPythonCoverageMapData as isFullCoverage };
+export { isPythonCoverageMapData };
 export { FileCoverage } from "istanbul-lib-coverage";
