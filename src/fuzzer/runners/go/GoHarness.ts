@@ -623,23 +623,12 @@ function generateGoHarnessSource(
 \t\t\t\t\t\t\tif msg == "" { msg = "assertion failed" }
 \t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
 \t\t\t\t\t\t} else {
-\t\t\t\t\t\t\trStr := fmt.Sprint(r)
-\t\t\t\t\t\t\tlower := strings.ToLower(rStr)
-\t\t\t\t\t\t\tif strings.HasPrefix(lower, "unsatisfied assumption") {
-\t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\t\tprefix := "unsatisfied assumption:"
-\t\t\t\t\t\t\t\tvar msg string
-\t\t\t\t\t\t\t\tif strings.HasPrefix(lower, prefix) {
-\t\t\t\t\t\t\t\t\tmsg = strings.TrimSpace(rStr[len(prefix):])
-\t\t\t\t\t\t\t\t} else {
-\t\t\t\t\t\t\t\t\tmsg = rStr
-\t\t\t\t\t\t\t\t}
-\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: msg}
-\t\t\t\t\t\t\t} else if strings.HasPrefix(lower, "assertion failed") {
+							rStr := fmt.Sprint(r)
+							if strings.HasPrefix(strings.ToLower(rStr), "assertion failed") {
 \t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
 \t\t\t\t\t\t\t\tprefix := "assertion failed:"
 \t\t\t\t\t\t\t\tvar msg string
-\t\t\t\t\t\t\t\tif strings.HasPrefix(lower, prefix) {
+								if strings.HasPrefix(strings.ToLower(rStr), prefix) {
 \t\t\t\t\t\t\t\t\tmsg = strings.TrimSpace(rStr[len(prefix):])
 \t\t\t\t\t\t\t\t} else {
 \t\t\t\t\t\t\t\t\tmsg = rStr
@@ -667,7 +656,10 @@ function generateGoHarnessSource(
     .join("\n");
 
   let rendered = template
-    .replaceAll("/* __NANOFUZZ_IMPORTS__ */", hasPrng ? '\t"math/rand"\n' : "")
+    .replaceAll(
+      "/* __NANOFUZZ_IMPORTS__ */",
+      `${hasPrng ? '\t"math/rand"\n' : ""}${validatorBlocks.length > 0 ? '\t"strings"\n' : ""}`
+    )
     .replaceAll("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replaceAll("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
     .replaceAll("/* __NANOFUZZ_VALIDATORS__ */", validatorBlocks.join("\n"))

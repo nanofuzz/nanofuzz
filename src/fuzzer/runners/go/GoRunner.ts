@@ -1,10 +1,6 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
-import {
-  RunnerInput,
-  RunnerOverrides,
-  RunnerResult,
-} from "../Types";
+import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -137,23 +133,6 @@ export class GoRunner extends AbstractRunner {
       return { results: [{ tag: "timeout" }], seq, env: {} };
     }
     const err = error instanceof Error ? error : new Error(String(error));
-    const lower = err.message.toLowerCase();
-    if (
-      err.name === "UnsatisfiedAssumption" ||
-      err.name === "UnsatisfiedAssumptionError" ||
-      lower.startsWith("unsatisfied assumption")
-    ) {
-      return {
-        results: [
-          {
-            tag: "skip",
-            message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
-          },
-        ],
-        seq,
-        env: {},
-      };
-    }
     return {
       results: [
         {

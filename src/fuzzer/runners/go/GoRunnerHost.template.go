@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
-	"strings"
 	"time"
 
 	"github.com/nanofuzz/runtime"
@@ -153,20 +152,8 @@ func main() {
 							isSkip = true
 							skipMsg = u.Message
 						} else {
-							rStr := fmt.Sprint(r)
-							lower := strings.ToLower(rStr)
-							if strings.HasPrefix(lower, "unsatisfied assumption") {
-								isSkip = true
-								prefix := "unsatisfied assumption:"
-								if strings.HasPrefix(lower, prefix) {
-									skipMsg = strings.TrimSpace(rStr[len(prefix):])
-								} else {
-									skipMsg = rStr
-								}
-							} else {
-								panicked = r
-								panicStack = string(debug.Stack())
-							}
+							panicked = r
+							panicStack = string(debug.Stack())
 						}
 					}
 				}()

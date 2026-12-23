@@ -151,7 +151,7 @@ func CheckValid(mode int, expr string) string {
     const runner = new GoRunner(goFile, "CheckValid", env);
     await runner.onRunStart();
 
-    // 1. runtime.Assume (struct value)
+    // runtime.Assume (struct value)
     const res1 = await runner.run([1, "Ub"]);
     expect(res1.results[0].tag).toBe("skip");
     if (res1.results[0].tag === "skip") {
@@ -160,7 +160,7 @@ func CheckValid(mode int, expr string) string {
       );
     }
 
-    // 2. Pointer *runtime.UnsatisfiedAssumptionError
+    // Pointer *runtime.UnsatisfiedAssumptionError
     const res2 = await runner.run([2, "Ub"]);
     expect(res2.results[0].tag).toBe("skip");
     if (res2.results[0].tag === "skip") {
@@ -169,16 +169,16 @@ func CheckValid(mode int, expr string) string {
       );
     }
 
-    // 3. Formatted error with "unsatisfied assumption:"
+    // A formatted error string is not an assumption type.
     const res3 = await runner.run([3, "Ub"]);
-    expect(res3.results[0].tag).toBe("skip");
-    if (res3.results[0].tag === "skip") {
-      expect(res3.results[0].message).toBe(
-        "Expression must be syntactically valid"
+    expect(res3.results[0].tag).toBe("error");
+    if (res3.results[0].tag === "error") {
+      expect(res3.results[0].message).toContain(
+        "unsatisfied assumption: Expression must be syntactically valid"
       );
     }
 
-    // 4. Valid input returns value
+    // Valid input returns a value.
     const resOk = await runner.run([1, "1 + 2"]);
     expect(resOk.results[0].tag).toBe("value");
     if (resOk.results[0].tag === "value") {

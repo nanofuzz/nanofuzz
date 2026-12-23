@@ -30,7 +30,6 @@ export class VirgilRunner extends AbstractRunner {
   protected _harnessDir: string | undefined = undefined;
   protected _compileError?: Error;
   protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
 
@@ -63,7 +62,6 @@ export class VirgilRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
 
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
@@ -93,7 +91,6 @@ export class VirgilRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
 
     if (fs.existsSync(this._harnessBinary)) {

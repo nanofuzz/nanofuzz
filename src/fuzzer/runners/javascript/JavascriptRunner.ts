@@ -167,9 +167,6 @@ export class JavascriptRunner extends AbstractRunner {
     if (!isError(error)) {
       throw error;
     }
-    this._coverageInfo = this._staticCoverage
-      ? structuredClone(this._staticCoverage)
-      : undefined;
     if (error.name === PutTimeoutName) {
       return { results: [{ tag: "timeout" }], seq, env: {} };
     }

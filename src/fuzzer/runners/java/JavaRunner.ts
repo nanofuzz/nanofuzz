@@ -253,10 +253,6 @@ export class JavaRunner extends AbstractRunner {
         );
       }
 
-      if (results.some((r) => r.tag === "timeout")) {
-        this.killHost();
-      }
-
       return {
         results,
         seq,

@@ -34,7 +34,6 @@ export class OxcamlRunner extends AbstractRunner {
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
 
@@ -57,7 +56,6 @@ export class OxcamlRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -77,7 +75,6 @@ export class OxcamlRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
 
     // Yield so all runners in Promise.all finish synchronous compilation
@@ -255,7 +252,6 @@ export class OxcamlRunner extends AbstractRunner {
           this._coverageInfo[normKey] = sCov;
         }
       }
-      this._staticCoverage = structuredClone(this._coverageInfo);
       this._pgmFiles = Object.keys(allStaticCov);
     }
 
@@ -277,7 +273,6 @@ export class OxcamlRunner extends AbstractRunner {
           typeof rawCovVal === "string" ? JSON.parse(rawCovVal) : rawCovVal;
         if (isRecordOfFileCoverageData(rawCov)) {
           this._coverageInfo = rawCov;
-          this._staticCoverage = structuredClone(rawCov);
           this._pgmFiles = Object.keys(rawCov);
         }
       } catch {
