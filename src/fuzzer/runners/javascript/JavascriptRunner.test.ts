@@ -1053,16 +1053,12 @@ module.exports = { loopTimeout };
     fs.writeFileSync(jsPath, jsCode);
 
     try {
-      let capturedCov: unknown;
       const runner = new JavascriptRunner(jsPath, "loopTimeout");
-      runner.onCoverage((cov) => {
-        capturedCov = cov;
-      });
       await runner.onRunStart();
 
       const timeoutRes = await runner.run([5], 100);
       expect(timeoutRes.results[0].tag).toBe("timeout");
-      expect(capturedCov).toBeDefined();
+      expect(timeoutRes.results[0].coverageData).toBeDefined();
 
       await runner.onRunEnd();
     } finally {
@@ -1319,6 +1315,9 @@ export function x(
       // 2. Execute test run calling function x([])
       const res = await runner.run([[]], 2000);
       expect(res.results[0].tag).toBe("value");
+      for (const item of res.results) {
+        if (item.coverageData) measure.recordHits(item.coverageData);
+      }
 
       if (res.results[0].tag === "value") {
         const testResult: FuzzTestResult = {
@@ -1539,6 +1538,9 @@ export function x(
       for (let tick = 1; tick <= 2; tick++) {
         measure.onBeforeNextTestExecution();
         const r = await runner.run([[]], 2000);
+        for (const item of r.results) {
+          if (item.coverageData) measure.recordHits(item.coverageData);
+        }
         if (r.results[0]?.tag === "value") {
           measure.measure(
             {
@@ -1708,6 +1710,9 @@ export function x(): number {
       // Dynamic coverage is still collected during test execution
       const res = await runner.run([], 2000);
       expect(res.results[0].tag).toBe("value");
+      for (const item of res.results) {
+        if (item.coverageData) measure.recordHits(item.coverageData);
+      }
 
       if (res.results[0].tag === "value") {
         const testResult: FuzzTestResult = {

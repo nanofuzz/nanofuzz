@@ -8,7 +8,11 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { RunnerCoverage, RunnerResult, ValidatorResult } from "./runners/Types";
+import {
+  FuzzCoverageHits,
+  RunnerResult,
+  ValidatorResult,
+} from "./runners/Types";
 import {
   FuzzOptions,
   FuzzPinnedTest,
@@ -31,7 +35,7 @@ export interface FuzzWorkerContext {
 export interface FuzzExecutionOutput {
   result: FuzzTestResult;
   exeOutput?: RunnerResult;
-  coverageHits: RunnerCoverage[];
+  coverageHits: FuzzCoverageHits[];
   valTime: number;
   runTime: number;
 }
@@ -242,7 +246,7 @@ export class FuzzExecutor {
     }
 
     // Collect per-execution coverage hits from input transformation and PUT execution
-    const coverageHits: RunnerCoverage[] = [];
+    const coverageHits: FuzzCoverageHits[] = [];
     if (candidate.transformerResult) {
       for (const item of candidate.transformerResult.results) {
         if (item.coverageData) {
@@ -278,7 +282,7 @@ export class FuzzExecutor {
     result: FuzzTestResult,
     candidate: TransformedInputAndSource,
     generator: CompositeInputGenerator,
-    coverageHits?: RunnerCoverage[]
+    coverageHits?: FuzzCoverageHits[]
   ): { measureTime: number } {
     result.category = categorizeResult(result);
 

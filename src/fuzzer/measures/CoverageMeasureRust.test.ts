@@ -157,6 +157,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement1 = measure.measure(
       {
@@ -178,6 +181,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement2 = measure.measure(
       {
@@ -320,6 +326,9 @@ pub fn calculate(x: i32) -> i32 {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }

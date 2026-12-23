@@ -124,6 +124,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement1 = measure.measure(
       {
@@ -145,6 +148,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement2 = measure.measure(
       {
@@ -281,6 +287,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }
@@ -451,10 +460,15 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
       // Verify dynamic hits recorded for external library
       const extFile = importFiles.find((f) => f.includes("ext_dep.ml"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
-      expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
-      expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
-      expect(extCov.b["0"]).toEqual([1, 0]);
+      for (const result of resImports.results) {
+        const extCov = result.coverageData?.[extFile!];
+        expect(extCov).toBeDefined();
+        if (extCov) {
+          expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
+          expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
+          expect(extCov.b["0"]).toEqual([1, 0]);
+        }
+      }
 
       await runnerImports.onRunEnd();
     } finally {

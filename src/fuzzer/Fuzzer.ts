@@ -31,6 +31,7 @@ import {
   CurrentRunStats,
 } from "./Types";
 import { MeasureFactory } from "./measures/MeasureFactory";
+import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
@@ -47,7 +48,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { RunnerResult } from "./runners/Types";
+import { FuzzCoverageHits, RunnerResult } from "./runners/Types";
 import { CompilerStaleness } from "./compilers/Types";
 import { getToolVersion } from "../ToolVersion";
 import { GeneratorExhaustedError } from "./generators/Types";
@@ -942,8 +943,13 @@ export class Tester {
             : Infinity;
         };
 
+        const coverageHits: FuzzCoverageHits[] = [];
+        let transformerResultForCoverage: RunnerResult | undefined;
+
         if (this._interruptedQueue.length > 0) {
-          result.inputGenerated = this._interruptedQueue.shift()!;
+          const interruptedInput = this._interruptedQueue.shift()!;
+          result.inputGenerated = interruptedInput;
+          transformerResultForCoverage = interruptedInput.transformerResult;
           if (runStats.counters.inputsInterrupted > 0) {
             runStats.counters.inputsInterrupted--;
           } else if (this._results.stats.counters.inputsInterrupted > 0) {
@@ -963,6 +969,7 @@ export class Tester {
             throw e;
           }
           result.inputGenerated = transformedInput;
+          transformerResultForCoverage = transformedInput.transformerResult;
 
           // Process transformer result if candidate was skipped/errored by transformer
           if (transformedInput.transformerResult) {
@@ -1011,6 +1018,11 @@ export class Tester {
             this._state = "crashed";
             this._results.stopReason = FuzzStopReason.CRASH;
             throw e;
+          }
+        }
+        if (transformerResultForCoverage) {
+          for (const item of transformerResultForCoverage.results) {
+            if (item.coverageData) coverageHits.push(item.coverageData);
           }
         }
         result.timers.gen = performance.now() - startGenTime; // total time: input generation
@@ -1136,6 +1148,9 @@ export class Tester {
             }
           }
           result.timers.run = performance.now() - startRunTime; // stop timer
+          for (const item of exeOutput.results) {
+            if (item.coverageData) coverageHits.push(item.coverageData);
+          }
           const primaryExe = exeOutput.results[0];
           if (primaryExe) {
             switch (primaryExe.tag) {
@@ -1354,6 +1369,11 @@ export class Tester {
 
         // Take measurements for this test run
         {
+          for (const hits of coverageHits) {
+            for (const measure of this._measures) {
+              if (measure instanceof CoverageMeasure) measure.recordHits(hits);
+            }
+          }
           const startMeasureTime = performance.now(); // start timer
           const measurements = this._measures.map((e) =>
             e.measure(result.inputGenerated, result)

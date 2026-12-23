@@ -1,5 +1,5 @@
 import { AbstractHost } from "./AbstractHost";
-import { RunnerCoverage, RunnerResult } from "./Types";
+import { FuzzCoverageHitsMap, RunnerResult } from "./Types";
 
 /**
  * Abstract test runner class
@@ -34,18 +34,9 @@ export abstract class AbstractRunner {
   /**
    * Optional coverage info captured during test runner initialization or execution.
    */
-  public get coverageInfo(): RunnerCoverage | undefined {
+  public get coverageInfo(): FuzzCoverageHitsMap | undefined {
     return undefined;
   } // get: coverageInfo
-
-  /**
-   * Registers a callback to receive coverage hits after test execution.
-   *
-   * @param `callback` function called when coverage hits are produced
-   */
-  public onCoverage(_callback: (covData: unknown) => void): void {
-    // Default no-op
-  } // fn: onCoverage
 
   /**
    * Called prior to the start of the run

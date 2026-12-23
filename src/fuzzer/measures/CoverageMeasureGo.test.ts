@@ -376,9 +376,14 @@ func Compute(n int) int {
       // Verify dynamic hits recorded for external module
       const extFile = importFiles.find((f) => f.includes("ext_dep"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
-      expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
-      expect(extCov.b["0"]).toEqual([1, 0]);
+      for (const result of resImports.results) {
+        const extCov = result.coverageData?.[extFile!];
+        expect(extCov).toBeDefined();
+        if (extCov) {
+          expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
+          expect(extCov.b["0"]).toEqual([1, 0]);
+        }
+      }
 
       runnerImports.killHost();
     } finally {

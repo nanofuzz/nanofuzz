@@ -1207,6 +1207,24 @@ function generateVirgilHarnessHost(
     }
   }
 
+  fnCallCode = fnCallCode
+    .replace(
+      /(var itemKeys = Array<string>\.new\()(\d+)(\);)/g,
+      (_match, prefix, length, suffix) =>
+        `${prefix}${Number(length) + 1}${suffix}`
+    )
+    .replace(
+      /(var itemVals = Array<Msgpck>\.new\()(\d+)(\);)/g,
+      (_match, prefix, length, suffix) =>
+        `${prefix}${Number(length) + 1}${suffix}`
+    )
+    .replaceAll(
+      "resultsList[r] = MsgpckMap.new(itemKeys, itemVals);",
+      'itemKeys[itemKeys.length - 1] = "coverageData";\n' +
+        "                itemVals[itemVals.length - 1] = buildCoverageData();\n" +
+        "                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);"
+    );
+
   let buildCovCode = "        return MsgpckNil.new();";
   if (staticCovMap && allTrackedFiles && allTrackedFiles.length > 0) {
     const fileBlocks: string[] = [];

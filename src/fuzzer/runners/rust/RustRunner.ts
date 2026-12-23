@@ -35,7 +35,6 @@ export class RustRunner extends AbstractRunner {
   protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
   protected _abortSimulation?: { stderr: string; exitCode: number };
 
   constructor(
@@ -188,7 +187,6 @@ export class RustRunner extends AbstractRunner {
               }
             }
           }
-          this._coverageCallback?.(rawCovData);
         }
       }
 
@@ -388,13 +386,6 @@ export class RustRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Registers a callback to be invoked with coverage data.
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Kills the running host process if active.

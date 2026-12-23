@@ -49,7 +49,6 @@ export class JavaRunner extends AbstractRunner {
   protected _directImportClasspath: string[] = [];
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   constructor(
     filename: string,
@@ -81,13 +80,6 @@ export class JavaRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Registers a callback to receive coverage hits after each test execution.
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Prepares the runner, compiles the target if stale, and launches the JVM daemon host.
@@ -251,7 +243,6 @@ export class JavaRunner extends AbstractRunner {
             }
           }
         }
-        this._coverageCallback?.(dynamicCoverage);
       }
 
       if (

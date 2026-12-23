@@ -35,7 +35,6 @@ export class GoRunner extends AbstractRunner {
   protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   /**
    * Initializes a Go runner instance for the specified target file and function.
@@ -397,15 +396,6 @@ export class GoRunner extends AbstractRunner {
   public get staticCoverage(): CoverageMapData | undefined {
     return this._staticCoverage;
   } // fn: staticCoverage
-
-  /**
-   * Registers a listener callback triggered on every dynamic coverage update.
-   *
-   * @param callback Function invoked with dynamic coverage data
-   */
-  public setCoverageCallback(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: setCoverageCallback
 
   /**
    * Terminates the active Go host process and clears internal host reference.

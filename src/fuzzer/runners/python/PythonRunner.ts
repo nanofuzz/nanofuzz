@@ -1,6 +1,6 @@
 import { AbstractRunner } from "../AbstractRunner";
 import {
-  PythonCoverageMapData,
+  FuzzCoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
@@ -8,7 +8,6 @@ import {
   TypeHint,
 } from "../Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
@@ -38,11 +37,9 @@ export class PythonRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _host: PythonHost | undefined = undefined;
   protected _seq = 0;
-  protected _coverageInfo?: PythonCoverageMapData = undefined;
-  protected _staticCoverage?: PythonCoverageMapData = undefined;
+  protected _coverageInfo?: FuzzCoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
   protected _overrides: RunnerOverrides;
   protected _pythonEnv: PythonEnv | undefined;
   protected static _envs: Map<string, { env: PythonEnv; expiresAt: number }> =
@@ -85,7 +82,7 @@ export class PythonRunner extends AbstractRunner {
   public async onRunStart(): Promise<void> {
     await super.onRunStart();
     this._killHost();
-    this._staticCoverage = undefined;
+    this._coverageInfo = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -213,37 +210,11 @@ export class PythonRunner extends AbstractRunner {
         );
       }
 
-      if (this._coverageInfo) {
-        for (const item of result.results) {
-          const covData = item.coverageData;
-          if (isRecordOfFileCoverageData(covData)) {
-            for (const [filename, fileCov] of Object.entries(covData)) {
-              if (this._coverageInfo[filename]) {
-                const lines: number[] = [];
-                if (fileCov.statementMap && fileCov.s) {
-                  for (const [sKey, hits] of Object.entries(fileCov.s)) {
-                    if (hits > 0 && fileCov.statementMap[sKey]) {
-                      lines.push(fileCov.statementMap[sKey].start.line);
-                    }
-                  }
-                }
-                this._coverageInfo[filename].lines = lines;
-              }
-            }
-          }
-        }
-      }
-
       return result;
     } catch (e: unknown) {
       this._killHost();
       if (!isError(e)) {
         throw e;
-      }
-      if (this._staticCoverage) {
-        this._coverageInfo = structuredClone(this._staticCoverage);
-      } else {
-        this._coverageInfo = undefined;
       }
       if (e.name === PutTimeoutName) {
         return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
@@ -287,18 +258,9 @@ export class PythonRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any
    */
-  public override get coverageInfo(): PythonCoverageMapData | undefined {
+  public override get coverageInfo(): FuzzCoverageHitsMap | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
-
-  /**
-   * Registers a callback to be invoked with coverage data
-   *
-   * @param callback the callback to register
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Returns the python environment for a file
@@ -617,7 +579,7 @@ export class PythonRunner extends AbstractRunner {
     );
 
     const scopeConfig = parseCoverageScope(coverageScopeRaw);
-    const isRespawn = this._staticCoverage !== undefined;
+    const isRespawn = this._coverageInfo !== undefined;
     const collectStaticCoverage =
       this._coverageEnabled &&
       this._overrides.acceptsStaticCoverage === true &&
@@ -664,28 +626,11 @@ export class PythonRunner extends AbstractRunner {
     if (okcode === "READY") {
       this._host = host;
 
-      // Get the static coverage structure, which the host sends once. The
-      // dynamic `lines`/`arcs` are filled in by each `run`.
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-      if (!isRespawn) {
-        const extracted = extractStartupCoverage(rawCov);
-        if (extracted) {
-          this._coverageInfo = extracted.covInfo;
-          this._pgmFiles = extracted.files;
-        } else {
-          this._coverageInfo = {};
-          this._pgmFiles = [];
-        }
-        this._staticCoverage = structuredClone(this._coverageInfo);
-      } else {
-        const extracted = extractStartupCoverage(rawCov);
-        if (extracted?.files && extracted.files.length > 0) {
-          this._pgmFiles = extracted.files;
-        }
-        if (this._staticCoverage) {
-          this._coverageInfo = structuredClone(this._staticCoverage);
-        }
+      if (!isRespawn && isRecordOfFileCoverageData(rawCov)) {
+        this._coverageInfo = rawCov;
+        this._pgmFiles = Object.keys(rawCov);
       }
       return host;
     } else {
@@ -976,55 +921,3 @@ export type BranchExit = {
   dest: number; // arc target, for matching against `Arc`s
   line: number; // where to display this exit
 };
-
-function extractStartupCoverage(val: unknown):
-  | {
-      covInfo: PythonCoverageMapData;
-      files: string[];
-      coverageFileMap?: CoverageMapData;
-    }
-  | undefined {
-  if (
-    isRecord(val) &&
-    "covInfo" in val &&
-    isRecord(val.covInfo) &&
-    !("executable" in val.covInfo) &&
-    "files" in val &&
-    Array.isArray(val.files)
-  ) {
-    const files = val.files.filter((f): f is string => typeof f === "string");
-    const coverageFileMap =
-      "coverageFileMap" in val &&
-      isRecordOfFileCoverageData(val.coverageFileMap)
-        ? val.coverageFileMap
-        : undefined;
-    if (isPythonCoverageMapData(val.covInfo)) {
-      return { covInfo: val.covInfo, files, coverageFileMap };
-    }
-  }
-  return undefined;
-} // fn: extractStartupCoverage
-
-export function isPythonCoverageMapData(
-  val: unknown
-): val is PythonCoverageMapData {
-  if (!isRecord(val)) return false;
-  const values = Object.values(val);
-  if (values.length === 0) return true;
-  return values.every(
-    (item) =>
-      isRecord(item) &&
-      "executable" in item &&
-      "functions" in item &&
-      "branches" in item &&
-      Array.isArray(item.executable)
-  );
-} // fn: isPythonCoverageMapData
-
-export {
-  Arc,
-  PythonFileCoverageData,
-  PythonCoverageMapData,
-  RunnerCoverage,
-} from "../Types";
-export type { PythonEnv } from "./PythonHost";

@@ -1,5 +1,18 @@
-import { CoverageMapData } from "istanbul-lib-coverage";
+import { FileCoverageData } from "istanbul-lib-coverage";
 import { ExceptionDetails, ValidatorJudgment, VmGlobals } from "../Types";
+
+/**
+ * Coverage hits for statements, branches, and functions plus mapping to source
+ */
+export type FuzzCoverageHitsMap = Record<string, Required<FileCoverageData>>;
+
+/**
+ * Coverage hits for statements, branches, and functions (no map data).
+ */
+export type FuzzCoverageHits = Record<
+  string,
+  Required<Pick<FileCoverageData, "s" | "f" | "b">>
+>;
 
 /**
  * Overrides for configuring runner instances.
@@ -7,27 +20,6 @@ import { ExceptionDetails, ValidatorJudgment, VmGlobals } from "../Types";
 export interface RunnerOverrides {
   acceptsStaticCoverage?: true;
 }
-
-/**
- * Coverage reported for one file in Python.
- */
-export type PythonFileCoverageData = {
-  executable: number[]; // static: all executable lines
-  functions: FunctionInfo[]; // static: all functions
-  branches: BranchInfo[]; // static: all branch points
-  lines?: number[]; // dynamic: lines executed by this one call
-  arcs?: Arc[]; // dynamic: arcs taken by this one call
-};
-
-/**
- * Coverage for the entire program under test in Python.
- */
-export type PythonCoverageMapData = Record<string, PythonFileCoverageData>;
-
-/**
- * Unified runner coverage data: Istanbul CoverageMapData for JS/TS, or PythonCoverageMapData for Python.
- */
-export type RunnerCoverage = CoverageMapData | PythonCoverageMapData;
 
 /**
  * A function in the program under test. `lines` holds only the function's own
@@ -40,25 +32,6 @@ export type FunctionInfo = {
   startLine: number; // first executable line of the body
   endLine: number; // last executable line of the body
   lines: number[]; // the function's own executable lines
-};
-
-/**
- * A branch point: a line with more than one possible exit.
- */
-export type BranchInfo = {
-  line: number; // the branching line
-  exits: BranchExit[]; // every destination it can reach
-};
-
-/**
- * One possible exit from a branch. `dest` is the raw arc target, used to match
- * against the arcs actually taken. coverage.py uses non-positive `dest` values
- * to mean "left the enclosing scope"; those have no line of their own, so
- * `line` reports where to display them (the branch line itself).
- */
-export type BranchExit = {
-  dest: number; // arc target, for matching against `Arc`s
-  line: number; // where to display this exit
 };
 
 /**
@@ -86,25 +59,25 @@ export type ValidatorResult =
 export type RunnerResultItem =
   | {
       tag: "timeout";
-      coverageData?: CoverageMapData;
+      coverageData?: FuzzCoverageHits;
       validators?: Record<string, ValidatorResult>;
     }
   | ({
       tag: "error";
       source?: "put" | "host"; // if the error originated within the put
-      coverageData?: CoverageMapData;
+      coverageData?: FuzzCoverageHits;
       validators?: Record<string, ValidatorResult>;
     } & ExceptionDetails)
   | {
       tag: "skip";
       message: string;
-      coverageData?: CoverageMapData;
+      coverageData?: FuzzCoverageHits;
       validators?: Record<string, ValidatorResult>;
     }
   | {
       tag: "value";
       value: unknown;
-      coverageData?: CoverageMapData;
+      coverageData?: FuzzCoverageHits;
       validators?: Record<string, ValidatorResult>;
     };
 
@@ -141,9 +114,3 @@ export type RunnerInput = {
     debugData?: true;
   };
 };
-
-/**
- * A transition between two lines, as `[from, to]`. Runners that measure branch
- * coverage report which of these a call took.
- */
-export type Arc = [number, number];

@@ -144,6 +144,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (resNegative.results[0].tag === "value") {
       expect(resNegative.results[0].value).toBe(5);
     }
@@ -168,6 +171,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (resPositive.results[0].tag === "value") {
       expect(resPositive.results[0].value).toBe(10);
     }
@@ -318,6 +324,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }

@@ -837,12 +837,8 @@ def sample(prng: int) -> float:
     try {
       const pgm = ProgramFactory.fromFile(pyPath);
       const fnDef = pgm.functionsExported["add_nums"];
-      const env = createFuzzEnv(fnDef, {
-        measures: {
-          CoverageMeasure: { enabled: false, weight: 0 },
-          FailedTestMeasure: { enabled: true, weight: 1 },
-        },
-      });
+      const env = createFuzzEnv(fnDef);
+      env.options.measures.CoverageMeasure.enabled = false;
       const runner = new PythonRunner(pyPath, "add_nums", env);
       await runner.onRunStart();
 
@@ -1998,34 +1994,37 @@ def uncalled_func(y: int) -> int:
       });
       await runner.onRunStart();
 
-      // 1. Check runner.coverageInfo immediately after onRunStart before running any test inputs.
-      // Expect initial static analysis (executable, functions, branches) for the file.
+      // Check runner.coverageInfo immediately after onRunStart before running any test inputs.
+      // Expect initial static analysis (statementMap, fnMap, branchMap) for the file.
       expect(runner.coverageInfo).toBeDefined();
       const realPyPath = getRealPath(pyPath);
       const initialCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(initialCov).toBeDefined();
-      expect(initialCov?.executable).toBeDefined();
-      expect(initialCov?.executable?.length).toBeGreaterThan(0);
-      expect(initialCov?.functions).toBeDefined();
-      expect(initialCov?.functions?.length).toBeGreaterThanOrEqual(2);
-      expect(initialCov?.branches).toBeDefined();
+      expect(initialCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
+      expect(initialCov?.fnMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.fnMap ?? {}).length
+      ).toBeGreaterThanOrEqual(2);
+      expect(initialCov?.branchMap).toBeDefined();
 
-      // 2. Execute a normal test run.
-      // Expect runner.coverageInfo to retain static fields (executable, functions, branches) plus dynamic fields (lines, arcs).
+      // Execute a normal test run.
+      // Expect runner.coverageInfo to retain static fields (statementMap, fnMap, branchMap) with dynamic hit counts in execution results.
       const valRes = await runner.run([5], 10000);
       expect(valRes.results[0].tag).toBe("value");
       expect(runner.coverageInfo).toBeDefined();
       const runCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(runCov).toBeDefined();
-      expect(runCov?.executable).toBeDefined();
-      expect(runCov?.executable?.length).toBeGreaterThan(0);
-      expect(runCov?.functions).toBeDefined();
-      expect(runCov?.lines).toBeDefined();
+      expect(runCov?.statementMap).toBeDefined();
+      expect(Object.keys(runCov?.statementMap ?? {}).length).toBeGreaterThan(0);
+      expect(runCov?.fnMap).toBeDefined();
 
-      // 3. Execute a test run that times out using a second runner/file.
-      // Expect runner.coverageInfo to RETAIN the static structure (executable, functions, branches)
+      // Execute a test run that times out using a second runner/file.
+      // Expect runner.coverageInfo to RETAIN the static structure (statementMap, fnMap, branchMap)
       // rather than being wiped to undefined.
       const pyPath2 = path.join(tmpDir, "timeoutModule.py");
       const pyTimeoutCode = `
@@ -2047,9 +2046,11 @@ def process_val(x: int) -> int:
       const timeoutCov =
         runner2.coverageInfo?.[pyPath2] ?? runner2.coverageInfo?.[realPyPath2];
       expect(timeoutCov).toBeDefined();
-      expect(timeoutCov?.executable).toBeDefined();
-      expect(timeoutCov?.executable?.length).toBeGreaterThan(0);
-      expect(timeoutCov?.functions).toBeDefined();
+      expect(timeoutCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(timeoutCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
+      expect(timeoutCov?.fnMap).toBeDefined();
 
       await runner.onRunEnd();
       await runner2.onRunEnd();
@@ -2359,17 +2360,16 @@ def x(val: int) -> int:
       const initialCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(initialCov).toBeDefined();
-      expect(initialCov?.executable).toBeDefined();
-      expect(initialCov?.executable?.length).toBeGreaterThan(0);
-      expect(initialCov?.lines).toBeUndefined();
+      expect(initialCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
 
       // Dynamic coverage is still collected during test execution
       const res = await runner.run([0], 10000);
+      expect(res.results.length).toBe(1);
       expect(res.results[0].tag).toBe("value");
-      expect(
-        runner.coverageInfo?.[realPyPath]?.lines ??
-          runner.coverageInfo?.[pyPath]?.lines
-      ).toEqual([5]);
+      expect(res.results[0].coverageData).toBeDefined();
 
       if (res.results[0]?.tag === "value") {
         const testResult: FuzzTestResult = {
@@ -2921,7 +2921,7 @@ app_file = os.path.realpath(os.path.join(tmpdir, 'app.py'))
 calc_file = os.path.realpath(os.path.join(tmpdir, 'calc.py'))
 sys.path.insert(0, tmpdir)
 import app
-cov = coverage.Coverage(branch=True, source=[tmpdir])
+cov = coverage.Coverage(branch=True, source=[tmpdir], data_file=None)
 cov.start()
 res = app.compute(5)
 cov.stop()
@@ -2971,11 +2971,14 @@ print(json.dumps(out))
 
         const appCov = rawItemCov[normApp!];
         const calcCov = rawItemCov[normCalc!];
+        const staticCov = runner.coverageInfo!;
+        const appStatic = staticCov[normApp!];
+        const calcStatic = staticCov[normCalc!];
 
-        // Cross-check: every single line reported by coverage.py must have hit count >= 1 in our collector
+        // Cross-check: every line reported by coverage.py must have hit count >= 1 in our collector
         const calcHitLines = Object.entries(calcCov.s)
           .filter(([, hits]) => hits > 0)
-          .map(([sKey]) => calcCov.statementMap[sKey].start.line);
+          .map(([sKey]) => calcStatic.statementMap[sKey].start.line);
 
         for (const l of covPyData.calc_lines) {
           expect(calcHitLines).toContain(l);
@@ -2983,7 +2986,7 @@ print(json.dumps(out))
 
         const appHitLines = Object.entries(appCov.s)
           .filter(([, hits]) => hits > 0)
-          .map(([sKey]) => appCov.statementMap[sKey].start.line);
+          .map(([sKey]) => appStatic.statementMap[sKey].start.line);
 
         for (const l of covPyData.app_lines) {
           expect(appHitLines).toContain(l);
@@ -2993,7 +2996,7 @@ print(json.dumps(out))
         expect(calcCov.f["0"]).toBe(5);
 
         // loop_accum loop executes 5 times -> loop body statement executes 5 times
-        const loopBodyStmt = Object.entries(calcCov.statementMap).find(
+        const loopBodyStmt = Object.entries(calcStatic.statementMap).find(
           ([, loc]) => loc.start.line === 9
         );
         expect(loopBodyStmt).toBeDefined();
@@ -3002,7 +3005,7 @@ print(json.dumps(out))
         }
 
         // Branch arm checks: factorial if n <= 1 took true branch once (base case) and false branch 4 times
-        const factBranch = Object.entries(calcCov.branchMap).find(
+        const factBranch = Object.entries(calcStatic.branchMap).find(
           ([, b]) => b.line === 2
         );
         expect(factBranch).toBeDefined();
@@ -3055,17 +3058,9 @@ print(json.dumps(out))
  */
 function createFuzzEnv(
   fnDef: FunctionDef,
-  optionsOverrides?: Partial<
-    Omit<FuzzEnv["options"], "measures"> & {
-      measures?: Partial<FuzzEnv["options"]["measures"]>;
-    }
-  >
+  optionsOverrides?: Record<string, unknown>
 ): FuzzEnv {
-  const defaultMeasures = {
-    CoverageMeasure: { enabled: true, weight: 1 },
-    FailedTestMeasure: { enabled: true, weight: 1 },
-  };
-  return {
+  const env: FuzzEnv = {
     function: fnDef,
     options: {
       argDefaults: ArgDef.getDefaultOptions(),
@@ -3079,8 +3074,8 @@ function createFuzzEnv(
       useProperty: false,
       useTransformer: false,
       measures: {
-        ...defaultMeasures,
-        ...(optionsOverrides?.measures ?? {}),
+        CoverageMeasure: { enabled: true, weight: 1 },
+        FailedTestMeasure: { enabled: true, weight: 1 },
       },
       generators: {
         RandomInputGenerator: { enabled: true },
@@ -3088,13 +3083,16 @@ function createFuzzEnv(
         AiInputGenerator: { enabled: false },
         UserInputGenerator: { enabled: false },
       },
-      ...optionsOverrides,
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
     validators: [],
     transformers: [],
     userGenerators: [],
   };
+  if (optionsOverrides) {
+    Object.assign(env.options, optionsOverrides);
+  }
+  return env;
 } // fn: createFuzzEnv
 
 function getRealPath(p: string): string {

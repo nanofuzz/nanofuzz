@@ -2,14 +2,12 @@ import { CoverageMapData, createCoverageMap } from "istanbul-lib-coverage";
 import { FailedTestMeasure } from "./FailedTestMeasure";
 import { CoverageMeasure, CoverageMeasurement } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import {
-  PythonFileCoverageData,
-  PythonCoverageMapData,
-} from "../runners/Types";
+import { FuzzCoverageHitsMap } from "../runners/Types";
 import {
   twoPathStatic,
   twoPathNegative,
   twoPathPositive,
+  PythonRun,
 } from "./test_fixtures/PythonCoverageMeasure.testfixture1";
 import { FuzzTestResult, InputAndSource } from "../Types";
 
@@ -209,29 +207,26 @@ describe("FailedTestMeasure", () => {
     const pyFile = "/tmp/test.py";
 
     class StubRunner extends PythonRunner {
-      public constructor(cov: PythonCoverageMapData) {
+      public constructor(cov: FuzzCoverageHitsMap) {
         super(pyFile, "testFn");
         this._coverageInfo = cov;
       } // fn: constructor
     } // class: StubRunner
 
     class RealPythonCovMeasure extends CoverageMeasure {
-      private readonly _info: PythonFileCoverageData;
-      private readonly _coverage: PythonCoverageMapData;
+      private readonly _coverage: FuzzCoverageHitsMap;
 
-      public constructor(staticInfo: PythonFileCoverageData) {
+      public constructor(staticInfo: FuzzCoverageHitsMap[string]) {
         super();
         this._requireRunner = true;
-        this._info = { ...staticInfo };
-        this._coverage = { [pyFile]: this._info };
+        this._coverage = { [pyFile]: structuredClone(staticInfo) };
         this._runners = [new StubRunner(this._coverage)];
+        this.onRunStart(this._runners);
       } // fn: constructor
 
-      public record(lines: number[], arcs: [number, number][]): void {
+      public record(run: PythonRun): void {
         this.onBeforeNextTestExecution();
-        this._info.lines = lines;
-        this._info.arcs = arcs;
-        this.recordHits(this._coverage);
+        this.recordHits({ [pyFile]: run });
       } // fn: record
     } // class: RealPythonCovMeasure
 
@@ -241,7 +236,7 @@ describe("FailedTestMeasure", () => {
 
       // Step 1: Input 0 passes and executes the negative branch (lines 1, 2, 4)
       const in0: InputAndSource = { ...dummyInput, tick: 0 };
-      realCov.record(twoPathNegative.lines, twoPathNegative.arcs);
+      realCov.record(twoPathNegative);
       const cov0 = realCov.measure(in0, createPassingResult());
       expect(cov0.coverageMeasure.globalDelta).toBeGreaterThan(0);
       const fail0 = failedMeasure.measure(in0, createPassingResult());
@@ -249,7 +244,7 @@ describe("FailedTestMeasure", () => {
 
       // Step 2: Input 1 fails but executes the same negative branch (0 new lines discovered)
       const in1: InputAndSource = { ...dummyInput, tick: 1 };
-      realCov.record(twoPathNegative.lines, twoPathNegative.arcs);
+      realCov.record(twoPathNegative);
       const cov1 = realCov.measure(in1, createFailingResult());
       expect(cov1.coverageMeasure.globalDelta).toEqual(0); // zero coverage delta!
       expect(realCov.hasCoverage(in1.tick)).toBeTrue(); // coverage must still be retained!
@@ -258,14 +253,14 @@ describe("FailedTestMeasure", () => {
 
       // Step 3: Input 2 fails on identical coverage path
       const in2: InputAndSource = { ...dummyInput, tick: 2 };
-      realCov.record(twoPathNegative.lines, twoPathNegative.arcs);
+      realCov.record(twoPathNegative);
       realCov.measure(in2, createFailingResult());
       const fail2 = failedMeasure.measure(in2, createFailingResult());
       expect(fail2.failedTestMeasure.pseudoBugsDelta).toEqual(0); // already seen this bug path
 
       // Step 4: Input 3 fails but executes the alternate positive branch (lines 1, 2, 3)
       const in3: InputAndSource = { ...dummyInput, tick: 3 };
-      realCov.record(twoPathPositive.lines, twoPathPositive.arcs);
+      realCov.record(twoPathPositive);
       realCov.measure(in3, createFailingResult());
       const fail3 = failedMeasure.measure(in3, createFailingResult());
       expect(fail3.failedTestMeasure.pseudoBugsDelta).toEqual(1); // 2nd distinct pseudo-bug

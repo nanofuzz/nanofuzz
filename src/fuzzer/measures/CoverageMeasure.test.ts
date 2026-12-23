@@ -1,9 +1,6 @@
 import { CoverageMeasure } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import {
-  PythonCoverageMapData,
-  PythonFileCoverageData,
-} from "../runners/Types";
+import { FuzzCoverageHitsMap } from "../runners/Types";
 import { InputAndSource } from "../Types";
 import { normalizePathForKey } from "../Util";
 import {
@@ -34,7 +31,7 @@ import {
  * A `PythonRunner` that holds a fixed coverage report in memory rather than spawning Python.
  */
 class StubPythonRunner extends PythonRunner {
-  public constructor(coverage: PythonCoverageMapData) {
+  public constructor(coverage: FuzzCoverageHitsMap) {
     super(Object.keys(coverage)[0] ?? pyFileName, "anyFn");
     this._coverageInfo = coverage;
   }
@@ -44,14 +41,17 @@ class StubPythonRunner extends PythonRunner {
  * A test harness for `CoverageMeasure` providing multi-file or single-file test driving.
  */
 class TestCoreCoverageMeasure extends CoverageMeasure {
-  private readonly _coverage: PythonCoverageMapData;
+  private readonly _coverage: FuzzCoverageHitsMap;
 
-  public constructor(statics: Record<string, PythonFileCoverageData>) {
+  public constructor(statics: FuzzCoverageHitsMap) {
     super();
     this._requireRunner = true;
     this._coverage = {};
     for (const [file, info] of Object.entries(statics)) {
-      this._coverage[file] = { ...info };
+      this._coverage[file] = {
+        ...structuredClone(info),
+        path: file,
+      };
     }
     this._runners = [new StubPythonRunner(this._coverage)];
     this.onRunStart(this._runners);
@@ -59,11 +59,9 @@ class TestCoreCoverageMeasure extends CoverageMeasure {
 
   public record(runs: Record<string, PythonRun>): void {
     this.onBeforeNextTestExecution();
-    for (const [file, info] of Object.entries(this._coverage)) {
-      info.lines = runs[file]?.lines;
-      info.arcs = runs[file]?.arcs;
+    for (const [file, run] of Object.entries(runs)) {
+      this.recordHits({ [file]: run });
     }
-    this.recordHits(this._coverage);
   }
 
   public recordSingle(run: PythonRun, file: string = pyFileName): void {
@@ -73,7 +71,7 @@ class TestCoreCoverageMeasure extends CoverageMeasure {
 
 describe("fuzzer/measures/CoverageMeasure: core logic", () => {
   const singleFileMeasure = (
-    staticInfo: PythonFileCoverageData = twoPathStatic
+    staticInfo: FuzzCoverageHitsMap[string] = twoPathStatic
   ) => new TestCoreCoverageMeasure({ [pyFileName]: staticInfo });
 
   const runTest = (

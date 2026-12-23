@@ -42,7 +42,7 @@ import {
 } from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { RunnerCoverage, RunnerResult } from "./runners/Types";
+import { FuzzCoverageHits, RunnerResult } from "./runners/Types";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
 import { CompilerStaleness } from "./compilers/Types";
 import { FuzzExecutor, FuzzWorkerContext } from "./FuzzExecutor";
@@ -1236,5 +1236,5 @@ interface PipelineSlot {
 
   // Measure & Feedback Output
   measureTime: number;
-  coverageHits?: RunnerCoverage[];
+  coverageHits?: FuzzCoverageHits[];
 }

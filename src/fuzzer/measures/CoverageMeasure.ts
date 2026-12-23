@@ -5,7 +5,6 @@ import {
   createFileCoverage,
   FileCoverage,
   FileCoverageData,
-  Range,
 } from "istanbul-lib-coverage";
 import { createInstrumenter } from "istanbul-lib-instrument";
 import { createSourceMapStore, MapStore } from "istanbul-lib-source-maps";
@@ -21,13 +20,7 @@ import {
 } from "../Types";
 import { normalizePathForKey } from "../Util";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import {
-  Arc,
-  PythonCoverageMapData,
-  PythonFileCoverageData,
-  RunnerCoverage,
-} from "../runners/Types";
-import { isPythonCoverageMapData } from "../runners/python/PythonRunner";
+import { FuzzCoverageHits } from "../runners/Types";
 import { AbstractMeasure, BaseMeasurement } from "./AbstractMeasure";
 
 /**
@@ -85,16 +78,10 @@ export class CoverageMeasure extends AbstractMeasure {
     runnerList.forEach((r) => {
       const initialCov = r.coverageInfo;
       if (initialCov) {
-        if (isPythonCoverageMapData(initialCov)) {
-          this._registerPythonStaticCoverage(initialCov, true);
-        } else if (isCoverageMapData(initialCov)) {
+        if (isCoverageMapData(initialCov)) {
           this._registerIstanbulStaticCoverage(initialCov, true);
         }
       }
-
-      r.onCoverage((covData) => {
-        this.recordHits(covData);
-      });
     });
   } // fn: onRunStart
 
@@ -114,18 +101,14 @@ export class CoverageMeasure extends AbstractMeasure {
     let sourceMap: RawSourceMap | undefined;
 
     if (fs.existsSync(mapPath)) {
-      try {
-        sourceMap = JSON.parse(fs.readFileSync(mapPath, "utf8"));
-        if (sourceMap && Array.isArray(sourceMap.sources)) {
-          const cleanDir = path.dirname(
-            jsFileName.replace(/([/\\])inst-[^/\\]+\1/, "$1")
-          );
-          sourceMap.sources = sourceMap.sources.map((s) =>
-            path.isAbsolute(s) ? s : path.resolve(cleanDir, s)
-          );
-        }
-      } catch {
-        // ignore
+      sourceMap = JSON.parse(fs.readFileSync(mapPath, "utf8"));
+      if (sourceMap && Array.isArray(sourceMap.sources)) {
+        const cleanDir = path.dirname(
+          jsFileName.replace(/([/\\])inst-[^/\\]+\1/, "$1")
+        );
+        sourceMap.sources = sourceMap.sources.map((s) =>
+          path.isAbsolute(s) ? s : path.resolve(cleanDir, s)
+        );
       }
     }
 
@@ -148,15 +131,11 @@ export class CoverageMeasure extends AbstractMeasure {
     }
     this._hasSourceMaps = true;
 
-    try {
-      fs.writeFileSync(
-        jsFileName + ".map",
-        JSON.stringify(combinedSourceMap),
-        "utf8"
-      );
-    } catch {
-      // ignore
-    }
+    fs.writeFileSync(
+      jsFileName + ".map",
+      JSON.stringify(combinedSourceMap),
+      "utf8"
+    );
 
     return instrumented;
   } // fn: onAfterCompile
@@ -213,12 +192,13 @@ export class CoverageMeasure extends AbstractMeasure {
    *
    * @param coverageData raw runner coverage payload
    */
-  public recordHits(coverageData: RunnerCoverage | unknown): void {
-    if (isPythonCoverageMapData(coverageData)) {
-      this._ingestPythonCoverage(coverageData);
-    } else if (isRecordOfFileCoverageData(coverageData)) {
-      this._ingestIstanbulCoverage(coverageData);
+  public recordHits(coverageData: unknown): void {
+    if (!isRecordOfFuzzCoverageHits(coverageData)) {
+      throw new TypeError(
+        "Coverage data must be a record of statement, function, and branch hits"
+      );
     }
+    this._ingestIstanbulCoverage(coverageData);
   } // fn: recordHits
 
   /**
@@ -232,7 +212,7 @@ export class CoverageMeasure extends AbstractMeasure {
   public override measure(
     input: InputAndSource,
     result: FuzzTestResult,
-    telemetry?: { coverageHits?: RunnerCoverage[] }
+    telemetry?: { coverageHits?: FuzzCoverageHits[] }
   ): CoverageMeasurement {
     const measure = super.measure(input, result);
 
@@ -259,7 +239,7 @@ export class CoverageMeasure extends AbstractMeasure {
         : Array.from(new Set(this._currentTestHitSlots));
     this._currentTestHitSlots = [];
 
-    // 1. Calculate globalDelta & update run-wide cumulative hit counts
+    // Calculate globalDelta & update run-wide cumulative hit counts
     let globalDelta = 0;
     for (let i = 0; i < hitSlots.length; i++) {
       const slot = hitSlots[i];
@@ -269,7 +249,7 @@ export class CoverageMeasure extends AbstractMeasure {
       this._globalHitCounts[slot]++;
     }
 
-    // 2. Lineage resolution for mutation accumDelta
+    // Lineage resolution for mutation accumDelta
     const pred =
       "tick" in input.source && input.source.tick !== undefined
         ? this._history.get(input.source.tick)
@@ -313,7 +293,7 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    // 3. Construct measurement with lazy on-demand CoverageMap synthesis
+    // Construct measurement with lazy on-demand CoverageMap synthesis
     let cachedCurrent: CoverageMap | undefined;
     let cachedAccum: CoverageMap | undefined;
     const synthesizeCurrent = (): CoverageMap =>
@@ -344,7 +324,7 @@ export class CoverageMeasure extends AbstractMeasure {
       },
     };
 
-    // 4. Update history graph & prune dead-end mutation leaves
+    // Update history graph & prune dead-end mutation leaves
     const node: CoverageMeasurementNode = {
       input,
       pred,
@@ -406,11 +386,15 @@ export class CoverageMeasure extends AbstractMeasure {
     if (node) {
       return node.meas;
     }
-    throw new Error(`No coverahe data for "${tick}"`);
+    throw new Error(`No coverage data for "${tick}"`);
   } // fn: getCoverage
 
   /**
-   * Generates CodeCoverageMeasureStats representing coverage accumulated across the run so far.
+   * Builds run-wide coverage statistics from registered slots and hit counts.
+   * Applies available source maps before producing per-file and aggregate
+   * counters.
+   *
+   * @returns final-style coverage statistics for the current run state
    */
   public async getCoverageStats(): Promise<CodeCoverageMeasureStats> {
     if (this._files.size === 0) {
@@ -427,7 +411,7 @@ export class CoverageMeasure extends AbstractMeasure {
       };
     }
 
-    // 1. Build cumulative CoverageMap from _globalHitCounts
+    // Build cumulative CoverageMap from _globalHitCounts
     const fullCoverageMapData: CoverageMapData = {};
     for (const fileEntry of this._files.values()) {
       const fileData: FileCoverageData = {
@@ -464,7 +448,7 @@ export class CoverageMeasure extends AbstractMeasure {
 
     const rawGlobalMap = createCoverageMap(fullCoverageMapData);
 
-    // 2. If TypeScript source maps are present on disk or registered, transform back to original TS source
+    // If TypeScript source maps are present on disk or registered, transform back to original TS source
     for (const fileKey of rawGlobalMap.files()) {
       const normKey = normalizePathForKey(fileKey);
       const mapPaths = Array.from(
@@ -472,28 +456,24 @@ export class CoverageMeasure extends AbstractMeasure {
       );
       const mapPath = mapPaths.find((p) => fs.existsSync(p));
       if (mapPath) {
-        try {
-          const mapData = JSON.parse(fs.readFileSync(mapPath, "utf8"));
-          if (mapData && Array.isArray(mapData.sources)) {
-            const cleanDir = path.dirname(
-              fileKey.replace(/([/\\])inst-[^/\\]+\1/, "$1")
-            );
-            mapData.sources = mapData.sources.map((s: string) =>
-              path.isAbsolute(s) ? s : path.resolve(cleanDir, s)
-            );
-          }
-          this._sourceMapStore.registerMap(fileKey, mapData);
-          if (normKey !== fileKey) {
-            this._sourceMapStore.registerMap(normKey, mapData);
-          }
-        } catch {
-          // ignore
+        const mapData = JSON.parse(fs.readFileSync(mapPath, "utf8"));
+        if (mapData && Array.isArray(mapData.sources)) {
+          const cleanDir = path.dirname(
+            fileKey.replace(/([/\\])inst-[^/\\]+\1/, "$1")
+          );
+          mapData.sources = mapData.sources.map((s: string) =>
+            path.isAbsolute(s) ? s : path.resolve(cleanDir, s)
+          );
+        }
+        this._sourceMapStore.registerMap(fileKey, mapData);
+        if (normKey !== fileKey) {
+          this._sourceMapStore.registerMap(normKey, mapData);
         }
       }
     }
     const finalMap = await this._sourceMapStore.transformCoverage(rawGlobalMap);
 
-    // 3. Format per-file stats and summary totals
+    // Format per-file stats and summary totals
     const coverageSummary = finalMap.getCoverageSummary();
     const files: CodeCoverageFileStats[] = finalMap.files().map((filePath) => {
       const fileCov = finalMap.fileCoverageFor(filePath);
@@ -586,6 +566,12 @@ export class CoverageMeasure extends AbstractMeasure {
   // Static Compatibility & Helper Utilities
   // ---------------------------------------------------------------------------
 
+  /**
+   * Creates an independent snapshot of a file coverage record.
+   *
+   * @param data source coverage record
+   * @returns copied maps and counters, including independent branch arrays
+   */
   public static file_snapshot(data: FileCoverageData): FileCoverageData {
     const fileData = createFileCoverage(data).data;
     const b: FileCoverageData["b"] = {};
@@ -595,6 +581,14 @@ export class CoverageMeasure extends AbstractMeasure {
     return { ...fileData, s: { ...fileData.s }, f: { ...fileData.f }, b };
   } // fn: file_snapshot
 
+  /**
+   * Merges positive hit counters from another map into an accumulated map.
+   *
+   * @param accum destination coverage map, updated in place
+   * @param new_cov source map or map data
+   * @param activeFiles optional subset of source paths to merge
+   * @returns number of previously uncovered slots added to the destination
+   */
   public static merge(
     accum: CoverageMap,
     new_cov: CoverageMap | CoverageMapData,
@@ -616,14 +610,11 @@ export class CoverageMeasure extends AbstractMeasure {
     };
 
     const filesToMerge = activeFiles ? Array.from(activeFiles) : other.files();
+    const availableFiles = other.files();
 
     for (const filePath of filesToMerge) {
-      let fc: FileCoverage;
-      try {
-        fc = other.fileCoverageFor(filePath);
-      } catch {
-        continue;
-      }
+      if (!availableFiles.includes(filePath)) continue;
+      const fc = other.fileCoverageFor(filePath);
 
       let existingPath: string | undefined;
       if (accum.data[fc.path]) {
@@ -719,6 +710,14 @@ export class CoverageMeasure extends AbstractMeasure {
   // Internal Schema & Synthesis Helpers
   // ---------------------------------------------------------------------------
 
+  /**
+   * Allocates a stable slot for a statement, function, or branch arm.
+   *
+   * @param entry owning file schema
+   * @param type coverage counter category
+   * @param id Istanbul counter key
+   * @returns allocated slot index
+   */
   protected _allocateSlot(
     entry: FileSchemaEntry,
     type: "s" | "f" | "b",
@@ -735,39 +734,12 @@ export class CoverageMeasure extends AbstractMeasure {
     return slot;
   } // fn: _allocateSlot
 
-  protected _registerPythonStaticCoverage(
-    covinfo: PythonCoverageMapData,
-    recordHitsToGlobal: boolean = false
-  ): void {
-    for (const [filename, fileCov] of Object.entries(covinfo)) {
-      const entry = this._getFileEntry(filename, fileCov);
-      if (recordHitsToGlobal) {
-        if (fileCov.lines) {
-          for (const line of fileCov.lines) {
-            const slot = entry.lineStmtSlots.get(line);
-            if (slot !== undefined) {
-              this._globalHitCounts[slot] = Math.max(
-                this._globalHitCounts[slot],
-                1
-              );
-            }
-          }
-        }
-        if (fileCov.arcs) {
-          for (const arc of fileCov.arcs) {
-            const slot = entry.arcSlots.get(`${arc[0]},${arc[1]}`);
-            if (slot !== undefined) {
-              this._globalHitCounts[slot] = Math.max(
-                this._globalHitCounts[slot],
-                1
-              );
-            }
-          }
-        }
-      }
-    }
-  } // fn: _registerPythonStaticCoverage
-
+  /**
+   * Registers static Istanbul layouts and optionally seeds run-wide counters.
+   *
+   * @param covData file layouts keyed by source path
+   * @param recordHitsToGlobal whether positive static counters seed global hits
+   */
   protected _registerIstanbulStaticCoverage(
     covData: CoverageMapData | Record<string, FileCoverageData>,
     recordHitsToGlobal: boolean = false
@@ -817,68 +789,13 @@ export class CoverageMeasure extends AbstractMeasure {
     }
   } // fn: _registerIstanbulStaticCoverage
 
-  protected _getFileEntry(
-    filename: string,
-    fileCov?: PythonFileCoverageData
-  ): FileSchemaEntry {
-    const normKey = normalizePathForKey(filename);
-    let entry = this._files.get(normKey);
-    if (!entry) {
-      const parsedCov = fileCov ?? {
-        executable: [],
-        functions: [],
-        branches: [],
-      };
-      const index = buildPythonFileIndex(filename, parsedCov);
-      entry = {
-        path: filename,
-        template: index.templateData,
-        hasStaticCoverage: index.hasStaticCoverage,
-        stmtSlots: new Map(),
-        fnSlots: new Map(),
-        branchSlots: new Map(),
-        lineStmtSlots: new Map(),
-        fnLinesSlots: [],
-        arcSlots: new Map(),
-      };
-
-      for (const k of Object.keys(index.templateData.statementMap)) {
-        const slot = this._allocateSlot(entry, "s", k);
-        entry.stmtSlots.set(k, slot);
-      }
-      for (const [line, sIdx] of index.lineStmtMap.entries()) {
-        const slot = entry.stmtSlots.get(String(sIdx));
-        if (slot !== undefined) entry.lineStmtSlots.set(line, slot);
-      }
-
-      for (const k of Object.keys(index.templateData.fnMap)) {
-        const slot = this._allocateSlot(entry, "f", k);
-        entry.fnSlots.set(k, slot);
-      }
-      for (const fnInfo of index.fnLinesMap) {
-        const slot = entry.fnSlots.get(String(fnInfo.fnIdx));
-        if (slot !== undefined) {
-          entry.fnLinesSlots.push({ slot, lines: fnInfo.lines });
-        }
-      }
-
-      for (const k of Object.keys(index.templateData.branchMap)) {
-        const len = index.templateData.branchMap[k].locations.length;
-        for (let j = 0; j < len; j++) {
-          const slot = this._allocateSlot(entry, "b", `${k}.${j}`);
-          entry.branchSlots.set(`${k}.${j}`, slot);
-        }
-      }
-      for (const [key, target] of index.arcBranchMap.entries()) {
-        const slot = entry.branchSlots.get(`${target.bIdx}.${target.eIdx}`);
-        if (slot !== undefined) entry.arcSlots.set(key, slot);
-      }
-
-      this._files.set(normKey, entry);
-    }
-    return entry;
-  } // fn: _getFileEntry
-
+  /**
+   * Finds or creates the slot schema for a file's static coverage layout.
+   *
+   * @param fileKey path used by the runner
+   * @param fileCov static Istanbul file layout
+   * @returns registered schema entry for the normalized path
+   */
   protected _getOrRegisterIstanbulFile(
     fileKey: string,
     fileCov: FileCoverageData
@@ -938,79 +855,21 @@ export class CoverageMeasure extends AbstractMeasure {
     return entry;
   } // fn: _getOrRegisterIstanbulFile
 
-  protected _ingestPythonCoverage(covinfo: PythonCoverageMapData): void {
-    for (const [filename, fileCov] of Object.entries(covinfo)) {
-      const entry = this._getFileEntry(filename, fileCov);
-      const lines = fileCov.lines;
-      const arcs = fileCov.arcs;
-
-      if (lines && lines.length > 0) {
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
-          let sSlot = entry.lineStmtSlots.get(line);
-          if (sSlot === undefined && !entry.hasStaticCoverage) {
-            const sIdx = String(
-              Object.keys(entry.template.statementMap).length
-            );
-            entry.template.statementMap[sIdx] = wholeLine(line);
-            entry.template.s[sIdx] = 0;
-            sSlot = this._allocateSlot(entry, "s", sIdx);
-            entry.lineStmtSlots.set(line, sSlot);
-            entry.stmtSlots.set(sIdx, sSlot);
-          }
-          if (sSlot !== undefined) {
-            this._currentTestHitSlots.push(sSlot);
-          }
-        }
-
-        for (let i = 0; i < entry.fnLinesSlots.length; i++) {
-          const fnInfo = entry.fnLinesSlots[i];
-          for (let j = 0; j < lines.length; j++) {
-            if (fnInfo.lines.has(lines[j])) {
-              this._currentTestHitSlots.push(fnInfo.slot);
-              break;
-            }
-          }
-        }
-      }
-
-      if (arcs && arcs.length > 0) {
-        for (let i = 0; i < arcs.length; i++) {
-          const arc = arcs[i];
-          const key = `${arc[0]},${arc[1]}`;
-          let bSlot = entry.arcSlots.get(key);
-          if (
-            bSlot === undefined &&
-            !entry.hasStaticCoverage &&
-            arc[0] > 0 &&
-            arc[1] > 0
-          ) {
-            const bIdx = String(Object.keys(entry.template.branchMap).length);
-            const branchEntry = {
-              loc: wholeLine(arc[0]),
-              type: "branch",
-              locations: [wholeLine(arc[1])],
-              line: arc[0],
-            };
-            entry.template.branchMap[bIdx] = branchEntry;
-            entry.template.b[bIdx] = [0];
-            bSlot = this._allocateSlot(entry, "b", `${bIdx}.0`);
-            entry.branchSlots.set(`${bIdx}.0`, bSlot);
-            entry.arcSlots.set(key, bSlot);
-          }
-          if (bSlot !== undefined) {
-            this._currentTestHitSlots.push(bSlot);
-          }
-        }
-      }
-    }
-  } // fn: _ingestPythonCoverage
-
-  protected _ingestIstanbulCoverage(
-    coverageData: Record<string, FileCoverageData>
-  ): void {
+  /**
+   * Adds positive dynamic counters to the current test's registered slots.
+   *
+   * @param coverageData hit counters keyed by source file
+   * @throws Error if a file has no registered static layout and provides no map
+   */
+  protected _ingestIstanbulCoverage(coverageData: FuzzCoverageHits): void {
     for (const [fileKey, fileCov] of Object.entries(coverageData)) {
-      const entry = this._getOrRegisterIstanbulFile(fileKey, fileCov);
+      let entry = this._files.get(normalizePathForKey(fileKey));
+      if (!entry && isFileCoverageData(fileCov)) {
+        entry = this._getOrRegisterIstanbulFile(fileKey, fileCov);
+      }
+      if (!entry) {
+        throw new Error(`No static coverage map registered for "${fileKey}"`);
+      }
       if (fileCov.s) {
         for (const k of Object.keys(fileCov.s)) {
           if (fileCov.s[k] > 0) {
@@ -1043,6 +902,12 @@ export class CoverageMeasure extends AbstractMeasure {
     }
   } // fn: _ingestIstanbulCoverage
 
+  /**
+   * Synthesizes an Istanbul map containing only the supplied hit slots.
+   *
+   * @param hitSlots deduplicated slot indices reached by one test
+   * @returns synthesized coverage map with static layouts and hit counters
+   */
   protected _synthesizeMapFromSlots(hitSlots: number[]): CoverageMap {
     const data: CoverageMapData = {};
     const fcByEntry = new Map<FileSchemaEntry, FileCoverageData>();
@@ -1076,6 +941,13 @@ export class CoverageMeasure extends AbstractMeasure {
     return createCoverageMap(data);
   } // fn: _synthesizeMapFromSlots
 
+  /**
+   * Synthesizes coverage from a lineage counter vector, or falls back to one run.
+   *
+   * @param lineage accumulated lineage hit counts, if available
+   * @param fallbackHits current test slots used when no lineage exists
+   * @returns synthesized coverage map for the requested accumulation
+   */
   protected _synthesizeMapFromLineage(
     lineage: Uint32Array | undefined,
     fallbackHits: number[]
@@ -1118,6 +990,12 @@ export class CoverageMeasure extends AbstractMeasure {
     return createCoverageMap(data);
   } // fn: _synthesizeMapFromLineage
 
+  /**
+   * Creates a zero-counter Istanbul record from a registered file schema.
+   *
+   * @param entry registered static file schema
+   * @returns fresh coverage record with all known slots initialized to zero
+   */
   protected _createEmptyFileCoverage(entry: FileSchemaEntry): FileCoverageData {
     const s: Record<string, number> = {};
     for (const k of Object.keys(entry.template.statementMap)) s[k] = 0;
@@ -1138,6 +1016,12 @@ export class CoverageMeasure extends AbstractMeasure {
     };
   } // fn: _createEmptyFileCoverage
 
+  /**
+   * Removes duplicate slot indices while preserving their first-seen order.
+   *
+   * @param arr slot indices to deduplicate
+   * @returns unique slot indices in input order
+   */
   protected _dedupeSmall(arr: number[]): number[] {
     const res: number[] = [];
     for (let i = 0; i < arr.length; i++) {
@@ -1149,21 +1033,10 @@ export class CoverageMeasure extends AbstractMeasure {
   } // fn: _dedupeSmall
 
   /**
-   * Translates Python coverage into equivalent Istanbul CoverageMapData.
+   * Snapshots static coverage or creates a zeroed map from registered schemas.
+   *
+   * @returns independent coverage-map data for the current schema
    */
-  public _toCoverageMapData(covinfo: PythonCoverageMapData): CoverageMapData {
-    const ret: CoverageMapData = {};
-    for (const [filename, fileCov] of Object.entries(covinfo)) {
-      const index = buildPythonFileIndex(filename, fileCov);
-      const fileData = CoverageMeasure.file_snapshot(index.templateData);
-      const lines = fileCov.lines ?? [];
-      const arcs = fileCov.arcs ?? [];
-      applyHitsToPythonFileCoverage(fileData, index, lines, arcs);
-      ret[filename] = fileData;
-    }
-    return ret;
-  } // fn: _toCoverageMapData
-
   protected _snapshot(): CoverageMapData {
     if (this._coverageData) {
       const snapshot: CoverageMapData = {};
@@ -1179,6 +1052,11 @@ export class CoverageMeasure extends AbstractMeasure {
     return snapshot;
   } // fn: _snapshot
 
+  /**
+   * Creates a zero-counter snapshot for every registered file schema.
+   *
+   * @returns zeroed coverage-map data
+   */
   protected _snapshotZero(): CoverageMapData {
     const snapshot: CoverageMapData = {};
     for (const entry of this._files.values()) {
@@ -1187,6 +1065,12 @@ export class CoverageMeasure extends AbstractMeasure {
     return snapshot;
   } // fn: _snapshotZero
 
+  /**
+   * Counts covered statements, functions, and branch arms in a coverage map.
+   *
+   * @param m coverage map to summarize
+   * @returns total number of covered slots
+   */
   protected _toNumber(m: CoverageMap): number {
     const summ = m.getCoverageSummary();
     return (
@@ -1195,149 +1079,60 @@ export class CoverageMeasure extends AbstractMeasure {
   } // fn: _toNumber
 } // class: CoverageMeasure
 
-// ---------------------------------------------------------------------------
-// Python Indexing & Translation Helper Functions
-// ---------------------------------------------------------------------------
-
 /**
- * End column for a synthesized statement location in Python.
+ * Determines whether a value is an Istanbul CoverageMap instance.
+ *
+ * @param obj value to inspect
+ * @returns whether the value is a CoverageMap
  */
-const END_OF_LINE_COLUMN = Number.MAX_SAFE_INTEGER;
-
-function wholeLine(line: number): Range {
-  return {
-    start: { line, column: 0 },
-    end: { line, column: END_OF_LINE_COLUMN },
-  };
-} // fn: wholeLine
-
-function buildPythonFileIndex(
-  filename: string,
-  fileCov: PythonFileCoverageData
-): {
-  filename: string;
-  hasStaticCoverage: boolean;
-  lineStmtMap: Map<number, number>;
-  fnLinesMap: { fnIdx: number; lines: Set<number> }[];
-  arcBranchMap: Map<string, { bIdx: number; eIdx: number }>;
-  templateData: FileCoverageData;
-} {
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const lineStmtMap = new Map<number, number>();
-
-  (fileCov.executable ?? []).forEach((line, i) => {
-    statementMap[i] = wholeLine(line);
-    s[i] = 0;
-    lineStmtMap.set(line, i);
-  });
-
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const f: FileCoverageData["f"] = {};
-  const fnLinesMap: { fnIdx: number; lines: Set<number> }[] = [];
-
-  (fileCov.functions ?? []).forEach((fn, i) => {
-    fnMap[i] = {
-      name: fn.name,
-      decl: wholeLine(fn.declLine),
-      loc: {
-        start: { line: fn.startLine, column: 0 },
-        end: { line: fn.endLine, column: END_OF_LINE_COLUMN },
-      },
-      line: fn.declLine,
-    };
-    f[i] = 0;
-    fnLinesMap.push({ fnIdx: i, lines: new Set(fn.lines) });
-  });
-
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const b: FileCoverageData["b"] = {};
-  const arcBranchMap = new Map<string, { bIdx: number; eIdx: number }>();
-
-  (fileCov.branches ?? []).forEach((branch, i) => {
-    branchMap[i] = {
-      loc: wholeLine(branch.line),
-      type: "branch",
-      locations: branch.exits.map((exit) => wholeLine(exit.line)),
-      line: branch.line,
-    };
-    b[i] = Array(branch.exits.length).fill(0);
-    branch.exits.forEach((exit, j) => {
-      arcBranchMap.set(`${branch.line},${exit.dest}`, { bIdx: i, eIdx: j });
-    });
-  });
-
-  const hasStaticCoverage =
-    (Array.isArray(fileCov.executable) && fileCov.executable.length > 0) ||
-    (Array.isArray(fileCov.functions) && fileCov.functions.length > 0) ||
-    (Array.isArray(fileCov.branches) && fileCov.branches.length > 0);
-
-  const templateData: FileCoverageData = {
-    path: filename,
-    statementMap,
-    fnMap,
-    branchMap,
-    s,
-    f,
-    b,
-  };
-
-  return {
-    filename,
-    hasStaticCoverage,
-    lineStmtMap,
-    fnLinesMap,
-    arcBranchMap,
-    templateData,
-  };
-} // fn: buildPythonFileIndex
-
-function applyHitsToPythonFileCoverage(
-  fileCoverage: FileCoverageData,
-  index: {
-    lineStmtMap: Map<number, number>;
-    fnLinesMap: { fnIdx: number; lines: Set<number> }[];
-    arcBranchMap: Map<string, { bIdx: number; eIdx: number }>;
-  },
-  lines: number[],
-  arcs: Arc[]
-): void {
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const sIdx = index.lineStmtMap.get(line);
-    if (sIdx !== undefined) {
-      fileCoverage.s[sIdx] = 1;
-    }
-  }
-
-  if (lines.length > 0) {
-    for (let i = 0; i < index.fnLinesMap.length; i++) {
-      const fnInfo = index.fnLinesMap[i];
-      for (let j = 0; j < lines.length; j++) {
-        if (fnInfo.lines.has(lines[j])) {
-          fileCoverage.f[fnInfo.fnIdx] = 1;
-          break;
-        }
-      }
-    }
-  }
-
-  for (let i = 0; i < arcs.length; i++) {
-    const arc = arcs[i];
-    const key = `${arc[0]},${arc[1]}`;
-    const target = index.arcBranchMap.get(key);
-    if (target !== undefined) {
-      if (!fileCoverage.b[target.bIdx]) {
-        fileCoverage.b[target.bIdx] = [];
-      }
-      fileCoverage.b[target.bIdx][target.eIdx] = 1;
-    }
-  }
-} // fn: applyHitsToPythonFileCoverage
-
 function isCoverageMap(obj: unknown): obj is CoverageMap {
   return obj instanceof CoverageMap;
 } // fn: isCoverageMap
+
+/**
+ * Checks that each file entry contains only the required hit-counter groups.
+ * Extra fields are accepted for runners that also return static map data.
+ *
+ * @param value value received from a runner
+ * @returns whether the value can be ingested as coverage hits
+ */
+function isRecordOfFuzzCoverageHits(value: unknown): value is FuzzCoverageHits {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  for (const file of Object.values(value)) {
+    if (typeof file !== "object" || file === null || Array.isArray(file)) {
+      return false;
+    }
+    if (!("s" in file) || !("f" in file) || !("b" in file)) return false;
+    for (const counterMap of [file.s, file.f]) {
+      if (
+        typeof counterMap !== "object" ||
+        counterMap === null ||
+        Array.isArray(counterMap)
+      ) {
+        return false;
+      }
+      for (const count of Object.values(counterMap)) {
+        if (typeof count !== "number" || !Number.isFinite(count)) return false;
+      }
+    }
+    if (
+      typeof file.b !== "object" ||
+      file.b === null ||
+      Array.isArray(file.b)
+    ) {
+      return false;
+    }
+    for (const arms of Object.values(file.b)) {
+      if (!Array.isArray(arms)) return false;
+      for (const count of arms) {
+        if (typeof count !== "number" || !Number.isFinite(count)) return false;
+      }
+    }
+  }
+  return true;
+} // fn: isRecordOfFuzzCoverageHits
 
 // ---------------------------------------------------------------------------
 // Exported Types & Type Guards
@@ -1399,6 +1194,12 @@ export type CodeCoverageMeasureStats = {
   files: CodeCoverageFileStats[];
 };
 
+/**
+ * Checks if the given value is coverage map data.
+ *
+ * @param obj The value to check.
+ * @returns True if the value is coverage map data, false otherwise.
+ */
 export function isCoverageMapData(obj: unknown): obj is CoverageMapData {
   return (
     obj !== undefined &&
@@ -1419,6 +1220,12 @@ export function isCoverageMapData(obj: unknown): obj is CoverageMapData {
   );
 } // fn: isCoverageMapData
 
+/**
+ * Creates empty Istanbul file records for the given paths.
+ *
+ * @param files source paths to include
+ * @returns empty coverage-map data keyed by path
+ */
 export function emptyCoverageMapData(files: string[]): CoverageMapData {
   const cov: CoverageMapData = {};
   files.forEach((file) => {
@@ -1444,7 +1251,12 @@ export function emptyCoverageMapData(files: string[]): CoverageMapData {
 export function isRecordOfFileCoverageData(
   val: unknown
 ): val is Record<string, FileCoverageData> {
-  return typeof val === "object" && val !== null;
+  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+    return false;
+  }
+  const values = Object.values(val);
+  if (values.length === 0) return true;
+  return values.every(isFileCoverageData);
 } // fn: isRecordOfFileCoverageData
 
 /**
@@ -1454,7 +1266,12 @@ export function isRecordOfFileCoverageData(
  * @returns True if the value is file coverage data, false otherwise.
  */
 function isFileCoverageData(obj: unknown): obj is FileCoverageData {
-  return typeof obj === "object" && obj !== null && "statementMap" in obj;
+  return (
+    typeof obj === "object" &&
+    obj !== null &&
+    !Array.isArray(obj) &&
+    ("s" in obj || "f" in obj || "b" in obj || "statementMap" in obj)
+  );
 } // fn: isFileCoverageData
 
 /**
@@ -1467,6 +1284,9 @@ export type UncoveredCoverageInfo = {
 
 /**
  * Extracts uncovered and partially covered lines from CodeCoverageMeasureStats.
+ *
+ * @param covStats The coverage statistics to analyze.
+ * @returns An object containing uncovered and partially covered lines by file.
  */
 export function extractUncoveredLines(
   covStats: CodeCoverageMeasureStats
@@ -1576,6 +1396,3 @@ export function formatLineRanges(lines: number[]): string {
   ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
   return ranges.join(", ");
 } // fn: formatLineRanges
-
-export { isPythonCoverageMapData };
-export { FileCoverage } from "istanbul-lib-coverage";

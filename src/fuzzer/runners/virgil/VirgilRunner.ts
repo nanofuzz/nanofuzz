@@ -34,7 +34,6 @@ export class VirgilRunner extends AbstractRunner {
   protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   /**
    * Constructs a new VirgilRunner for the given module file and target function.
@@ -393,15 +392,6 @@ export class VirgilRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Registers a callback invoked whenever dynamic coverage information arrives from the host.
-   *
-   * @param callback Function receiving dynamic coverage payload
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Terminates the active runner host process and releases its process resources.

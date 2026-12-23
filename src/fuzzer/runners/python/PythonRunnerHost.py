@@ -177,11 +177,17 @@ class RunnerInput(TypedDict):
     collect: NotRequired[CollectOptions]
 
 
-class FileCoverage(TypedDict):
+class CoverageHitsMap(TypedDict):
     path: str
     statementMap: dict[str, dict[str, Any]]
     fnMap: dict[str, dict[str, Any]]
     branchMap: dict[str, dict[str, Any]]
+    s: dict[str, int]
+    f: dict[str, int]
+    b: dict[str, list[int]]
+
+
+class CoverageHits(TypedDict):
     s: dict[str, int]
     f: dict[str, int]
     b: dict[str, list[int]]
@@ -194,7 +200,7 @@ class RunnerResultItem(TypedDict, total=False):
     message: str
     stack: str
     source: Literal["put", "host"]
-    coverageData: dict[str, FileCoverage]
+    coverageData: dict[str, CoverageHits]
     validators: dict[str, Any]
 
 
@@ -210,7 +216,7 @@ class RunnerErrorResult(TypedDict, total=False):
     stack: str
     source: Literal["put", "host"]
     seq: int
-    coverageData: dict[str, FileCoverage]
+    coverageData: dict[str, CoverageHitsMap]
     validators: dict[str, Any]
 
 
@@ -705,11 +711,11 @@ class FileCoverageSchema:
                 self.arc_to_bidx[(src_line, exit["dest"])] = (b_idx, arm_idx)
 
 
-def build_coverage_file_map(schemas: dict[str, FileCoverageSchema]) -> dict[str, FileCoverage]:
+def build_coverage_file_map(schemas: dict[str, FileCoverageSchema]) -> dict[str, CoverageHitsMap]:
     """Constructs a clean baseline Istanbul CoverageMapData dictionary for all monitored
     files, containing empty/zeroed statement, function, and branch hit maps.
     """
-    cov_map: dict[str, FileCoverage] = {}
+    cov_map: dict[str, CoverageHitsMap] = {}
     for filename, s in schemas.items():
         cov_map[filename] = {
             "path": filename,
@@ -972,17 +978,14 @@ def reset_sys_monitoring_hits() -> None:
     }
 
 
-def take_sys_monitoring_coverage() -> dict[str, FileCoverage]:
-    """Extracts an independent, non-aliased snapshot of Istanbul CoverageMapData
-    capturing exact statement, function, and branch frequencies for the completed repetition.
+def take_sys_monitoring_coverage() -> dict[str, CoverageHits]:
+    """Extracts an independent, non-aliased snapshot of execution coverage hits
+    capturing exact statement, function, and branch frequencies for the completed repetition
+    without redundant static AST maps.
     """
-    snapshot: dict[str, FileCoverage] = {}
+    snapshot: dict[str, CoverageHits] = {}
     for f, s in _file_schemas.items():
         snapshot[f] = {
-            "path": f,
-            "statementMap": s.statement_map,
-            "fnMap": s.fn_map,
-            "branchMap": s.branch_map,
             "s": dict(_mon_s_hits.get(f, s.s_template)),
             "f": dict(_mon_f_hits.get(f, s.fn_template)),
             "b": {k: list(v) for k, v in _mon_b_hits.get(f, s.b_template).items()},
@@ -1553,6 +1556,18 @@ if __name__ == "__main__":
         init_sys_monitoring(schemas)
         reset_sys_monitoring_hits()
         coverage_file_map = build_coverage_file_map(schemas)
+
+        # If collect_static is enabled, stamp initial module-load line hits into coverage_file_map
+        if collect_static:
+            for file in pgm_files:
+                file_cov = coverage_file_map.get(file)
+                s = schemas.get(file)
+                if file_cov and s:
+                    lines = initialCoverage.get(file, {}).get("lines", [])
+                    for line in lines:
+                        sidx = s.line_to_sidx.get(line)
+                        if sidx is not None:
+                            file_cov["s"][sidx] = 1
     except Exception as e:
         _startup_hb.stop()
         err_res: RunnerErrorResult = {
@@ -1577,10 +1592,9 @@ if __name__ == "__main__":
     logging.debug(f"[{pid}] Sent READY message")
 
     # Send the initial coverage info once
-    send_msg({"coverageFileMap": coverage_file_map,
-             "covInfo": initialCoverage, "files": pgm_files})
+    send_msg(coverage_file_map)
     logging.debug(
-        f"[{pid}] Sent initialCoverage for {len(initialCoverage)} file(s)")
+        f"[{pid}] Sent initialCoverage for {len(coverage_file_map)} file(s)")
 
     # Start the run loop
     while True:

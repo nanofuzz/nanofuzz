@@ -42,7 +42,6 @@ export class JavascriptRunner extends AbstractRunner {
   protected _coverageInfo: CoverageMapData | undefined = undefined;
   protected _staticCoverage: CoverageMapData | undefined = undefined;
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
   protected _overrides: RunnerOverrides;
 
   /**
@@ -197,7 +196,6 @@ export class JavascriptRunner extends AbstractRunner {
             }
           }
         }
-        this._coverageCallback?.(rawCovData);
       }
 
       const rawResults: unknown[] =
@@ -307,15 +305,6 @@ export class JavascriptRunner extends AbstractRunner {
   public override get coverageInfo(): CoverageMapData | undefined {
     return this._coverageInfo;
   } // property: get coverageInfo
-
-  /**
-   * Registers a callback to be invoked when coverage data is available.
-   *
-   * @param callback a function to be called with coverage data
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Tears down the runner host at the end of the test run
