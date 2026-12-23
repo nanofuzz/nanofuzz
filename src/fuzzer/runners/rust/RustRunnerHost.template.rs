@@ -8,17 +8,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(unix)]
 use std::os::unix::thread::JoinHandleExt;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 extern "C" {
     fn pthread_setcancelstate(state: i32, oldstate: *mut i32) -> i32;
     fn pthread_setcanceltype(type_: i32, oldtype: *mut i32) -> i32;
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const PTHREAD_CANCEL_ENABLE: i32 = 0;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const PTHREAD_CANCEL_ASYNCHRONOUS: i32 = 1;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 use libc::{
     pthread_setcancelstate, pthread_setcanceltype, PTHREAD_CANCEL_ASYNCHRONOUS,
     PTHREAD_CANCEL_ENABLE,
