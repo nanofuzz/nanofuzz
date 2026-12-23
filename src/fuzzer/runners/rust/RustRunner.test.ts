@@ -736,17 +736,27 @@ pub fn is_greater_than_ten(r: &FuzzTestResult) -> &'static str {
 
     runner.simulateHostAbortForTest(
       "==12345==ERROR: BorrowSanitizer: conflicting write to active shared borrow at 0x7fff\n" +
-        "    #0 0x555555562143 in target::add (src/target_instrumented.rs:2)\n"
+        "    #0 0x555555562143 in target::add (src/target_instrumented.rs:2)\n",
+      134,
+      1
     );
 
-    // Next run should detect the sanitizer abort and return BorrowSanitizerError
-    const res2 = await runner.run([3, 4], 5000);
-    expect(res2.results[0].tag).toBe("error");
-    if (res2.results[0].tag === "error") {
-      expect(res2.results[0].name).toBe("BorrowSanitizerError");
-      expect(res2.results[0].message).toContain(
+    const res2 = await runner.run([3, 4], 5000, [], {}, 3);
+    expect(res2.results.length).toBe(3);
+    expect(res2.results[0].tag).toBe("value");
+    if (res2.results[0].tag === "value") {
+      expect(res2.results[0].value).toBe(7);
+    }
+    expect(res2.results[1].tag).toBe("error");
+    if (res2.results[1].tag === "error") {
+      expect(res2.results[1].name).toBe("BorrowSanitizerError");
+      expect(res2.results[1].message).toContain(
         "conflicting write to active shared borrow"
       );
+    }
+    expect(res2.results[2].tag).toBe("value");
+    if (res2.results[2].tag === "value") {
+      expect(res2.results[2].value).toBe(7);
     }
 
     // Runner should re-arm and run subsequent inputs cleanly
@@ -1299,11 +1309,11 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
 
   it("error when host returns empty or undefined or mismatched results", async () => {
     class MockRustHost extends RustHost {
-      private _payload: unknown;
+      private _payloads: unknown[];
 
-      constructor(payload: unknown) {
+      constructor(payloads: unknown | unknown[]) {
         super(process.execPath, []);
-        this._payload = payload;
+        this._payloads = Array.isArray(payloads) ? payloads : [payloads];
       }
 
       public override get isActive(): boolean {
@@ -1313,7 +1323,7 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
       public override sendMessage(_buf: string | Buffer): void {}
 
       public override async getResponseBuffer(): Promise<Buffer> {
-        const packed = JSONN.pack(this._payload);
+        const packed = JSONN.pack(this._payloads.shift());
         return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
       }
 
@@ -1321,8 +1331,26 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     }
 
     class TestableRustRunner extends RustRunner {
+      private _queuedHosts: RustHost[] = [];
+
       public setMockHost(host: RustHost): void {
         this._host = host;
+      }
+
+      public queueMockHosts(hosts: RustHost[]): void {
+        this._queuedHosts.push(...hosts);
+      }
+
+      protected override async _getHost(): Promise<RustHost> {
+        if (this._host?.isActive) {
+          return this._host;
+        }
+        const host = this._queuedHosts.shift();
+        if (!host) {
+          throw new Error("No mock Rust host configured");
+        }
+        this._host = host;
+        return host;
       }
     }
 
@@ -1352,23 +1380,36 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
       );
     }
 
-    // host returns mismatched repetition count (requested 4, returned 2)
-    const mockHost3 = new MockRustHost({
-      seq: 2,
-      results: [
-        { tag: "value", value: 1 },
-        { tag: "value", value: 2 },
-      ],
-    });
-    runner.setMockHost(mockHost3);
+    // RustRunner receives and preserves one host result per repetition.
+    runner.setMockHost(
+      new MockRustHost([
+        { seq: 2, results: [{ tag: "value", value: 1 }] },
+        {
+          seq: 3,
+          results: [
+            { tag: "value", value: 2 },
+            { tag: "value", value: 3 },
+          ],
+        },
+      ])
+    );
+    runner.queueMockHosts([
+      new MockRustHost([
+        { seq: 4, results: [{ tag: "value", value: 4 }] },
+        { seq: 5, results: [{ tag: "value", value: 5 }] },
+      ]),
+    ]);
     const resMismatched = await runner.run([1], 2000, [], {}, 4);
-    expect(resMismatched.results.length).toBe(1);
-    expect(resMismatched.results[0].tag).toBe("error");
-    if (resMismatched.results[0].tag === "error") {
-      expect(resMismatched.results[0].message).toContain(
-        'Runner "sample" returned 2 results, expected 4'
+    expect(resMismatched.results.length).toBe(4);
+    expect(resMismatched.results[0]).toEqual({ tag: "value", value: 1 });
+    expect(resMismatched.results[1].tag).toBe("error");
+    if (resMismatched.results[1].tag === "error") {
+      expect(resMismatched.results[1].message).toContain(
+        'Runner "sample" returned 2 results, expected 1'
       );
     }
+    expect(resMismatched.results[2]).toEqual({ tag: "value", value: 4 });
+    expect(resMismatched.results[3]).toEqual({ tag: "value", value: 5 });
   });
 });
 

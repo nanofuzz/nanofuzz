@@ -437,7 +437,6 @@ nanofuzz_prng = { package = "fastrand", version = "2" }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 rmp-serde = "1.3"
-libc = "0.2"
 ${vendoredDepLines.join("\n")}
 ${extraDependencies}
 ${patchSection}

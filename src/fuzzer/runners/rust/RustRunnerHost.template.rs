@@ -6,31 +6,6 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::thread::JoinHandleExt;
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-extern "C" {
-    fn pthread_setcancelstate(state: i32, oldstate: *mut i32) -> i32;
-    fn pthread_setcanceltype(type_: i32, oldtype: *mut i32) -> i32;
-}
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const PTHREAD_CANCEL_ENABLE: i32 = 0;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const PTHREAD_CANCEL_ASYNCHRONOUS: i32 = 1;
-
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
-use libc::{
-    pthread_setcancelstate, pthread_setcanceltype, PTHREAD_CANCEL_ASYNCHRONOUS,
-    PTHREAD_CANCEL_ENABLE,
-};
-
-#[cfg(windows)]
-use std::os::windows::io::AsRawHandle;
-#[cfg(windows)]
-extern "system" {
-    fn TerminateThread(hThread: *mut std::ffi::c_void, dwExitCode: u32) -> i32;
-}
-
 #[allow(
     dead_code,
     unused_imports,
@@ -256,12 +231,7 @@ where
     T: Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        #[cfg(unix)]
-        unsafe {
-            pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, std::ptr::null_mut());
-            pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, std::ptr::null_mut());
-        }
+    let _worker = std::thread::spawn(move || {
         let res = catch_unwind(AssertUnwindSafe(f));
         let _ = tx.send(res);
     });
@@ -270,17 +240,7 @@ where
         match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
             Ok(Ok(val)) => InvocationResult::Ok(val),
             Ok(Err(panic_box)) => InvocationResult::Panic(panic_box),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                #[cfg(unix)]
-                unsafe {
-                    libc::pthread_cancel(worker.as_pthread_t() as libc::pthread_t);
-                }
-                #[cfg(windows)]
-                unsafe {
-                    TerminateThread(worker.as_raw_handle() as *mut std::ffi::c_void, 0);
-                }
-                InvocationResult::Timeout
-            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => InvocationResult::Timeout,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 let err_box: Box<dyn std::any::Any + Send> =
                     Box::new("Thread disconnected".to_string());

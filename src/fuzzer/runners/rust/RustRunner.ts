@@ -27,7 +27,11 @@ export class RustRunner extends AbstractRunner {
   protected _coverageInfo?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _abortSimulation?: { stderr: string; exitCode: number };
+  protected _abortSimulation?: {
+    stderr: string;
+    exitCode: number;
+    requestsBeforeAbort: number;
+  };
 
   constructor(
     filename: string,
@@ -85,7 +89,33 @@ export class RustRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    return super.run(inputs, timeout, validators, env, repetitions);
+    if (repetitions <= 1) {
+      const result = await super.run(
+        inputs,
+        timeout,
+        validators,
+        env,
+        repetitions
+      );
+      if (hasTimedOutResult(result.results)) {
+        this.killHost();
+      }
+      return result;
+    }
+
+    const results: RunnerResult["results"] = [];
+    let seq = -1;
+    for (let repetition = 0; repetition < repetitions; repetition++) {
+      const result = await super.run(inputs, timeout, validators, env, 1);
+      if (repetition === 0) {
+        seq = result.seq;
+      }
+      results.push(...result.results);
+      if (hasTimedOutResult(result.results)) {
+        this.killHost();
+      }
+    }
+    return { results, seq, env: {} };
   } // fn: run
 
   protected override _encodeRunInput(input: RunnerInput): Buffer {
@@ -112,6 +142,10 @@ export class RustRunner extends AbstractRunner {
       return;
     }
     const simulation = this._abortSimulation;
+    if (simulation.requestsBeforeAbort > 0) {
+      simulation.requestsBeforeAbort--;
+      return;
+    }
     this._abortSimulation = undefined;
     host.appendStderrForTest(simulation.stderr);
     throw new Error(
@@ -289,8 +323,19 @@ export class RustRunner extends AbstractRunner {
    */
   public simulateHostAbortForTest(
     stderr: string,
-    exitCode: number = 134
+    exitCode: number = 134,
+    requestsBeforeAbort: number = 0
   ): void {
-    this._abortSimulation = { stderr, exitCode };
+    this._abortSimulation = { stderr, exitCode, requestsBeforeAbort };
   } // fn: simulateHostAbortForTest
 } // class: RustRunner
+
+function hasTimedOutResult(results: RunnerResult["results"]): boolean {
+  return results.some(
+    (item) =>
+      item.tag === "timeout" ||
+      Object.values(item.validators ?? {}).some(
+        (validator) => validator.tag === "timeout"
+      )
+  );
+} // fn: hasTimedOutResult
