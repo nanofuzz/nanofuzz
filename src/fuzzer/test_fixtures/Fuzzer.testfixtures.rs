@@ -72,7 +72,7 @@ pub fn rs_transformed(n: i32) -> i32 {
 
 pub fn rs_transformedTransformer(n: i32) -> (i32,) {
     // Transformer assumption filter
-    assume!(n != 5, "Transformer skipped n=5");
+    assume!(n < 0, "Transformer skipped non-negative n");
     /* Return tuple */
     (n * 10,)
 }

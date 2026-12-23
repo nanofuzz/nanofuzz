@@ -173,6 +173,7 @@ describe("fuzzer: rust targets", () => {
       expect(skips.length).toBeGreaterThan(0);
       skips.forEach((r) => {
         expect(r.skipped).toBeTrue();
+        expect(r.skipReason).toContain("Transformer skipped non-negative n");
       });
 
       expect(passed.length).toBeGreaterThan(0);
