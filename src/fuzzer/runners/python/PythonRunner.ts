@@ -6,7 +6,7 @@ import {
   RunnerResult,
   TypeHint,
 } from "../Types";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
 import { parseCoverageScope } from "../../measures/Util";
@@ -562,7 +562,7 @@ export class PythonRunner extends AbstractRunner {
 
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-      if (!isRespawn && isRecordOfFileCoverageData(rawCov)) {
+      if (!isRespawn && isCoverageHitsMap(rawCov)) {
         this._coverageInfo = rawCov;
         this._pgmFiles = Object.keys(rawCov);
       }

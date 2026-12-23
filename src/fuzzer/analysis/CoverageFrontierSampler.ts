@@ -664,12 +664,12 @@ function findReachingInputs(
     const currentCov = meas?.coverageMeasure?.current;
     if (!currentCov) continue;
 
-    const matchingFile = currentCov
-      .files()
-      .find((f) => normalizePathForKey(f) === targetNormPath);
+    const matchingFile = Object.keys(currentCov).find(
+      (file) => normalizePathForKey(file) === targetNormPath
+    );
 
     if (matchingFile) {
-      const fileCov = currentCov.fileCoverageFor(matchingFile);
+      const fileCov = currentCov[matchingFile];
       if (fileCov?.s && fileCov?.statementMap) {
         const hitInTarget = Object.entries(fileCov.s).some(([key, hits]) => {
           if (hits <= 0) return false;

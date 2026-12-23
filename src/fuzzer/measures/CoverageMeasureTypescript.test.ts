@@ -3,13 +3,9 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as ts from "typescript";
-import { FileCoverage } from "istanbul-lib-coverage";
-import {
-  CoverageMeasure,
-  isCoverageHitsMap,
-  isCoverageMapData,
-} from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageHitsMap } from "./CoverageMeasure";
 import { JavascriptRunner } from "../runners/javascript/JavascriptRunner";
+import { CoverageHitsMap } from "../runners/Types";
 import * as Config from "../../Config";
 import { VmGlobals } from "../Types";
 import { normalizePathForKey } from "../Util";
@@ -77,13 +73,13 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
     return measure.measure(inputAt(0), anyResult);
   }; // fn: runTest
 
-  const coverageOfCall = (src: string, n: number): FileCoverage => {
+  const coverageOfCall = (src: string, n: number): CoverageHitsMap[string] => {
     const { measure, absValue } = load(1, src);
     measure.onBeforeNextTestExecution();
     absValue(n);
-    return measure
-      .measure(inputAt(0), anyResult)
-      .coverageMeasure.current.fileCoverageFor(jsFileName);
+    return measure.measure(inputAt(0), anyResult).coverageMeasure.current[
+      jsFileName
+    ];
   }; // fn: coverageOfCall
 
   // ------------------------------------------------------------------
@@ -138,7 +134,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
       );
 
       const data = coverageOf(context);
-      expect(isCoverageMapData(data)).toBeTrue();
+      expect(isCoverageHitsMap(data)).toBeTrue();
       expect(Object.keys(data)).toEqual([targetJs]);
       expect(data[targetJs].path).toEqual(targetJs);
 
@@ -242,7 +238,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
       const measure = new TestCoverageMeasure();
       const meas = measure.measure(inputAt(0), anyResult);
 
-      expect(meas.coverageMeasure.current.files()).toEqual([]);
+      expect(Object.keys(meas.coverageMeasure.current)).toEqual([]);
       expect(coveredCounts(meas.coverageMeasure.current)).toEqual({
         functions: 0,
         statements: 0,
@@ -300,7 +296,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
 
       measure.onBeforeNextTestExecution();
 
-      expect(isCoverageMapData(coverageOf(context))).toBeTrue();
+      expect(isCoverageHitsMap(coverageOf(context))).toBeTrue();
       expect(() => measure.onAfterLoad(context)).not.toThrow();
     });
   });
@@ -667,7 +663,7 @@ function coverageOf(context: VmGlobals) {
     typeof globals === "object" && globals && "__coverage__" in globals
       ? globals.__coverage__
       : undefined;
-  if (!isCoverageMapData(coverage)) {
+  if (!isCoverageHitsMap(coverage)) {
     throw new Error("instrumented code published no coverage data");
   }
   return coverage;

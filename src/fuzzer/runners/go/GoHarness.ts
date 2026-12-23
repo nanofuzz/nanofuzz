@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import { GoCompiler } from "../../compilers/go/GoCompiler";
 import { GoCompilerError } from "../../compilers/go/Types";
 import { GoProgram } from "../../analysis/go/GoProgram";
@@ -34,8 +34,8 @@ export function buildGoHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
 } {
   const normTarget = fs.existsSync(targetFile)
     ? fs.realpathSync(path.resolve(targetFile))
@@ -63,7 +63,7 @@ export function buildGoHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetExtraction = extractGoStaticCoverage(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetExtraction.staticCov,
   };
 
@@ -487,7 +487,7 @@ function getHarnessTemplate(): string {
  * @param fnDef AST function definition metadata
  * @param env Fuzzing environment with validators and transformers
  * @param manifestEntries Coverage manifest records for all tracked source files
- * @param staticCovMap Static coverage map mapping source file paths to FileCoverageData
+ * @param staticCovMap Static coverage map keyed by source file path
  * @returns Fully generated harness.go source code
  */
 function generateGoHarnessSource(
@@ -495,7 +495,7 @@ function generateGoHarnessSource(
   fnDef: FunctionDef | undefined,
   env: FuzzEnv | undefined,
   manifestEntries: CoverageManifestEntry[],
-  staticCovMap: Record<string, FileCoverageData>
+  staticCovMap: CoverageHitsMap
 ): string {
   const template = getHarnessTemplate();
   const argDefs = fnDef ? fnDef.getArgDefs() : [];
@@ -689,7 +689,7 @@ export function extractGoStaticCoverage(
   targetFile: string = "",
   fileId: number = 0
 ): {
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchSpecs: Array<{ branchId: number; armCount: number }>;
   instrumentedSrc: string;
 } {
@@ -698,12 +698,12 @@ export function extractGoStaticCoverage(
     throw new Error("Parser failed to parse Go source for static coverage");
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchSpecs: Array<{ branchId: number; armCount: number }> = [];
 
   let sIdx = 0;
@@ -998,7 +998,7 @@ export function extractGoStaticCoverage(
     );
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,

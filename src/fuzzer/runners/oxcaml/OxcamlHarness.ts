@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import { OxcamlCompiler } from "../../compilers/oxcaml/OxcamlCompiler";
 import { OxcamlCompilerError } from "../../compilers/oxcaml/Types";
 import { OxcamlProgram } from "../../analysis/oxcaml/OxcamlProgram";
@@ -22,7 +22,7 @@ const _instrumentCache = new Map<
   string,
   {
     instrumentedSrc: string;
-    staticCov: FileCoverageData;
+    staticCov: CoverageHitsMap[string];
     branchArms: Array<[number, number]>;
   }
 >();
@@ -44,8 +44,8 @@ export function buildOxcamlHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
 } {
   const normTarget = fs.existsSync(targetFile)
     ? fs.realpathSync(path.resolve(targetFile))
@@ -75,7 +75,7 @@ export function buildOxcamlHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetCov = instrumentOxcamlSource(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetCov.staticCov,
   };
   const manifestEntries: CoverageManifestEntry[] = [
@@ -425,7 +425,7 @@ export function instrumentOxcamlSource(
   fileId: number = 0
 ): {
   instrumentedSrc: string;
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchArms: Array<[number, number]>;
 } {
   const cacheKey = `${targetFile}:${fileId}:${crypto.createHash("md5").update(src).digest("hex")}`;
@@ -443,12 +443,12 @@ export function instrumentOxcamlSource(
     throw new Error("Parser failed to parse OCaml source for instrumentation");
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchArms: Array<[number, number]> = [];
   const insertions: Array<{
     pos: number;
@@ -753,7 +753,7 @@ export function instrumentOxcamlSource(
       instrumentedSrc.slice(ins.pos);
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,
@@ -783,7 +783,7 @@ function generateHarnessSource(
   targetFile: string,
   fnName: string,
   env?: FuzzEnv,
-  staticCovMap?: Record<string, FileCoverageData>,
+  staticCovMap?: CoverageHitsMap,
   manifestEntries?: CoverageManifestEntry[]
 ): string {
   const prog = ProgramFactory.fromFile(targetFile, "oxcaml");

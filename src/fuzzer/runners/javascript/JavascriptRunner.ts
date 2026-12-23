@@ -1,11 +1,16 @@
 import { AbstractRunner } from "../AbstractRunner";
-import { RunnerInput, RunnerOverrides, RunnerResult, TypeHint } from "../Types";
+import {
+  CoverageHitsMap,
+  RunnerInput,
+  RunnerOverrides,
+  RunnerResult,
+  TypeHint,
+} from "../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
 import { FuzzEnv } from "../../Types";
-import { isCoverageMapData } from "../../measures/CoverageMeasure";
-import { CoverageMapData } from "istanbul-lib-coverage";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
@@ -28,8 +33,8 @@ export class JavascriptRunner extends AbstractRunner {
   protected _jsFn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: NodeHost | undefined = undefined;
-  protected _coverageInfo: CoverageMapData | undefined = undefined;
-  protected _staticCoverage: CoverageMapData | undefined = undefined;
+  protected _coverageInfo: CoverageHitsMap | undefined = undefined;
+  protected _staticCoverage: CoverageHitsMap | undefined = undefined;
   protected _coverageEnabled = true;
   protected _overrides: RunnerOverrides;
 
@@ -188,7 +193,7 @@ export class JavascriptRunner extends AbstractRunner {
    *
    * @returns the current code coverage information, or `undefined` if not available
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // property: get coverageInfo
 
@@ -284,7 +289,7 @@ export class JavascriptRunner extends AbstractRunner {
       const initialCoverage = deserialize(
         await host.getResponseBuffer(hostStartupTimeout)
       );
-      if (!isRespawn && isCoverageMapData(initialCoverage)) {
+      if (!isRespawn && isCoverageHitsMap(initialCoverage)) {
         this._coverageInfo = {};
         for (const k of Object.keys(initialCoverage)) {
           const normKey = normalizePathForKey(k);

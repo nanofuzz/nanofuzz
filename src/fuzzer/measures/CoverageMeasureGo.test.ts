@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import * as Config from "../../Config";
-import { CoverageMeasure, isRecordOfFileCoverageData } from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageHits } from "./CoverageMeasure";
 import { GoRunner } from "../runners/go/GoRunner";
 import { extractGoStaticCoverage } from "../runners/go/GoHarness";
 import { ArgDef } from "../analysis/ArgDef";
@@ -147,8 +147,8 @@ func Abs(x int) int {
     }
 
     const dynCov1 = resNeg.results[0].coverageData;
-    expect(isRecordOfFileCoverageData(dynCov1)).toBeTrue();
-    if (isRecordOfFileCoverageData(dynCov1)) {
+    expect(isCoverageHits(dynCov1)).toBeTrue();
+    if (isCoverageHits(dynCov1)) {
       const fc = Object.values(dynCov1)[0];
       expect(fc.b["0"]).toEqual([1, 0]);
       expect(fc.f["0"]).toBe(1);
@@ -162,8 +162,8 @@ func Abs(x int) int {
     }
 
     const dynCov2 = resPos.results[0].coverageData;
-    expect(isRecordOfFileCoverageData(dynCov2)).toBeTrue();
-    if (isRecordOfFileCoverageData(dynCov2)) {
+    expect(isCoverageHits(dynCov2)).toBeTrue();
+    if (isCoverageHits(dynCov2)) {
       const fc = Object.values(dynCov2)[0];
       expect(fc.b["0"]).toEqual([0, 1]);
       expect(fc.f["0"]).toBe(1);
@@ -275,8 +275,8 @@ func Helper(n int) int {
     }
 
     const lastCov = res.results[0].coverageData;
-    expect(isRecordOfFileCoverageData(lastCov)).toBeTrue();
-    if (isRecordOfFileCoverageData(lastCov)) {
+    expect(isCoverageHits(lastCov)).toBeTrue();
+    if (isCoverageHits(lastCov)) {
       const helperKey = Object.keys(lastCov).find((p) =>
         p.endsWith("helper.go")
       );

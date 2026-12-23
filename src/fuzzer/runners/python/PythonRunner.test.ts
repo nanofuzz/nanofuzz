@@ -13,7 +13,7 @@ import {
 import { FunctionDef } from "../../analysis/FunctionDef";
 import {
   CoverageMeasure,
-  isRecordOfFileCoverageData,
+  isCoverageHits,
 } from "../../measures/CoverageMeasure";
 import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
@@ -804,7 +804,8 @@ def sample(prng: int) -> float:
         const itemCov = batchRes.results[i].coverageData;
         expect(itemCov).toBeDefined();
         expect(itemCov).toEqual(firstCov);
-        if (isRecordOfFileCoverageData(itemCov)) {
+        expect(isCoverageHits(itemCov)).toBeTrue();
+        if (isCoverageHits(itemCov)) {
           const fileCov = Object.values(itemCov)[0];
           expect(fileCov.s["1"]).toBe(1);
           expect(fileCov.f["0"]).toBe(1);
@@ -2237,7 +2238,7 @@ def x(val: int) -> int:
       expect(stats.counters.statementsCovered).toBe(6);
       expect(stats.counters.functionsCovered).toBe(1);
 
-      const fileMapNoPath = structuredClone(stats.files[0].fileMap.data);
+      const fileMapNoPath = structuredClone(stats.files[0].fileMap);
 
       // Single run expectation: all 6 statements are covered (1 hit each)
       expect(fileMapNoPath.s).toEqual({
@@ -2958,8 +2959,8 @@ print(json.dumps(out))
       }
 
       const rawItemCov = runResult.results[0].coverageData;
-      expect(isRecordOfFileCoverageData(rawItemCov)).toBeTrue();
-      if (isRecordOfFileCoverageData(rawItemCov)) {
+      expect(isCoverageHits(rawItemCov)).toBeTrue();
+      if (isCoverageHits(rawItemCov)) {
         const normApp = Object.keys(rawItemCov).find((k) =>
           k.endsWith("app.py")
         );

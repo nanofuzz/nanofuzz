@@ -1,5 +1,5 @@
 import { JavascriptRunner } from "./JavascriptRunner";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import {
   FuzzEnv,
   FuzzGeneratorStatsBase,
@@ -13,7 +13,8 @@ import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import {
   CoverageMeasure,
-  isCoverageMapData,
+  isCoverageHits,
+  isCoverageHitsMap,
 } from "../../measures/CoverageMeasure";
 import * as ts from "typescript";
 import * as fs from "fs";
@@ -229,8 +230,8 @@ module.exports = { sample };
       expect(batchRes.results.length).toBe(4);
       for (let i = 0; i < batchRes.results.length; i++) {
         const itemCov = batchRes.results[i].coverageData;
-        expect(itemCov).toBeDefined();
-        if (itemCov && isCoverageMapData(itemCov)) {
+        expect(isCoverageHits(itemCov)).toBeTrue();
+        if (isCoverageHits(itemCov)) {
           const fileCov = Object.values(itemCov)[0];
           expect(fileCov.s["0"]).toBe(1);
           expect(fileCov.s["1"]).toBe(0);
@@ -1166,8 +1167,8 @@ module.exports = { absVal, deadCode };
       // 1. Check runner.coverageInfo immediately after onRunStart before running any test inputs.
       // Expect initialCoverage sent on host connect to contain statementMap, fnMap, and branchMap.
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
-      if (isCoverageMapData(initialCov)) {
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
+      if (isCoverageHitsMap(initialCov)) {
         const fileCov = initialCov[Object.keys(initialCov)[0]];
         expect(fileCov).toBeDefined();
         expect(fileCov?.statementMap).toBeDefined();
@@ -1188,8 +1189,8 @@ module.exports = { absVal, deadCode };
       expect(res.results[0].tag).toBe("value");
 
       const runCov = runner.coverageInfo;
-      expect(isCoverageMapData(runCov)).toBeTrue();
-      if (isCoverageMapData(runCov)) {
+      expect(isCoverageHitsMap(runCov)).toBeTrue();
+      if (isCoverageHitsMap(runCov)) {
         const runFileCov = runCov[Object.keys(runCov)[0]];
         expect(runFileCov).toBeDefined();
         expect(runFileCov?.statementMap).toBeDefined();
@@ -1266,11 +1267,11 @@ export function x(
 
       // 1. Initial static coverage on host connect before test execution
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
-      if (isCoverageMapData(initialCov)) {
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
+      if (isCoverageHitsMap(initialCov)) {
         const fileKey = Object.keys(initialCov)[0];
         const rawCov = structuredClone(initialCov[fileKey]);
-        const fileCov: FileCoverageData = {
+        const fileCov: CoverageHitsMap[string] = {
           path: "<TEMP_JS_PATH>",
           statementMap: rawCov.statementMap,
           fnMap: rawCov.fnMap,
@@ -1485,7 +1486,7 @@ export function x(
       expect(stats.counters.statementsCovered).toBe(6);
       expect(stats.counters.functionsCovered).toBe(1);
 
-      const fileMapNoPath = structuredClone(stats.files[0].fileMap.data);
+      const fileMapNoPath = structuredClone(stats.files[0].fileMap);
       fileMapNoPath.path = "<TEMP_TS_PATH>";
       expect(fileMapNoPath).toEqual({
         path: "<TEMP_TS_PATH>",
@@ -1714,7 +1715,7 @@ export function x(): number {
 
       // Initial coverage at startup has 0 covered statements when static is not in coverageScope
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
 
       // Dynamic coverage is still collected during test execution
       const res = await runner.run([], 2000);

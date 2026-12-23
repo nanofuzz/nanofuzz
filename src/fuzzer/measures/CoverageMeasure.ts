@@ -3,7 +3,6 @@ import {
   CoverageMapData,
   createCoverageMap,
   createFileCoverage,
-  FileCoverage,
   FileCoverageData,
 } from "istanbul-lib-coverage";
 import { createInstrumenter } from "istanbul-lib-instrument";
@@ -28,7 +27,7 @@ import { AbstractMeasure, BaseMeasurement } from "./AbstractMeasure";
  * Unified, high-performance code coverage measure for NaNofuzz.
  * Tracks statement, function, and branch exit coverage across TypeScript
  * and Python programs using pre-indexed flat array slots for zero-allocation
- * hot-loop delta evaluation and on-demand Istanbul coverage map synthesis.
+ * hot-loop delta evaluation and on-demand coverage map synthesis.
  */
 export class CoverageMeasure extends AbstractMeasure {
   protected _runners: AbstractRunner[] = [];
@@ -208,7 +207,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param input test candidate input and metadata
    * @param result fuzz test result
    * @param telemetry optional runner telemetry bag
-   * @returns coverage measurement with lazy Istanbul maps
+    * @returns coverage measurement with lazy coverage maps
    */
   public override measure(
     input: InputAndSource,
@@ -294,12 +293,12 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    // Construct measurement with lazy on-demand CoverageMap synthesis
-    let cachedCurrent: CoverageMap | undefined;
-    let cachedAccum: CoverageMap | undefined;
-    const synthesizeCurrent = (): CoverageMap =>
+    // Construct measurement with lazy on-demand coverage map synthesis
+    let cachedCurrent: CoverageHitsMap | undefined;
+    let cachedAccum: CoverageHitsMap | undefined;
+    const synthesizeCurrent = (): CoverageHitsMap =>
       this._synthesizeMapFromSlots(hitSlots);
-    const synthesizeAccum = (): CoverageMap => {
+    const synthesizeAccum = (): CoverageHitsMap => {
       const activeLineage = rootNode ? rootNode.lineageHitCounts : nodeLineage;
       return this._synthesizeMapFromLineage(activeLineage, hitSlots);
     };
@@ -310,13 +309,13 @@ export class CoverageMeasure extends AbstractMeasure {
       coverageMeasure: {
         globalDelta,
         accumDelta,
-        get current(): CoverageMap {
+        get current(): CoverageHitsMap {
           if (!cachedCurrent) {
             cachedCurrent = synthesizeCurrent();
           }
           return cachedCurrent;
         },
-        get accum(): CoverageMap {
+        get accum(): CoverageHitsMap {
           if (!cachedAccum) {
             cachedAccum = synthesizeAccum();
           }
@@ -492,7 +491,7 @@ export class CoverageMeasure extends AbstractMeasure {
 
       // Shallow copy the maps so deleting unhit entries doesn't mutate shared template,
       // while all Range objects ({start, end, line, col}) are preserved BY REFERENCE without structuredClone!
-      const fileMap = createFileCoverage({
+      const fileMap: CoverageHitsMap[string] = {
         path: filePath,
         statementMap: Object.assign({}, data.statementMap),
         fnMap: Object.assign({}, data.fnMap),
@@ -500,7 +499,7 @@ export class CoverageMeasure extends AbstractMeasure {
         s: Object.assign({}, data.s),
         f: Object.assign({}, data.f),
         b: Object.assign({}, data.b),
-      });
+      };
 
       // Omit functions and branches with no hits
       for (const k of Object.keys(fileMap.f)) {
@@ -573,7 +572,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param data source coverage record
    * @returns copied maps and counters, including independent branch arrays
    */
-  public static file_snapshot(data: FileCoverageData): FileCoverageData {
+  public static file_snapshot(data: CoverageHitsMap[string]): CoverageHitsMap[string] {
     const fileData = createFileCoverage(data).data;
     const b: FileCoverageData["b"] = {};
     for (const bKey of Object.keys(fileData.b)) {
@@ -586,23 +585,23 @@ export class CoverageMeasure extends AbstractMeasure {
    * Merges positive hit counters from another map into an accumulated map.
    *
    * @param accum destination coverage map, updated in place
-   * @param new_cov source map or map data
+  * @param new_cov source coverage map
    * @param activeFiles optional subset of source paths to merge
    * @returns number of previously uncovered slots added to the destination
    */
   public static merge(
-    accum: CoverageMap,
-    new_cov: CoverageMap | CoverageMapData,
+    accum: CoverageHitsMap,
+    new_cov: CoverageHitsMap,
     activeFiles?: Set<string> | string[]
   ): number {
-    const other = isCoverageMap(new_cov) ? new_cov : createCoverageMap(new_cov);
+    const other = new_cov;
     let delta = 0;
 
     const normPathsHolder: { map: Map<string, string> | null } = { map: null };
     const getExistingNormPaths = (): Map<string, string> => {
       if (normPathsHolder.map === null) {
         const map = new Map<string, string>();
-        for (const file of accum.files()) {
+        for (const file of Object.keys(accum)) {
           map.set(normalizePathForKey(file), file);
         }
         normPathsHolder.map = map;
@@ -610,17 +609,17 @@ export class CoverageMeasure extends AbstractMeasure {
       return normPathsHolder.map;
     };
 
-    const filesToMerge = activeFiles ? Array.from(activeFiles) : other.files();
-    const availableFiles = other.files();
+    const filesToMerge = activeFiles ? Array.from(activeFiles) : Object.keys(other);
+    const availableFiles = Object.keys(other);
 
     for (const filePath of filesToMerge) {
       if (!availableFiles.includes(filePath)) continue;
-      const fc = other.fileCoverageFor(filePath);
+      const fc = other[filePath];
 
       let existingPath: string | undefined;
-      if (accum.data[fc.path]) {
+      if (accum[fc.path]) {
         existingPath = fc.path;
-      } else if (accum.data[filePath]) {
+      } else if (accum[filePath]) {
         existingPath = filePath;
       } else {
         const normPath = normalizePathForKey(fc.path);
@@ -628,7 +627,7 @@ export class CoverageMeasure extends AbstractMeasure {
       }
 
       if (existingPath) {
-        const targetFc = accum.fileCoverageFor(existingPath);
+        const targetFc = accum[existingPath];
         if (fc.s && targetFc.s) {
           for (const k of Object.keys(fc.s)) {
             const val = fc.s[k];
@@ -676,7 +675,7 @@ export class CoverageMeasure extends AbstractMeasure {
         }
       } else {
         const snapshot = CoverageMeasure.file_snapshot(fc);
-        accum.addFileCoverage(snapshot);
+        accum[snapshot.path] = snapshot;
         if (normPathsHolder.map !== null) {
           const normPath = normalizePathForKey(fc.path);
           normPathsHolder.map.set(normPath, fc.path);
@@ -909,8 +908,8 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param hitSlots deduplicated slot indices reached by one test
    * @returns synthesized coverage map with static layouts and hit counters
    */
-  protected _synthesizeMapFromSlots(hitSlots: number[]): CoverageMap {
-    const data: CoverageMapData = {};
+  protected _synthesizeMapFromSlots(hitSlots: number[]): CoverageHitsMap {
+    const data: CoverageHitsMap = {};
     const fcByEntry = new Map<FileSchemaEntry, FileCoverageData>();
     for (const entry of this._files.values()) {
       const emptyFc = this._createEmptyFileCoverage(entry);
@@ -939,7 +938,7 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    return createCoverageMap(data);
+    return data;
   } // fn: _synthesizeMapFromSlots
 
   /**
@@ -952,12 +951,12 @@ export class CoverageMeasure extends AbstractMeasure {
   protected _synthesizeMapFromLineage(
     lineage: Uint32Array | undefined,
     fallbackHits: number[]
-  ): CoverageMap {
+  ): CoverageHitsMap {
     if (!lineage) {
       return this._synthesizeMapFromSlots(fallbackHits);
     }
 
-    const data: CoverageMapData = {};
+    const data: CoverageHitsMap = {};
     const fcByEntry = new Map<FileSchemaEntry, FileCoverageData>();
     for (const entry of this._files.values()) {
       const emptyFc = this._createEmptyFileCoverage(entry);
@@ -988,7 +987,7 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    return createCoverageMap(data);
+    return data;
   } // fn: _synthesizeMapFromLineage
 
   /**
@@ -1079,16 +1078,6 @@ export class CoverageMeasure extends AbstractMeasure {
     );
   } // fn: _toNumber
 } // class: CoverageMeasure
-
-/**
- * Determines whether a value is an Istanbul CoverageMap instance.
- *
- * @param obj value to inspect
- * @returns whether the value is a CoverageMap
- */
-function isCoverageMap(obj: unknown): obj is CoverageMap {
-  return obj instanceof CoverageMap;
-} // fn: isCoverageMap
 
 /**
  * Checks that each file entry contains only the required hit-counter groups.
@@ -1182,8 +1171,8 @@ interface FileSchemaEntry {
 export type CoverageMeasurement = BaseMeasurement & {
   name: string;
   coverageMeasure: {
-    current: CoverageMap;
-    accum: CoverageMap;
+    current: CoverageHitsMap;
+    accum: CoverageHitsMap;
     accumDelta: number;
     globalDelta: number;
   };
@@ -1209,7 +1198,7 @@ export type CodeCoverageCounters = {
 export type CodeCoverageFileStats = {
   path: string;
   counters: CodeCoverageCounters;
-  fileMap: FileCoverage;
+  fileMap: CoverageHitsMap[string];
 };
 
 export type CodeCoverageMeasureStats = {
@@ -1223,7 +1212,7 @@ export type CodeCoverageMeasureStats = {
  * @param obj The value to check.
  * @returns True if the value is coverage map data, false otherwise.
  */
-export function isCoverageMapData(obj: unknown): obj is CoverageMapData {
+function isCoverageMapData(obj: unknown): obj is CoverageMapData {
   return (
     obj !== undefined &&
     obj !== null &&
@@ -1249,8 +1238,8 @@ export function isCoverageMapData(obj: unknown): obj is CoverageMapData {
  * @param files source paths to include
  * @returns empty coverage-map data keyed by path
  */
-export function emptyCoverageMapData(files: string[]): CoverageMapData {
-  const cov: CoverageMapData = {};
+export function emptyCoverageMapData(files: string[]): CoverageHitsMap {
+  const cov: CoverageHitsMap = {};
   files.forEach((file) => {
     cov[file] = {
       path: file,
@@ -1264,23 +1253,6 @@ export function emptyCoverageMapData(files: string[]): CoverageMapData {
   });
   return cov;
 } // fn: emptyCoverageMapData
-
-/**
- * Checks if the given value is file coverage data.
- *
- * @param val The value to check.
- * @returns True if the value is a record of file coverage data, false otherwise.
- */
-export function isRecordOfFileCoverageData(
-  val: unknown
-): val is Record<string, FileCoverageData> {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) {
-    return false;
-  }
-  const values = Object.values(val);
-  if (values.length === 0) return true;
-  return values.every(isFileCoverageData);
-} // fn: isRecordOfFileCoverageData
 
 /**
  * Checks if the given value is file coverage data.

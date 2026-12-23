@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
 } from "../Types";
 import { normalizeValidatorsMap } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
@@ -41,8 +41,8 @@ export class JavaRunner extends AbstractRunner {
   protected _compiler?: JavaCompiler = undefined;
   protected _classesDir?: string = undefined;
   protected _fqClassName?: string = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
+  protected _staticCoverage?: CoverageHitsMap = undefined;
   protected _branchSpecsMap?: Record<string, JavaBranchSpec[]> = undefined;
   protected _directImportClasspath: string[] = [];
   protected _pgmFiles: string[] = [];
@@ -75,7 +75,7 @@ export class JavaRunner extends AbstractRunner {
   /**
    * Returns accumulated coverage info, if available.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
 

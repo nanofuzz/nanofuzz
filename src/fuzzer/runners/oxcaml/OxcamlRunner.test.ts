@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import { OxcamlRunner } from "./OxcamlRunner";
 import { OxcamlHost } from "./OxcamlHost";
 import { RunnerFactory } from "../RunnerFactory";
@@ -1153,7 +1153,8 @@ let targetFnGenerator (_prng : unit -> float) : int option =
     const firstCov = batchRes.results[0].coverageData;
     expect(firstCov).toBeDefined();
     expect(Object.keys(firstCov || {}).length).toBeGreaterThan(0);
-    if (isRecordOfFileCoverageData(firstCov)) {
+    expect(isCoverageHits(firstCov)).toBeTrue();
+    if (isCoverageHits(firstCov)) {
       const firstFileCov = Object.values(firstCov)[0];
       expect(firstFileCov.s["1"]).toBe(1);
     }

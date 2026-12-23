@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import {
   VirgilCompiler,
   parseVirgilCompilerOutput,
@@ -42,7 +42,7 @@ const _instrumentCache = new Map<
   string,
   {
     instrumentedSrc: string;
-    staticCov: FileCoverageData;
+    staticCov: CoverageHitsMap[string];
     branchArms: Array<[number, number]>;
   }
 >();
@@ -64,8 +64,8 @@ export function buildVirgilHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
   compileError?: VirgilCompilerError;
 } {
   const normTarget = fs.existsSync(targetFile)
@@ -96,7 +96,7 @@ export function buildVirgilHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetCov = instrumentVirgilSource(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetCov.staticCov,
   };
 
@@ -346,7 +346,7 @@ export function instrumentVirgilSource(
   fileId: number = 0
 ): {
   instrumentedSrc: string;
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchArms: Array<[number, number]>;
 } {
   const cacheKey = crypto
@@ -368,12 +368,12 @@ export function instrumentVirgilSource(
     throw new Error(`Failed to parse Virgil source: ${targetFile}`);
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchArms: Array<[number, number]> = [];
 
   const insertions: Array<{ pos: number; text: string; priority?: number }> =
@@ -383,7 +383,7 @@ export function instrumentVirgilSource(
   let fIdx = 0;
   let bIdx = 0;
 
-  // 1. Function Coverage
+  // Function Coverage
   const fnQuery = Parser.query(
     "virgil",
     `
@@ -436,7 +436,7 @@ export function instrumentVirgilSource(
     });
   }
 
-  // 2. Statement Coverage
+  // Statement Coverage
   const stmtQuery = Parser.query(
     "virgil",
     `
@@ -472,7 +472,7 @@ export function instrumentVirgilSource(
     });
   }
 
-  // 3. Branch Coverage (if / else)
+  // Branch Coverage (if / else)
   const ifQuery = Parser.query(
     "virgil",
     `
@@ -618,7 +618,7 @@ export function instrumentVirgilSource(
       instrumentedSrc.slice(ins.pos);
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,
@@ -1007,7 +1007,7 @@ function generateVirgilHarnessHost(
   fnName: string,
   _branchArms: Array<[number, number]>,
   env?: FuzzEnv,
-  staticCovMap?: Record<string, FileCoverageData>,
+  staticCovMap?: CoverageHitsMap,
   allTrackedFiles?: string[],
   targetFile?: string
 ): string {

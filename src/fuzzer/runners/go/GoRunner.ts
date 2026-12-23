@@ -1,8 +1,15 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
-import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import {
+  CoverageHitsMap,
+  RunnerInput,
+  RunnerOverrides,
+  RunnerResult,
+} from "../Types";
+import {
+  isCoverageHits,
+  isCoverageHitsMap,
+} from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -23,8 +30,8 @@ export class GoRunner extends AbstractRunner {
   protected _host: GoHost | undefined = undefined;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
+  protected _staticCoverage?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
 
@@ -198,10 +205,7 @@ export class GoRunner extends AbstractRunner {
     // Consume static coverage metadata handshake
     const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
     const rawCov = JSONN.parse<unknown>(rawCovBuf.toString("utf-8"));
-    if (
-      !isRecordOfFileCoverageData(rawCov) ||
-      Object.keys(rawCov).length === 0
-    ) {
+    if (!isCoverageHitsMap(rawCov) || Object.keys(rawCov).length === 0) {
       host.kill();
       throw new Error(
         `Go runner host sent invalid static coverage handshake: ${rawCovBuf.toString("utf-8")}`
@@ -220,7 +224,7 @@ export class GoRunner extends AbstractRunner {
     // Consume initialization coverage hits (from init() and package var initializations)
     const rawInitCovBuf = await host.getResponseBuffer(hostStartupTimeout);
     const rawInitCov = JSONN.parse<unknown>(rawInitCovBuf.toString("utf-8"));
-    if (!isRecordOfFileCoverageData(rawInitCov)) {
+    if (!isCoverageHits(rawInitCov)) {
       host.kill();
       throw new Error(
         `Go runner host sent invalid initialization coverage handshake: ${rawInitCovBuf.toString("utf-8")}`
@@ -284,14 +288,14 @@ export class GoRunner extends AbstractRunner {
   /**
    * Returns cumulative statement, function, and branch coverage across all test runs.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
 
   /**
    * Returns initial static coverage captured during host initialization.
    */
-  public get staticCoverage(): CoverageMapData | undefined {
+  public get staticCoverage(): CoverageHitsMap | undefined {
     return this._staticCoverage;
   } // fn: staticCoverage
 

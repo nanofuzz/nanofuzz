@@ -1,5 +1,5 @@
-import { CoverageMap } from "istanbul-lib-coverage";
 import { CoverageMeasure, CodeCoverageMeasureStats } from "./CoverageMeasure";
+import { CoverageHitsMap } from "../runners/Types";
 import {
   FuzzEnv,
   FuzzGeneratorStatsBase,
@@ -106,10 +106,9 @@ export function mutantAt(tick: number, from?: number): InputAndSource {
   };
 } // fn: mutantAt
 
-export function coveredKeys(map: CoverageMap): string[] {
+export function coveredKeys(map: CoverageHitsMap): string[] {
   const keys: string[] = [];
-  for (const file of map.files()) {
-    const fileCoverage = map.fileCoverageFor(file);
+  for (const [file, fileCoverage] of Object.entries(map)) {
     for (const [k, hits] of Object.entries(fileCoverage.s)) {
       if (hits > 0) keys.push(`${file}:s${k}`);
     }
@@ -125,18 +124,56 @@ export function coveredKeys(map: CoverageMap): string[] {
   return keys.sort();
 } // fn: coveredKeys
 
-export function coveredCounts(map: CoverageMap): {
+export function coveredCounts(map: CoverageHitsMap): {
   functions: number;
   statements: number;
   branches: number;
 } {
-  const summary = map.getCoverageSummary();
-  return {
-    functions: summary.functions.covered,
-    statements: summary.statements.covered,
-    branches: summary.branches.covered,
-  };
+  const counts = { functions: 0, statements: 0, branches: 0 };
+  for (const fileCoverage of Object.values(map)) {
+    counts.functions += Object.values(fileCoverage.f).filter(
+      (hits) => hits > 0
+    ).length;
+    counts.statements += Object.values(fileCoverage.s).filter(
+      (hits) => hits > 0
+    ).length;
+    counts.branches += Object.values(fileCoverage.b)
+      .flat()
+      .filter((hits) => hits > 0).length;
+  }
+  return counts;
 } // fn: coveredCounts
+
+export function coverageSummary(map: CoverageHitsMap): {
+  statements: { total: number; covered: number; pct: number };
+  functions: { total: number; covered: number; pct: number };
+  branches: { total: number; covered: number; pct: number };
+} {
+  const counts = coveredCounts(map);
+  const files = Object.values(map);
+  const statements = files.flatMap((file) => Object.values(file.s));
+  const functions = files.flatMap((file) => Object.values(file.f));
+  const branches = files.flatMap((file) => Object.values(file.b).flat());
+  return {
+    statements: {
+      total: statements.length,
+      covered: counts.statements,
+      pct: statements.length
+        ? (100 * counts.statements) / statements.length
+        : 100,
+    },
+    functions: {
+      total: functions.length,
+      covered: counts.functions,
+      pct: functions.length ? (100 * counts.functions) / functions.length : 100,
+    },
+    branches: {
+      total: branches.length,
+      covered: counts.branches,
+      pct: branches.length ? (100 * counts.branches) / branches.length : 100,
+    },
+  };
+} // fn: coverageSummary
 
 export function resultsStub(): FuzzTestResults {
   return {

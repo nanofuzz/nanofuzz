@@ -1,4 +1,3 @@
-import { CoverageMapData, createCoverageMap } from "istanbul-lib-coverage";
 import { FailedTestMeasure } from "./FailedTestMeasure";
 import { CoverageMeasure, CoverageMeasurement } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
@@ -12,7 +11,7 @@ import {
 import { FuzzTestResult, InputAndSource } from "../Types";
 
 class MockCoverageMeasure extends CoverageMeasure {
-  public coverageMapPerTick = new Map<number, CoverageMapData>();
+  public coverageMapPerTick = new Map<number, CoverageHitsMap>();
   public getCoverageCallCount = 0;
   public hasCoverageCallCount = 0;
 
@@ -28,8 +27,8 @@ class MockCoverageMeasure extends CoverageMeasure {
       type: "measure",
       name: this.name,
       coverageMeasure: {
-        current: createCoverageMap(data),
-        accum: createCoverageMap(),
+        current: data,
+        accum: {},
         accumDelta: 0,
         globalDelta: 0,
       },

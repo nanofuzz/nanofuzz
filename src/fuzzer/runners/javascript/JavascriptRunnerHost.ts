@@ -13,7 +13,13 @@ import vm from "node:vm";
 import seedrandom from "seedrandom";
 import { Worker } from "node:worker_threads";
 import { serialize, deserialize } from "node:v8";
-import { RunnerInput, TypeHint, ValidatorResult } from "../Types";
+import {
+  CoverageHits,
+  CoverageHitsMap,
+  RunnerInput,
+  TypeHint,
+  ValidatorResult,
+} from "../Types";
 import { normalizeValidatorResult } from "../Util";
 import { isError } from "../../Util";
 import { isRecord } from "../../../Util";
@@ -809,10 +815,8 @@ function resetCoverageCounters(covData: unknown): void {
  * @param covData The coverage data object to extract from.
  * @returns A record mapping file paths to their coverage data.
  */
-function extractDynamicCoverage(
-  covData: unknown
-): Record<string, FileCoverageData> {
-  const result: Record<string, FileCoverageData> = {};
+function extractDynamicCoverage(covData: unknown): CoverageHits {
+  const result: CoverageHits = {};
 
   if (isCoverageMap(covData)) {
     for (const fileKey of Object.keys(covData)) {
@@ -824,12 +828,13 @@ function extractDynamicCoverage(
             clonedB[bk] = Array.isArray(bv) ? [...bv] : [];
           }
         }
-        result[fileKey] = {
+        const hits = {
           path: fileCoverage.path || fileKey,
           s: { ...fileCoverage.s },
           f: { ...fileCoverage.f },
           b: clonedB,
         };
+        result[fileKey] = hits;
       }
     }
   }
@@ -901,7 +906,7 @@ function isEntryPair(val: unknown): val is [unknown, unknown] {
 
 function isCoverageMap(
   val: unknown
-): val is Record<string, FileCoverageData | undefined> {
+): val is Record<string, CoverageHitsMap[string] | undefined> {
   return typeof val === "object" && val !== null;
 }
 
@@ -965,13 +970,3 @@ function setupDirectImportsHook(directPkgs: string[]): void {
     { extensions: [".js", ".cjs"] }
   );
 } // fn: setupDirectImportsHook
-
-type FileCoverageData = {
-  path?: string;
-  statementMap?: Record<string, unknown>;
-  fnMap?: Record<string, unknown>;
-  branchMap?: Record<string, unknown>;
-  s?: Record<string, number>;
-  f?: Record<string, number>;
-  b?: Record<string, number[]>;
-};

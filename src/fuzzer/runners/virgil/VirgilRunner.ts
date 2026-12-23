@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import { PutTimeoutName } from "../AbstractHost";
-import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
-import { CoverageMapData } from "istanbul-lib-coverage";
+import {
+  CoverageHitsMap,
+  RunnerInput,
+  RunnerOverrides,
+  RunnerResult,
+} from "../Types";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -22,7 +26,7 @@ export class VirgilRunner extends AbstractRunner {
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _compileError?: Error;
-  protected _coverageInfo?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
 
@@ -232,9 +236,9 @@ export class VirgilRunner extends AbstractRunner {
   /**
    * Returns static coverage structural metadata across all monitored files.
    *
-   * @returns CoverageMapData mapping file paths to static branch/stmt metadata
+   * @returns CoverageHitsMap mapping file paths to static branch/stmt metadata
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
 

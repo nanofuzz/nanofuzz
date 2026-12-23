@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
@@ -8,8 +9,7 @@ import {
   RunnerInput,
 } from "../Types";
 import { normalizeValidatorsMap } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { isError, normalizePathForKey } from "../../Util";
 import { isKeyedObject } from "../../../Util";
@@ -32,7 +32,7 @@ export class OxcamlRunner extends AbstractRunner {
   protected _host: OxcamlHost | undefined = undefined;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
 
@@ -203,7 +203,7 @@ export class OxcamlRunner extends AbstractRunner {
         const rawCovVal = JSONN.unpack<unknown>(rawCovBuf);
         const rawCov =
           typeof rawCovVal === "string" ? JSON.parse(rawCovVal) : rawCovVal;
-        if (isRecordOfFileCoverageData(rawCov)) {
+        if (isCoverageHitsMap(rawCov)) {
           this._coverageInfo = rawCov;
           this._pgmFiles = Object.keys(rawCov);
         }
@@ -227,7 +227,7 @@ export class OxcamlRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
 

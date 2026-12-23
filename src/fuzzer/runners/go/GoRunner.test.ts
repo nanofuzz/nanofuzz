@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import { GoRunner } from "./GoRunner";
 import { GoHost } from "./GoHost";
 import { RunnerFactory } from "../RunnerFactory";
@@ -313,7 +313,8 @@ func Sample(prng func() float64) float64 {
       const itemCov = batchRes.results[i].coverageData;
       expect(itemCov).toBeDefined();
       expect(itemCov).toEqual(firstCov);
-      if (isRecordOfFileCoverageData(itemCov)) {
+      expect(isCoverageHits(itemCov)).toBeTrue();
+      if (isCoverageHits(itemCov)) {
         const fileCov = Object.values(itemCov)[0];
         expect(fileCov.s["0"]).toBe(1);
         expect(fileCov.f["0"]).toBe(1);

@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
-import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import {
+  CoverageHitsMap,
+  RunnerInput,
+  RunnerOverrides,
+  RunnerResult,
+} from "../Types";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { isError, normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -24,7 +28,7 @@ export class RustRunner extends AbstractRunner {
   protected _sanitizerName: string = "none";
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _abortSimulation?: {
@@ -257,10 +261,7 @@ export class RustRunner extends AbstractRunner {
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       try {
         const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-        if (
-          isRecordOfFileCoverageData(rawCov) &&
-          Object.keys(rawCov).length > 0
-        ) {
+        if (isCoverageHitsMap(rawCov) && Object.keys(rawCov).length > 0) {
           this._coverageInfo = rawCov;
           this._pgmFiles = Object.keys(rawCov);
         }
@@ -284,7 +285,7 @@ export class RustRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
 
