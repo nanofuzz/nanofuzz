@@ -26,7 +26,6 @@ export class RustRunner extends AbstractRunner {
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _abortSimulation?: { stderr: string; exitCode: number };
@@ -50,7 +49,6 @@ export class RustRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -77,7 +75,6 @@ export class RustRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
     await this._getHost();
   } // fn: onRunStart
@@ -203,7 +200,6 @@ export class RustRunner extends AbstractRunner {
           this._coverageInfo[normKey] = sCov;
         }
       }
-      this._staticCoverage = structuredClone(this._coverageInfo);
       this._pgmFiles = Object.keys(allStaticCov);
     }
 
@@ -233,7 +229,6 @@ export class RustRunner extends AbstractRunner {
           Object.keys(rawCov).length > 0
         ) {
           this._coverageInfo = rawCov;
-          this._staticCoverage = structuredClone(rawCov);
           this._pgmFiles = Object.keys(rawCov);
         }
       } catch {
