@@ -78,7 +78,10 @@ export class Tester {
 
   protected _results: FuzzTestResults; // test results
 
-  protected _interruptedQueue: TransformedInputAndSource[] = [];
+  protected _interruptedQueue: {
+    input: TransformedInputAndSource;
+    coverageData?: FuzzCoverageHits;
+  }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
@@ -944,12 +947,15 @@ export class Tester {
         };
 
         const coverageHits: FuzzCoverageHits[] = [];
+        let generationCoverageData: FuzzCoverageHits | undefined;
         let transformerResultForCoverage: RunnerResult | undefined;
 
         if (this._interruptedQueue.length > 0) {
           const interruptedInput = this._interruptedQueue.shift()!;
-          result.inputGenerated = interruptedInput;
-          transformerResultForCoverage = interruptedInput.transformerResult;
+          result.inputGenerated = interruptedInput.input;
+          generationCoverageData = interruptedInput.coverageData;
+          transformerResultForCoverage =
+            interruptedInput.input.transformerResult;
           if (runStats.counters.inputsInterrupted > 0) {
             runStats.counters.inputsInterrupted--;
           } else if (this._results.stats.counters.inputsInterrupted > 0) {
@@ -958,8 +964,10 @@ export class Tester {
         } else if (transformRunner) {
           let transformedInput: TransformedInputAndSource;
           try {
-            transformedInput =
-              await this._compositeInputGenerator.nextTransformed();
+            const generated =
+              await this._compositeInputGenerator.nextTransformedWithCoverage();
+            transformedInput = generated.input;
+            generationCoverageData = generated.coverageData;
           } catch (e: unknown) {
             if (e instanceof GeneratorExhaustedError) {
               continue; // stopReason checked at top of loop
@@ -1010,7 +1018,9 @@ export class Tester {
           }
         } else {
           try {
-            result.inputGenerated = this._compositeInputGenerator.next();
+            const generated = this._compositeInputGenerator.nextWithCoverage();
+            result.inputGenerated = generated.input;
+            generationCoverageData = generated.coverageData;
           } catch (e: unknown) {
             if (e instanceof GeneratorExhaustedError) {
               continue; // stopReason checked at top of loop
@@ -1019,6 +1029,9 @@ export class Tester {
             this._results.stopReason = FuzzStopReason.CRASH;
             throw e;
           }
+        }
+        if (generationCoverageData) {
+          coverageHits.push(generationCoverageData);
         }
         if (transformerResultForCoverage) {
           for (const item of transformerResultForCoverage.results) {
@@ -1115,7 +1128,10 @@ export class Tester {
           } catch (e: unknown) {
             if (isError(e) && e.message === "runnerInterrupted") {
               runStats.counters.inputsInterrupted++;
-              this._interruptedQueue.push(result.inputGenerated);
+              this._interruptedQueue.push({
+                input: result.inputGenerated,
+                coverageData: generationCoverageData,
+              });
               continue;
             }
 

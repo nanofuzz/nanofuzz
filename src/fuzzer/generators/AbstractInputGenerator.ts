@@ -8,6 +8,7 @@ import {
 } from "./../Types";
 import { InputGeneratorStats, NextableStatus } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
+import { FuzzCoverageHits } from "../runners/Types";
 
 /**
  * Abstract class of an input generator
@@ -80,6 +81,18 @@ export abstract class AbstractInputGenerator {
    * Produce the next test-case inputs if isAvailable();
    */
   public abstract next(): InputAndSource;
+
+  /**
+   * Produces the next input with transient coverage captured during generation.
+   *
+   * @returns input and its generator result coverage, when available
+   */
+  public nextWithCoverage(): {
+    input: InputAndSource;
+    coverageData?: FuzzCoverageHits;
+  } {
+    return { input: this.next() };
+  } // fn: nextWithCoverage
 
   /**
    * Asynchronously waits until the generator finishes any pending background work

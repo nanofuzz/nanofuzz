@@ -68,6 +68,40 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
     });
   });
 
+  it("keeps each result's coverage paired with its generated input", async () => {
+    const firstCoverage = {
+      "/tmp/generator.py": { s: { "0": 1 }, f: { "0": 1 }, b: {} },
+    };
+    const secondCoverage = {
+      "/tmp/generator.py": { s: { "0": 0 }, f: { "0": 1 }, b: {} },
+    };
+    const mockRunner = new MockRunner("testFnGenerator", async () => ({
+      results: [
+        { tag: "value", value: [1, "first"], coverageData: firstCoverage },
+        { tag: "value", value: [2, "second"], coverageData: secondCoverage },
+      ],
+      seq: 1,
+      env: {},
+    }));
+    const gen = new UserInputGenerator(fnDef, "seed123", mockRunner);
+    gen.onRunStart(
+      true,
+      [],
+      undefined,
+      FuzzConfigStore.getDefaultFuzzOptions(),
+      mockRunner
+    );
+
+    await gen.waitUntilReady();
+    const first = gen.nextWithCoverage();
+    const second = gen.nextWithCoverage();
+
+    expect<unknown>(first.input.value[0].value).toBe(1);
+    expect(first.coverageData).toEqual(firstCoverage);
+    expect<unknown>(second.input.value[0].value).toBe(2);
+    expect(second.coverageData).toEqual(secondCoverage);
+  });
+
   it("treat results.length === 0 as an internal failure", async () => {
     let callCount = 0;
     const mockRunner = new MockRunner("testFnGenerator", async () => {
