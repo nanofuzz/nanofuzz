@@ -5,7 +5,6 @@ use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(unix)]
 #[allow(
     dead_code,
     unused_imports,

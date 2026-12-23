@@ -2936,10 +2936,16 @@ out = {
 }
 print(json.dumps(out))
 `;
-      const pyProc = spawnSync("python3", ["-c", covPyScript, tmpDir], {
-        encoding: "utf8",
-      });
-      expect(pyProc.status).toBe(0);
+      const pythonEnv = PythonRunner.envFor(appPath);
+      const pyProc = spawnSync(
+        pythonEnv.interpreter,
+        ["-c", covPyScript, tmpDir],
+        {
+          encoding: "utf8",
+          env: pythonEnv.env,
+        }
+      );
+      expect(pyProc.status).withContext(pyProc.stderr).toBe(0);
       const covPyData = JSON.parse(pyProc.stdout);
       expect(covPyData.res).toBe(120 + 24); // factorial(5)=120, loop_accum(5)=24
 

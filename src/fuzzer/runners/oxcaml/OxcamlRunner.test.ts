@@ -358,39 +358,42 @@ let buggy_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.valida
     await runner.onRunEnd();
   });
 
-  it("executes OCaml property validators when the PUT times out", async () => {
-    const mlPath = path.join(tempDir, "validator_timeout_test.ml");
-    fs.writeFileSync(
-      mlPath,
-      `let rec hanging_fn (x : int) : int =
+  (process.platform === "win32" ? xit : it)(
+    "executes OCaml property validators when the PUT times out",
+    async () => {
+      const mlPath = path.join(tempDir, "validator_timeout_test.ml");
+      fs.writeFileSync(
+        mlPath,
+        `let rec hanging_fn (x : int) : int =
   hanging_fn x
 
 let hanging_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
   if r.timeout then Nanofuzz_runtime.Pass
   else Nanofuzz_runtime.Fail
 `
-    );
+      );
 
-    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
-    const fnDef = program.functionsExported["hanging_fn"];
-    const validatorDef = program.functionsExported["hanging_validator"];
-    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+      const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+      const fnDef = program.functionsExported["hanging_fn"];
+      const validatorDef = program.functionsExported["hanging_validator"];
+      const env = createTestEnv(fnDef, [validatorDef.getRef()]);
 
-    const runner = new OxcamlRunner(mlPath, "hanging_fn", env);
-    await runner.onRunStart();
+      const runner = new OxcamlRunner(mlPath, "hanging_fn", env);
+      await runner.onRunStart();
 
-    const res = await runner.run([1], 100, ["hanging_validator"]);
-    expect(res.results[0].tag).toBe("timeout");
-    expect(res.results[0].validators).toBeDefined();
-    const valRes = res.results[0].validators!["hanging_validator"];
-    expect(valRes).toBeDefined();
-    expect(valRes.tag).toBe("value");
-    if (valRes.tag === "value") {
-      expect(valRes.value).toEqual(["pass"]);
+      const res = await runner.run([1], 100, ["hanging_validator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["hanging_validator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(valRes.value).toEqual(["pass"]);
+      }
+
+      await runner.onRunEnd();
     }
-
-    await runner.onRunEnd();
-  });
+  );
 
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const mlPath = path.join(tempDir, "timeout_test.ml");

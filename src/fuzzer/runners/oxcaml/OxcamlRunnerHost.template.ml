@@ -220,13 +220,14 @@ let () =
             | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
               let is_timeout = ref false in
               let call_res =
+                let use_alarm = timeout_ms > 0 && not Sys.win32 in
                 let old_handler =
-                  if timeout_ms > 0 then
+                  if use_alarm then
                     Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise (Failure "Nanofuzz_PUT_Timeout")))
                   else Sys.Signal_default
                 in
                 let () =
-                  if timeout_ms > 0 then begin
+                  if use_alarm then begin
                     let sec = float_of_int timeout_ms /. 1000.0 in
                     ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = sec })
                   end
@@ -243,7 +244,7 @@ let () =
                     let bt = Printexc.get_backtrace () in
                     Error (`Exn (Printexc.to_string exn, bt))
                 in
-                if timeout_ms > 0 then begin
+                if use_alarm then begin
                   ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
                   Sys.set_signal Sys.sigalrm old_handler
                 end;

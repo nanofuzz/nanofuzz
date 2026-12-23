@@ -42,7 +42,22 @@ type TsProgram = {
 };
 
 describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
-  const jsFileName = "/tmp/absValue.js";
+  let jsDir: string;
+  let jsFileName: string;
+
+  beforeAll(() => {
+    jsDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-js-cov-"));
+    jsFileName = path.join(jsDir, "absValue.js");
+  });
+
+  afterAll(() => {
+    fs.rmSync(jsDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
 
   const load = (
     binds = 1,
@@ -113,12 +128,12 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
 
     it("onAfterCompile preserves the program's behavior", () => {
       const measure = new TestCoverageMeasure();
-      const instrumented = measure.onAfterCompile(jsSrc, "/tmp/absValue.js");
+      const instrumented = measure.onAfterCompile(jsSrc, jsFileName);
 
       expect(instrumented).not.toEqual(jsSrc);
 
-      const plain = runInSandbox(jsSrc, "/tmp/absValue.js");
-      const covered = runInSandbox(instrumented, "/tmp/absValue.js");
+      const plain = runInSandbox(jsSrc, jsFileName);
+      const covered = runInSandbox(instrumented, jsFileName);
 
       for (const n of [-3, 0, 7]) {
         expect(covered.absValue(n)).toEqual(plain.absValue(n));
@@ -127,7 +142,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
 
     it("onAfterCompile emits counters keyed by the supplied filename", () => {
       const measure = new TestCoverageMeasure();
-      const targetJs = "/tmp/absValue.js";
+      const targetJs = jsFileName;
       const { context, absValue } = runInSandbox(
         measure.onAfterCompile(jsSrc, targetJs),
         targetJs
@@ -157,7 +172,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
       ];
 
       sources.forEach((src, i) => {
-        const file = `/tmp/absValue${i}.js`;
+        const file = path.join(jsDir, `absValue${i}.js`);
         const measure = new TestCoverageMeasure();
         const { context } = runInSandbox(
           measure.onAfterCompile(src, file),
@@ -606,7 +621,9 @@ export function compute(n: number): number {
           f.toLowerCase().includes("ext_math")
         );
         expect(extFile).toBeDefined();
-        const extCov = resImports.results[0].coverageData?.[extFile!];
+        const extCov = Object.entries(
+          resImports.results[0].coverageData ?? {}
+        ).find(([file]) => normalizePathForKey(file) === extFile)?.[1];
         expect(extCov).toBeDefined();
         if (!extCov) return;
         expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
