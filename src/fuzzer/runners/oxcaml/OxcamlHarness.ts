@@ -902,30 +902,7 @@ function generateHarnessSource(
   if (isVoid) {
     fnCallCode = `let () = ${callInvocation} in let out_msgpck = Msgpck.List [Msgpck.Nil] in Ok (out_msgpck)`;
   } else {
-    fnCallCode = `(* Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals *)
-      let repetitions =
-        match find_key "repetitions" msg with
-        | Msgpck.Int r -> max 1 r
-        | _ -> 1
-      in
-      if repetitions > 1 then
-        let batch_vals = ref [] in
-        let rec loop_batch n =
-          if n > 0 then begin
-            Coverage.reset ();
-            let out_val = ${callInvocation} in
-            let single_msg = ${serExpr} in
-            batch_vals := single_msg :: !batch_vals;
-            loop_batch (n - 1)
-          end
-        in
-        loop_batch repetitions;
-        let out_msgpck = Msgpck.List (List.rev !batch_vals) in
-        Ok (out_msgpck)
-      else
-        let out_val = ${callInvocation} in
-        let out_msgpck = Msgpck.List [${serExpr}] in
-        Ok (out_msgpck)`;
+    fnCallCode = `let out_val = ${callInvocation} in let out_msgpck = Msgpck.List [${serExpr}] in Ok (out_msgpck)`;
   }
 
   // Validators execution
