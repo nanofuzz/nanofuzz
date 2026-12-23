@@ -8,11 +8,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import {
-  FuzzCoverageHits,
-  RunnerResult,
-  ValidatorResult,
-} from "./runners/Types";
+import { CoverageHits, RunnerResult, ValidatorResult } from "./runners/Types";
 import {
   FuzzOptions,
   FuzzPinnedTest,
@@ -35,7 +31,7 @@ export interface FuzzWorkerContext {
 export interface FuzzExecutionOutput {
   result: FuzzTestResult;
   exeOutput?: RunnerResult;
-  coverageHits: FuzzCoverageHits[];
+  coverageHits: CoverageHits[];
   valTime: number;
   runTime: number;
 }
@@ -157,7 +153,7 @@ export class FuzzExecutor {
     transformTime: number = 0,
     cancelFn?: () => boolean,
     env?: Record<string, string>,
-    generationCoverageData?: FuzzCoverageHits
+    generationCoverageData?: CoverageHits
   ): Promise<FuzzExecutionOutput | undefined> {
     const result: FuzzTestResult = this._createInitialResult(
       candidate,
@@ -174,7 +170,7 @@ export class FuzzExecutor {
       );
     }
 
-    const coverageHits: FuzzCoverageHits[] = generationCoverageData
+    const coverageHits: CoverageHits[] = generationCoverageData
       ? [generationCoverageData]
       : [];
     if (candidate.transformerResult) {
@@ -284,7 +280,7 @@ export class FuzzExecutor {
     result: FuzzTestResult,
     candidate: TransformedInputAndSource,
     generator: CompositeInputGenerator,
-    coverageHits?: FuzzCoverageHits[]
+    coverageHits?: CoverageHits[]
   ): { measureTime: number } {
     result.category = categorizeResult(result);
 
@@ -332,7 +328,7 @@ export class FuzzExecutor {
     getEffectiveCancelFn?: () => (() => boolean) | undefined,
     initMeasTime: number = 0,
     env?: Record<string, string>,
-    generationCoverageData?: FuzzCoverageHits
+    generationCoverageData?: CoverageHits
   ): Promise<
     { result: FuzzTestResult; valTime: number; measureTime: number } | undefined
   > {

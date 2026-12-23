@@ -42,7 +42,7 @@ import {
 } from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { FuzzCoverageHits, RunnerResult } from "./runners/Types";
+import { CoverageHits, RunnerResult } from "./runners/Types";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
 import { CompilerStaleness } from "./compilers/Types";
 import { FuzzExecutor, FuzzWorkerContext } from "./FuzzExecutor";
@@ -87,7 +87,7 @@ export class FuzzerV3 {
   // Cooperative Shrink State
   protected _interruptedQueue: {
     candidate: TransformedInputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
@@ -708,7 +708,7 @@ export class FuzzerV3 {
     }
 
     let candidate: TransformedInputAndSource;
-    let generationCoverageData: FuzzCoverageHits | undefined;
+    let generationCoverageData: CoverageHits | undefined;
     let genTime = 0;
 
     if (this._interruptedQueue.length > 0) {
@@ -1238,7 +1238,7 @@ interface PipelineSlot {
   genTime: number;
   injected: boolean;
   transformTime: number;
-  generationCoverageData?: FuzzCoverageHits;
+  generationCoverageData?: CoverageHits;
 
   // PUT Execution Output
   result?: FuzzTestResult;
@@ -1251,5 +1251,5 @@ interface PipelineSlot {
 
   // Measure & Feedback Output
   measureTime: number;
-  coverageHits?: FuzzCoverageHits[];
+  coverageHits?: CoverageHits[];
 }

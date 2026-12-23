@@ -5,7 +5,7 @@ import { FunctionDef } from "../analysis/FunctionDef";
 import { FuzzOptions, FuzzPinnedTest, InputAndSource } from "../Types";
 import { NextableStatus } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { FuzzCoverageHits, RunnerResult } from "../runners/Types";
+import { CoverageHits, RunnerResult } from "../runners/Types";
 import { isError } from "../Util";
 
 /**
@@ -21,7 +21,7 @@ export class UserInputGenerator extends AbstractInputGenerator {
   protected _exhausted = false; // Whether user generator returned undefined (exhausted)
   protected _inputQueue: {
     input: InputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   }[] = []; // In-memory queue of generated inputs and their execution coverage
   protected _callsPending = 0; // Number of in-flight runner calls
   protected _pendingError?: Error; // Uncaught error/exception from generator execution
@@ -88,7 +88,7 @@ export class UserInputGenerator extends AbstractInputGenerator {
    */
   public override nextWithCoverage(): {
     input: InputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   } {
     if (this._pendingError) {
       const err = this._pendingError;

@@ -1,6 +1,6 @@
 import { AbstractHost } from "./AbstractHost";
 import {
-  FuzzCoverageHitsMap,
+  CoverageHitsMap,
   RunnerInput,
   RunnerResult,
   RunnerResultItem,
@@ -42,7 +42,7 @@ export abstract class AbstractRunner {
   /**
    * Optional coverage info captured during test runner initialization or execution.
    */
-  public get coverageInfo(): FuzzCoverageHitsMap | undefined {
+  public get coverageInfo(): CoverageHitsMap | undefined {
     return undefined;
   } // get: coverageInfo
 

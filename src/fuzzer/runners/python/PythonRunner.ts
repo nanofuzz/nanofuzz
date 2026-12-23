@@ -1,6 +1,6 @@
 import { AbstractRunner } from "../AbstractRunner";
 import {
-  FuzzCoverageHitsMap,
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
@@ -34,7 +34,7 @@ export class PythonRunner extends AbstractRunner {
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: PythonHost | undefined = undefined;
-  protected _coverageInfo?: FuzzCoverageHitsMap = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
   protected _overrides: RunnerOverrides;
@@ -192,7 +192,7 @@ export class PythonRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any
    */
-  public override get coverageInfo(): FuzzCoverageHitsMap | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
 

@@ -1,6 +1,6 @@
 import { CoverageMeasure } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import { FuzzCoverageHitsMap } from "../runners/Types";
+import { CoverageHitsMap } from "../runners/Types";
 import { InputAndSource } from "../Types";
 import { normalizePathForKey } from "../Util";
 import {
@@ -31,7 +31,7 @@ import {
  * A `PythonRunner` that holds a fixed coverage report in memory rather than spawning Python.
  */
 class StubPythonRunner extends PythonRunner {
-  public constructor(coverage: FuzzCoverageHitsMap) {
+  public constructor(coverage: CoverageHitsMap) {
     super(Object.keys(coverage)[0] ?? pyFileName, "anyFn");
     this._coverageInfo = coverage;
   }
@@ -41,9 +41,9 @@ class StubPythonRunner extends PythonRunner {
  * A test harness for `CoverageMeasure` providing multi-file or single-file test driving.
  */
 class TestCoreCoverageMeasure extends CoverageMeasure {
-  private readonly _coverage: FuzzCoverageHitsMap;
+  private readonly _coverage: CoverageHitsMap;
 
-  public constructor(statics: FuzzCoverageHitsMap) {
+  public constructor(statics: CoverageHitsMap) {
     super();
     this._requireRunner = true;
     this._coverage = {};
@@ -71,7 +71,7 @@ class TestCoreCoverageMeasure extends CoverageMeasure {
 
 describe("fuzzer/measures/CoverageMeasure: core logic", () => {
   const singleFileMeasure = (
-    staticInfo: FuzzCoverageHitsMap[string] = twoPathStatic
+    staticInfo: CoverageHitsMap[string] = twoPathStatic
   ) => new TestCoreCoverageMeasure({ [pyFileName]: staticInfo });
 
   const runTest = (

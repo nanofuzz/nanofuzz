@@ -48,7 +48,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { FuzzCoverageHits, RunnerResult } from "./runners/Types";
+import { CoverageHits, RunnerResult } from "./runners/Types";
 import { CompilerStaleness } from "./compilers/Types";
 import { getToolVersion } from "../ToolVersion";
 import { GeneratorExhaustedError } from "./generators/Types";
@@ -80,7 +80,7 @@ export class Tester {
 
   protected _interruptedQueue: {
     input: TransformedInputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
@@ -946,8 +946,8 @@ export class Tester {
             : Infinity;
         };
 
-        const coverageHits: FuzzCoverageHits[] = [];
-        let generationCoverageData: FuzzCoverageHits | undefined;
+        const coverageHits: CoverageHits[] = [];
+        let generationCoverageData: CoverageHits | undefined;
         let transformerResultForCoverage: RunnerResult | undefined;
 
         if (this._interruptedQueue.length > 0) {

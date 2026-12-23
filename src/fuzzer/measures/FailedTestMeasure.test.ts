@@ -2,7 +2,7 @@ import { CoverageMapData, createCoverageMap } from "istanbul-lib-coverage";
 import { FailedTestMeasure } from "./FailedTestMeasure";
 import { CoverageMeasure, CoverageMeasurement } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import { FuzzCoverageHitsMap } from "../runners/Types";
+import { CoverageHitsMap } from "../runners/Types";
 import {
   twoPathStatic,
   twoPathNegative,
@@ -207,16 +207,16 @@ describe("FailedTestMeasure", () => {
     const pyFile = "/tmp/test.py";
 
     class StubRunner extends PythonRunner {
-      public constructor(cov: FuzzCoverageHitsMap) {
+      public constructor(cov: CoverageHitsMap) {
         super(pyFile, "testFn");
         this._coverageInfo = cov;
       } // fn: constructor
     } // class: StubRunner
 
     class RealPythonCovMeasure extends CoverageMeasure {
-      private readonly _coverage: FuzzCoverageHitsMap;
+      private readonly _coverage: CoverageHitsMap;
 
-      public constructor(staticInfo: FuzzCoverageHitsMap[string]) {
+      public constructor(staticInfo: CoverageHitsMap[string]) {
         super();
         this._requireRunner = true;
         this._coverage = { [pyFile]: structuredClone(staticInfo) };

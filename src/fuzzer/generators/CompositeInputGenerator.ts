@@ -21,7 +21,7 @@ import * as JSONN from "../../Jsonn";
 import { AbstractInputScheduler } from "../schedulers/AbstractInputScheduler";
 import { SchedulerFactory } from "../schedulers/SchedulerFactory";
 import { InputSchedulerType } from "../schedulers/Types";
-import { FuzzCoverageHits } from "../runners/Types";
+import { CoverageHits } from "../runners/Types";
 
 /**
  * The Composite Input Generator subsumes multiple types of input generator and biases
@@ -185,7 +185,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
    */
   public nextWithCoverage(): {
     input: InputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   } {
     if (this._transformRunner) {
       throw new Error(
@@ -246,7 +246,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
    */
   public async nextTransformedWithCoverage(): Promise<{
     input: TransformedInputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   }> {
     // Make sure we are permitted to generate inputs
     if (!this.nextable()) {
@@ -575,7 +575,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     candidate: InputAndSource;
     genCost: number;
     selectedSubgen: AbstractInputGenerator;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   } {
     if (
       this._ticksLeftInChunk <= 0 ||

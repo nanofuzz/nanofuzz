@@ -8,7 +8,7 @@ import {
 } from "./../Types";
 import { InputGeneratorStats, NextableStatus } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { FuzzCoverageHits } from "../runners/Types";
+import { CoverageHits } from "../runners/Types";
 
 /**
  * Abstract class of an input generator
@@ -89,7 +89,7 @@ export abstract class AbstractInputGenerator {
    */
   public nextWithCoverage(): {
     input: InputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   } {
     return { input: this.next() };
   } // fn: nextWithCoverage

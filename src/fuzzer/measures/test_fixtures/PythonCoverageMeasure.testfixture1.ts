@@ -1,4 +1,4 @@
-import { FuzzCoverageHits, FuzzCoverageHitsMap } from "../../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../../runners/Types";
 
 /**
  * Coverage fixtures for `CoverageMeasure.test.ts` and `CoverageMeasurePython.test.ts`.
@@ -22,7 +22,7 @@ import { FuzzCoverageHits, FuzzCoverageHitsMap } from "../../runners/Types";
  */
 
 /** The dynamic half of a coverage report: what one call reached */
-export type PythonRun = FuzzCoverageHits[string];
+export type PythonRun = CoverageHits[string];
 
 /** The file every fixture reports coverage for */
 export const pyFileName = "/tmp/abs_value.py";
@@ -40,7 +40,7 @@ export const pyFileName = "/tmp/abs_value.py";
  * Line 1 is executable but only runs at import, so it stays uncovered for
  * every call below.
  */
-export const twoPathStatic: FuzzCoverageHitsMap[string] = {
+export const twoPathStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: {
     0: wholeLine(1),
@@ -102,7 +102,7 @@ export const twoPathPositive: PythonRun = {
  * The three calls below cover 10 distinct items between them: one function,
  * five of the six statements, and two two-armed branches.
  */
-export const threePathStatic: FuzzCoverageHitsMap[string] = {
+export const threePathStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: {
     0: wholeLine(1),
@@ -172,7 +172,7 @@ export const threePathPositive: PythonRun = {
  * 3      return doubled
  * ```
  */
-export const linearStatic: FuzzCoverageHitsMap[string] = {
+export const linearStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
   fnMap: {
@@ -212,7 +212,7 @@ export const linearRun: PythonRun = { s: { 1: 1, 2: 1 }, f: { 0: 1 }, b: {} };
  * The conditional expression on line 5 is not a branch point for
  * coverage.py: it cannot leave the line, so there is only one arc out of it.
  */
-export const multiFunctionStatic: FuzzCoverageHitsMap[string] = {
+export const multiFunctionStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: {
     0: wholeLine(1),
@@ -283,7 +283,7 @@ export const multiFunctionRun: PythonRun = {
  * The runner reports the branch exits in this order, and the canonical hit
  * dictionary retains those arm indices.
  */
-export const earlyExitStatic: FuzzCoverageHitsMap[string] = {
+export const earlyExitStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
   fnMap: {
@@ -358,7 +358,7 @@ export const earlyExitNoisyArcs: PythonRun = {
  * than two arms is translated and summarized rather than crashing: nothing
  * downstream may divide by, or summarize, an empty set of arms.
  */
-export const degenerateBranchStatic: FuzzCoverageHitsMap[string] = {
+export const degenerateBranchStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
   fnMap: {
@@ -397,7 +397,7 @@ export const degenerateBranchRun: PythonRun = {
  * A module with nothing in it. The host reports this shape when coverage.py's
  * JSON report has no entry for the file.
  */
-export const emptyStatic: FuzzCoverageHitsMap[string] = {
+export const emptyStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: {},
   fnMap: {},
@@ -433,7 +433,7 @@ export const emptyStatic: FuzzCoverageHitsMap[string] = {
  * lines. Line 6 is genuinely executable, though: the `def` itself runs at
  * import, which is why it appears in `executable` and in `nestedImportOnly`.
  */
-export const nestedStatic: FuzzCoverageHitsMap[string] = {
+export const nestedStatic: CoverageHitsMap[string] = {
   path: pyFileName,
   statementMap: {
     0: wholeLine(1),

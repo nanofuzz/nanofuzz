@@ -4,7 +4,11 @@ import * as os from "os";
 import * as path from "path";
 import * as ts from "typescript";
 import { FileCoverage } from "istanbul-lib-coverage";
-import { CoverageMeasure, isCoverageMapData } from "./CoverageMeasure";
+import {
+  CoverageMeasure,
+  isCoverageHitsMap,
+  isCoverageMapData,
+} from "./CoverageMeasure";
 import { JavascriptRunner } from "../runners/javascript/JavascriptRunner";
 import * as Config from "../../Config";
 import { VmGlobals } from "../Types";
@@ -86,6 +90,31 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
   // Instrumentation & Context Ingestion
   // ------------------------------------------------------------------
   describe("instrumentation and context binding", () => {
+    it("validates coverage hits and source mappings", () => {
+      const { context } = load();
+      const data = coverageOf(context);
+      const file = data[jsFileName];
+
+      expect(isCoverageHitsMap(data)).toBeTrue();
+      expect(isCoverageHitsMap({})).toBeTrue();
+      expect(isCoverageHitsMap(null)).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { s: {}, f: {}, b: {} } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, s: { 0: "1" } } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, statementMap: [] } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, fnMap: null } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, branchMap: "bad" } })
+      ).toBeFalse();
+    });
+
     it("onAfterCompile preserves the program's behavior", () => {
       const measure = new TestCoverageMeasure();
       const instrumented = measure.onAfterCompile(jsSrc, "/tmp/absValue.js");

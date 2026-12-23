@@ -1,7 +1,7 @@
 import { createCoverageMap } from "istanbul-lib-coverage";
 import { CoverageMeasure } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import { FuzzCoverageHits, FuzzCoverageHitsMap } from "../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../runners/Types";
 import { InputAndSource } from "../Types";
 import { normalizePathForKey } from "../Util";
 import {
@@ -40,18 +40,18 @@ import {
  * A `PythonRunner` that reports fixed in-memory coverage.
  */
 class StubPythonRunner extends PythonRunner {
-  public constructor(coverage: FuzzCoverageHitsMap) {
+  public constructor(coverage: CoverageHitsMap) {
     super(Object.keys(coverage)[0] ?? pyFileName, "anyFn");
     this._coverageInfo = coverage;
   }
 } // class: StubPythonRunner
 
 class TestPythonCoverageMeasure extends CoverageMeasure {
-  private readonly _info: FuzzCoverageHitsMap[string];
-  private readonly _coverage: FuzzCoverageHitsMap;
+  private readonly _info: CoverageHitsMap[string];
+  private readonly _coverage: CoverageHitsMap;
 
   public constructor(
-    staticInfo: FuzzCoverageHitsMap[string],
+    staticInfo: CoverageHitsMap[string],
     file: string = pyFileName
   ) {
     super();
@@ -67,7 +67,7 @@ class TestPythonCoverageMeasure extends CoverageMeasure {
     this.recordHits({ [this._info.path]: run });
   }
 
-  public get info(): FuzzCoverageHitsMap[string] {
+  public get info(): CoverageHitsMap[string] {
     return this._info;
   }
 } // class: TestPythonCoverageMeasure
@@ -89,7 +89,7 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
   }; // fn: runTest
 
   const coverageOfCall = (
-    staticInfo: FuzzCoverageHitsMap[string],
+    staticInfo: CoverageHitsMap[string],
     run: PythonRun
   ) =>
     runTest(
@@ -171,8 +171,8 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
   // ------------------------------------------------------------------
   describe("canonical hit ingestion", () => {
     const dataFor = (
-      staticInfo: FuzzCoverageHitsMap[string],
-      hits: FuzzCoverageHits[string] = { s: {}, f: {}, b: {} }
+      staticInfo: CoverageHitsMap[string],
+      hits: CoverageHits[string] = { s: {}, f: {}, b: {} }
     ) =>
       runTest(
         new TestPythonCoverageMeasure(staticInfo),
@@ -422,9 +422,9 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     const staticCoverage = (
       file: string,
       lines: number[]
-    ): FuzzCoverageHitsMap[string] => {
-      const statementMap: FuzzCoverageHitsMap[string]["statementMap"] = {};
-      const s: FuzzCoverageHitsMap[string]["s"] = {};
+    ): CoverageHitsMap[string] => {
+      const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+      const s: CoverageHitsMap[string]["s"] = {};
       for (let index = 0; index < lines.length; index++) {
         statementMap[index] = wholeLine(lines[index]);
         s[index] = 0;
@@ -441,7 +441,7 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     };
 
     class DynamicCoverageMeasure extends CoverageMeasure {
-      private readonly _coverage: FuzzCoverageHitsMap = {};
+      private readonly _coverage: CoverageHitsMap = {};
 
       public constructor(initialFiles: string[] = []) {
         super();
@@ -459,7 +459,7 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
         this._registerIstanbulStaticCoverage({ [file]: staticInfo });
       } // fn: registerStaticFile
 
-      public record(runs: FuzzCoverageHits): void {
+      public record(runs: CoverageHits): void {
         this.onBeforeNextTestExecution();
         this.recordHits(runs);
       } // fn: record

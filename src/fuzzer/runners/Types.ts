@@ -4,12 +4,12 @@ import { ExceptionDetails, ValidatorJudgment, VmGlobals } from "../Types";
 /**
  * Coverage hits for statements, branches, and functions plus mapping to source
  */
-export type FuzzCoverageHitsMap = Record<string, Required<FileCoverageData>>;
+export type CoverageHitsMap = Record<string, Required<FileCoverageData>>;
 
 /**
  * Coverage hits for statements, branches, and functions (no map data).
  */
-export type FuzzCoverageHits = Record<
+export type CoverageHits = Record<
   string,
   Required<Pick<FileCoverageData, "s" | "f" | "b">>
 >;
@@ -59,25 +59,25 @@ export type ValidatorResult =
 export type RunnerResultItem =
   | {
       tag: "timeout";
-      coverageData?: FuzzCoverageHits;
+      coverageData?: CoverageHits;
       validators?: Record<string, ValidatorResult>;
     }
   | ({
       tag: "error";
       source?: "put" | "host"; // if the error originated within the put
-      coverageData?: FuzzCoverageHits;
+      coverageData?: CoverageHits;
       validators?: Record<string, ValidatorResult>;
     } & ExceptionDetails)
   | {
       tag: "skip";
       message: string;
-      coverageData?: FuzzCoverageHits;
+      coverageData?: CoverageHits;
       validators?: Record<string, ValidatorResult>;
     }
   | {
       tag: "value";
       value: unknown;
-      coverageData?: FuzzCoverageHits;
+      coverageData?: CoverageHits;
       validators?: Record<string, ValidatorResult>;
     };
 

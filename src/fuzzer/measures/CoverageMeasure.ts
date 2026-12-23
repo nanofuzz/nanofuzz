@@ -11,6 +11,7 @@ import { createSourceMapStore, MapStore } from "istanbul-lib-source-maps";
 import { RawSourceMap } from "source-map";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isRecord } from "../../Util";
 import {
   FuzzEnv,
   FuzzTestResult,
@@ -20,7 +21,7 @@ import {
 } from "../Types";
 import { normalizePathForKey } from "../Util";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { FuzzCoverageHits } from "../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../runners/Types";
 import { AbstractMeasure, BaseMeasurement } from "./AbstractMeasure";
 
 /**
@@ -193,7 +194,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param coverageData raw runner coverage payload
    */
   public recordHits(coverageData: unknown): void {
-    if (!isRecordOfFuzzCoverageHits(coverageData)) {
+    if (!isCoverageHits(coverageData)) {
       throw new TypeError(
         "Coverage data must be a record of statement, function, and branch hits"
       );
@@ -212,7 +213,7 @@ export class CoverageMeasure extends AbstractMeasure {
   public override measure(
     input: InputAndSource,
     result: FuzzTestResult,
-    telemetry?: { coverageHits?: FuzzCoverageHits[] }
+    telemetry?: { coverageHits?: CoverageHits[] }
   ): CoverageMeasurement {
     const measure = super.measure(input, result);
 
@@ -861,7 +862,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param coverageData hit counters keyed by source file
    * @throws Error if a file has no registered static layout and provides no map
    */
-  protected _ingestIstanbulCoverage(coverageData: FuzzCoverageHits): void {
+  protected _ingestIstanbulCoverage(coverageData: CoverageHits): void {
     for (const [fileKey, fileCov] of Object.entries(coverageData)) {
       let entry = this._files.get(normalizePathForKey(fileKey));
       if (!entry && isFileCoverageData(fileCov)) {
@@ -1096,7 +1097,7 @@ function isCoverageMap(obj: unknown): obj is CoverageMap {
  * @param value value received from a runner
  * @returns whether the value can be ingested as coverage hits
  */
-function isRecordOfFuzzCoverageHits(value: unknown): value is FuzzCoverageHits {
+export function isCoverageHits(value: unknown): value is CoverageHits {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
@@ -1132,7 +1133,29 @@ function isRecordOfFuzzCoverageHits(value: unknown): value is FuzzCoverageHits {
     }
   }
   return true;
-} // fn: isRecordOfFuzzCoverageHits
+} // fn: isCoverageHits
+
+/**
+ * Checks coverage hits and their associated source mappings.
+ *
+ * @param value value received from a runner
+ * @returns whether the value is a coverage hits map
+ */
+export function isCoverageHitsMap(value: unknown): value is CoverageHitsMap {
+  if (!isCoverageHits(value)) return false;
+
+  return Object.values(value).every(
+    (file) =>
+      "path" in file &&
+      typeof file.path === "string" &&
+      "statementMap" in file &&
+      isRecord(file.statementMap) &&
+      "fnMap" in file &&
+      isRecord(file.fnMap) &&
+      "branchMap" in file &&
+      isRecord(file.branchMap)
+  );
+} // fn: isCoverageHitsMap
 
 // ---------------------------------------------------------------------------
 // Exported Types & Type Guards

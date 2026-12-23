@@ -45,7 +45,7 @@ import { AbstractMeasure } from "./measures/AbstractMeasure";
 import { CompilerStaleness } from "./compilers/Types";
 import { FuzzExecutor } from "./FuzzExecutor";
 import { FuzzStats } from "./FuzzStats";
-import { FuzzCoverageHits } from "./runners/Types";
+import { CoverageHits } from "./runners/Types";
 
 /**
  * FuzzerV2 (Tester) is the modernized, simplified orchestrator for the fuzzer.
@@ -80,7 +80,7 @@ export class FuzzerV2 {
   // Cooperative Shrink State
   protected _interruptedQueue: {
     candidate: TransformedInputAndSource;
-    coverageData?: FuzzCoverageHits;
+    coverageData?: CoverageHits;
   }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
@@ -461,7 +461,7 @@ export class FuzzerV2 {
 
         // Fetch candidate input
         let candidate: TransformedInputAndSource;
-        let generationCoverageData: FuzzCoverageHits | undefined;
+        let generationCoverageData: CoverageHits | undefined;
         let genTime = 0;
 
         if (this._interruptedQueue.length > 0) {

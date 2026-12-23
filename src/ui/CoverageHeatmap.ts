@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { FuzzCoverageHitsMap } from "../fuzzer/runners/Types";
+import { CoverageHitsMap } from "../fuzzer/runners/Types";
 import { TextSpans } from "./TextSpans";
 
 // The number of different heat levels to visualize
@@ -496,4 +496,4 @@ export function clearCoverageHeatmapFromEditor(
   delete rangeCache[editor.document.fileName];
 } // fn: clearCoverageHeatmapFromEditor
 
-type SingleFileCoverageMap = FuzzCoverageHitsMap[string];
+type SingleFileCoverageMap = CoverageHitsMap[string];
