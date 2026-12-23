@@ -165,6 +165,8 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   /**
    * Produces the next input (synchronous fast path when no transformer is active).
    *
+   * TODO: Remove the next/nextTransformed sync/async split once v1 is retired.
+   *
    * @returns the next input, including its source metadata
    */
   public override next(): InputAndSource {
@@ -228,6 +230,8 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
 
   /**
    * Produces the next transformed input (asynchronous path when transformer is active).
+   *
+   * TODO: Remove the next/nextTransformed sync/async split once v1 is retired.
    *
    * @returns the next transformed input, including its source metadata and transformer result
    */

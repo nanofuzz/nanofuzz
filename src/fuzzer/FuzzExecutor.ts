@@ -156,7 +156,8 @@ export class FuzzExecutor {
     genTime: number = 0,
     transformTime: number = 0,
     cancelFn?: () => boolean,
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    generationCoverageData?: FuzzCoverageHits
   ): Promise<FuzzExecutionOutput | undefined> {
     const result: FuzzTestResult = this._createInitialResult(
       candidate,
@@ -173,8 +174,17 @@ export class FuzzExecutor {
       );
     }
 
+    const coverageHits: FuzzCoverageHits[] = generationCoverageData
+      ? [generationCoverageData]
+      : [];
+    if (candidate.transformerResult) {
+      for (const item of candidate.transformerResult.results) {
+        if (item.coverageData) coverageHits.push(item.coverageData);
+      }
+    }
+
     if (result.skipped || result.harnessErrors.length > 0) {
-      return { result, coverageHits: [], valTime: 0, runTime: 0 };
+      return { result, coverageHits, valTime: 0, runTime: 0 };
     }
 
     // Call the PUT via the worker runner
@@ -246,14 +256,6 @@ export class FuzzExecutor {
     }
 
     // Collect per-execution coverage hits from input transformation and PUT execution
-    const coverageHits: FuzzCoverageHits[] = [];
-    if (candidate.transformerResult) {
-      for (const item of candidate.transformerResult.results) {
-        if (item.coverageData) {
-          coverageHits.push(item.coverageData);
-        }
-      }
-    }
     for (const item of exeOutput.results) {
       if (item.coverageData) {
         coverageHits.push(item.coverageData);
@@ -329,7 +331,8 @@ export class FuzzExecutor {
     generator: CompositeInputGenerator,
     getEffectiveCancelFn?: () => (() => boolean) | undefined,
     initMeasTime: number = 0,
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    generationCoverageData?: FuzzCoverageHits
   ): Promise<
     { result: FuzzTestResult; valTime: number; measureTime: number } | undefined
   > {
@@ -341,7 +344,8 @@ export class FuzzExecutor {
       genTime,
       0,
       cancelFn,
-      env
+      env,
+      generationCoverageData
     );
     if (!exec) {
       return undefined;
