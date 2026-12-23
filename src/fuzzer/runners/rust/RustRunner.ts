@@ -1,12 +1,6 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
-import {
-  RunnerInput,
-  RunnerOverrides,
-  RunnerResult,
-  RunnerResultItem,
-} from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -85,18 +79,9 @@ export class RustRunner extends AbstractRunner {
     }
     this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
-
     await this._getHost();
   } // fn: onRunStart
 
-  /**
-   * Runs the function under test with the provided inputs.
-   *
-   * @param inputs Array of argument values
-   * @param timeout Execution timeout in ms
-   * @param validators Optional list of validator function names to run in-host
-   * @returns RunnerResult containing output, panic error, skip, or timeout
-   */
   public async run(
     inputs: unknown[],
     timeout: number | undefined = 0,
@@ -104,197 +89,85 @@ export class RustRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: RustHost | undefined = undefined;
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
 
-    try {
-      host = await this._getHost();
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
 
-      if (this._abortSimulation) {
-        const sim = this._abortSimulation;
-        this._abortSimulation = undefined;
-        host.appendStderrForTest(sim.stderr);
-        throw new Error(
-          `Host exited unexpectedly (exit code: ${sim.exitCode}, stderr: ${sim.stderr})`
-        );
-      }
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
 
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
+  protected override _getHostTimeout(
+    timeout: number | undefined,
+    validators: string[],
+    repetitions: number
+  ): number {
+    return timeout && timeout > 0
+      ? timeout * (1 + validators.length) * repetitions + 500
+      : Infinity;
+  } // fn: _getHostTimeout
 
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
+  protected override async _beforeSend(host: RustHost): Promise<void> {
+    if (!this._abortSimulation) {
+      return;
+    }
+    const simulation = this._abortSimulation;
+    this._abortSimulation = undefined;
+    host.appendStderrForTest(simulation.stderr);
+    throw new Error(
+      `Host exited unexpectedly (exit code: ${simulation.exitCode}, stderr: ${simulation.stderr})`
+    );
+  } // fn: _beforeSend
 
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0
-          ? timeout * numFunctions * repetitions + 500
-          : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
-
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          (typeof hostPayload === "object" &&
-          hostPayload !== null &&
-          "coverageData" in hostPayload
-            ? hostPayload.coverageData
-            : undefined) ??
-          (typeof hostPayload === "object" &&
-          hostPayload !== null &&
-          "results" in hostPayload &&
-          Array.isArray(hostPayload.results) &&
-          isRunnerResultItem(hostPayload.results[0])
-            ? hostPayload.results[0].coverageData
-            : undefined);
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (
-        typeof hostPayload !== "object" ||
-        hostPayload === null ||
-        !("results" in hostPayload) ||
-        !Array.isArray(hostPayload.results)
-      ) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
-
-      const rawSeq =
-        "seq" in hostPayload && typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-      const results: RunnerResultItem[] = hostPayload.results.map(
-        (item, idx) => {
-          if (!isRunnerResultItem(item)) {
-            let resultData: string;
-            try {
-              resultData = JSON.stringify(item);
-            } catch {
-              resultData = String(item);
-            }
-            return {
-              tag: "error",
-              name: "RunnerError",
-              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-              source: "host",
-            };
-          }
-          if (item.validators) {
-            return {
-              ...item,
-              validators: normalizeValidatorsMap(item.validators),
-            };
-          }
-          return item;
-        }
-      );
-
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    const hostStderr = this._host?.stderr ?? "";
+    const hostExitCode = this._host?.exitCode ?? null;
+    this.killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    const diag = getSanitizerAdapter(this._sanitizerName).parseAbort(
+      hostStderr,
+      hostExitCode
+    );
+    if (diag) {
       return {
-        results,
-        seq: rawSeq,
+        results: [
+          {
+            tag: "error",
+            name: diag.name,
+            message: diag.summary,
+            stack: diag.stack ?? diag.rawReport,
+            source: "put",
+          },
+        ],
+        seq,
         env: {},
       };
-    } catch (e: unknown) {
-      const activeHost = host ?? this._host;
-      const hostStderr = activeHost ? activeHost.stderr : "";
-      const hostExitCode = activeHost ? activeHost.exitCode : null;
-      this.killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (e.name === PutTimeoutName) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      } else {
-        const sanitizerAdapter = getSanitizerAdapter(this._sanitizerName);
-        const diag = sanitizerAdapter.parseAbort(hostStderr, hostExitCode);
-        if (diag) {
-          return {
-            results: [
-              {
-                tag: "error",
-                name: diag.name,
-                message: diag.summary,
-                stack: diag.stack ?? diag.rawReport,
-                source: "put",
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
     }
-  } // fn: run
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter for the runner's host process.

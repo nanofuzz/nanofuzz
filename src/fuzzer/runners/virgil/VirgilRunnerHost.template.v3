@@ -114,16 +114,10 @@ component VirgilRunnerHost {
             if (msg.isNil()) continue;
 
             var map = MsgpckMap.!(msg);
-            var cmd = map.get("cmd").asString();
             var seq = map.get("seq").asInt();
             var reps = map.get("repetitions").asInt();
             if (reps < 1) reps = 1;
             var argsList = map.get("args").asList();
-
-            if (str_eq(cmd, "validate_timeout")) {
-                /* __NANOFUZZ_TIMEOUT_VALIDATORS__ */
-                continue;
-            }
 
             /* __NANOFUZZ_ARG_CONVERSIONS__ */
 

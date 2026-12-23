@@ -4,10 +4,8 @@ import {
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
   TypeHint,
 } from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
@@ -109,8 +107,11 @@ export class PythonRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    if (this._runDepth++ > 0) {
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
+
+  protected override async _beforeRun(): Promise<void> {
+    if (this._runDepth > 0) {
       throw new Error(
         "Internal error: PythonRunner.run calls cannot be interleaved."
       );
@@ -118,124 +119,58 @@ export class PythonRunner extends AbstractRunner {
     if (!this._pythonEnv) {
       throw new Error("Internal error: cannot 'run' prior to 'runStart'");
     }
+    this._runDepth++;
+  } // fn: _beforeRun
 
-    try {
-      const host = await this._getHost();
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  protected override async _afterRun(): Promise<void> {
+    this._runDepth--;
+  } // fn: _afterRun
 
-      const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
-      const input: RunnerInput = {
-        args: inputs,
-        seq: thisSeq,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-        collect: {
-          coverageData: this._coverageEnabled ? true : undefined,
-          debugData: debugEnabled ? true : undefined,
-        },
-      };
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
 
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
+  protected override _getCollectOptions(): RunnerInput["collect"] {
+    const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
+    return {
+      coverageData: this._coverageEnabled ? true : undefined,
+      debugData: debugEnabled ? true : undefined,
+    };
+  } // fn: _getCollectOptions
 
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
 
-      if (
-        typeof hostPayload !== "object" ||
-        hostPayload === null ||
-        !("results" in hostPayload) ||
-        !Array.isArray(hostPayload.results)
-      ) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
 
-      const hostSeq =
-        "seq" in hostPayload && typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-
-      const items: RunnerResultItem[] = hostPayload.results.map((item, idx) => {
-        if (!isRunnerResultItem(item)) {
-          let resultData: string;
-          try {
-            resultData = JSON.stringify(item);
-          } catch {
-            resultData = String(item);
-          }
-          return {
-            tag: "error",
-            name: "RunnerError",
-            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-            source: "host",
-          };
-        }
-        if (item.validators) {
-          return {
-            ...item,
-            validators: normalizeValidatorsMap(item.validators),
-          };
-        }
-        return item;
-      });
-
-      if (items.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${items.length} results, expected ${repetitions}`
-        );
-      }
-
-      const result: RunnerResult = {
-        results: items,
-        seq: hostSeq,
-        env: {},
-      };
-
-      if (result.seq >= 0 && result.seq !== thisSeq) {
-        throw new Error(
-          `Internal error: RunnerResult seq# does not match RunnerInput`
-        );
-      }
-
-      return result;
-    } catch (e: unknown) {
-      this._killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (e.name === PutTimeoutName) {
-        return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    } finally {
-      this._runDepth--;
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this._killHost();
+    if (!isError(error)) {
+      throw error;
     }
-  } // fn: run
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Tears down the runner host at the end of the test run

@@ -333,13 +333,9 @@ async function main() {
       }
     }
 
-    const lastCov =
-      results.length > 0 ? results[results.length - 1].coverageData : undefined;
-
     sendMsg({
       results,
       seq: input.seq,
-      coverageData: lastCov,
     });
   }
 } // fn: main

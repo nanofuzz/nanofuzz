@@ -408,7 +408,7 @@ def targetGenerator(prng: () -> float) -> (int,) {
   );
 
   (process.platform === "win32" ? xit : it)(
-    "executes Virgil property validators when the PUT times out",
+    "does not rerun Virgil validators after a host timeout",
     async () => {
       const v3File = path.join(tempDir, "hanging.v3");
       fs.writeFileSync(
@@ -433,13 +433,7 @@ def hangingValidator(r: FuzzTestResult) -> bool {
 
       const res = await runner.run([], 100, ["hangingValidator"]);
       expect(res.results[0].tag).toBe("timeout");
-      expect(res.results[0].validators).toBeDefined();
-      const valRes = res.results[0].validators!["hangingValidator"];
-      expect(valRes).toBeDefined();
-      expect(valRes.tag).toBe("value");
-      if (valRes.tag === "value") {
-        expect(valRes.value).toEqual(["pass"]);
-      }
+      expect(res.results[0].validators).toBeUndefined();
 
       await runner.onRunEnd();
     }

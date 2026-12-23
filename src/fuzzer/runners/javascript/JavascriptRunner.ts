@@ -3,18 +3,14 @@ import {
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
   TypeHint,
+  ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
 import { FuzzEnv } from "../../Types";
-import {
-  isCoverageMapData,
-  isRecordOfFileCoverageData,
-} from "../../measures/CoverageMeasure";
+import { isCoverageMapData } from "../../measures/CoverageMeasure";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
@@ -111,184 +107,85 @@ export class JavascriptRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    try {
-      const host = await this._getHost();
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
-
-      const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
-      const input: RunnerInput = {
-        args: inputs,
-        seq: thisSeq,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-        collect: {
-          coverageData: this._coverageEnabled ? true : undefined,
-          debugData: debugEnabled ? true : undefined,
-        },
-      };
-
-      const payload = serialize(input);
-
-      host.sendMessage(payload);
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: unknown = deserialize(rawResBuf);
-
-      const rawCovData =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "coverageData" in hostPayload &&
-        hostPayload.coverageData
-          ? hostPayload.coverageData
-          : undefined;
-
-      if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-        if (!this._coverageInfo) {
-          this._coverageInfo = {};
-        }
-        for (const fileKey of Object.keys(rawCovData)) {
-          const fileCov = rawCovData[fileKey];
-          const normKey = normalizePathForKey(fileKey);
-          let target = this._coverageInfo[normKey];
-          if (!target) {
-            target = {
-              path: normKey,
-              statementMap: fileCov.statementMap
-                ? structuredClone(fileCov.statementMap)
-                : {},
-              fnMap: fileCov.fnMap ? structuredClone(fileCov.fnMap) : {},
-              branchMap: fileCov.branchMap
-                ? structuredClone(fileCov.branchMap)
-                : {},
-              s: {},
-              f: {},
-              b: {},
-            };
-            this._coverageInfo[normKey] = target;
-          }
-          if (fileCov.s && target.s) {
-            for (const sk of Object.keys(fileCov.s)) {
-              target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-            }
-          }
-          if (fileCov.f && target.f) {
-            for (const fk of Object.keys(fileCov.f)) {
-              target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-            }
-          }
-          if (fileCov.b && target.b) {
-            for (const bk of Object.keys(fileCov.b)) {
-              if (!target.b[bk]) {
-                target.b[bk] = [...(fileCov.b[bk] ?? [])];
-              } else if (Array.isArray(fileCov.b[bk])) {
-                for (let i = 0; i < fileCov.b[bk].length; i++) {
-                  target.b[bk][i] =
-                    (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      const rawResults: unknown[] =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "results" in hostPayload &&
-        Array.isArray(hostPayload.results)
-          ? hostPayload.results
-          : [];
-      const results: RunnerResultItem[] = rawResults.map((item, idx) => {
-        if (!isRunnerResultItem(item)) {
-          let resultData: string;
-          try {
-            resultData = JSON.stringify(item);
-          } catch {
-            resultData = String(item);
-          }
-          return {
-            tag: "error",
-            name: "RunnerError",
-            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-            source: "host",
-          };
-        }
-        if (item.validators) {
-          return {
-            ...item,
-            validators: normalizeValidatorsMap(item.validators),
-          };
-        }
-        return item;
-      });
-      const seq =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "seq" in hostPayload &&
-        typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
-      const result: RunnerResult = {
-        results,
-        seq,
-        env: {},
-      };
-
-      if (result.seq >= 0 && result.seq !== thisSeq) {
-        throw new Error(
-          `Internal error: RunnerResult seq# does not match RunnerInput`
-        );
-      }
-
-      return result;
-    } catch (e: unknown) {
-      this._killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (this._staticCoverage) {
-        this._coverageInfo = structuredClone(this._staticCoverage);
-      } else {
-        this._coverageInfo = undefined;
-      }
-      if (e.name === PutTimeoutName) {
-        return {
-          results: Array.from({ length: repetitions }, () => ({
-            tag: "timeout",
-          })),
-          seq: thisSeq,
-          env: {},
-        };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
+
+  protected override _getCollectOptions(): RunnerInput["collect"] {
+    const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
+    return {
+      coverageData: this._coverageEnabled ? true : undefined,
+      debugData: debugEnabled ? true : undefined,
+    };
+  } // fn: _getCollectOptions
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    return serialize(input);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return deserialize(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _extractHostResults(
+    payload: unknown,
+    fallbackSeq: number
+  ): {
+    rawResults: unknown[];
+    resultSeq: number;
+    hostValidators?: Record<string, ValidatorResult>;
+  } {
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !("results" in payload) ||
+      !Array.isArray(payload.results)
+    ) {
+      const resultSeq =
+        typeof payload === "object" &&
+        payload !== null &&
+        "seq" in payload &&
+        typeof payload.seq === "number"
+          ? payload.seq
+          : fallbackSeq;
+      return { rawResults: [], resultSeq };
+    }
+    return super._extractHostResults(payload, fallbackSeq);
+  } // fn: _extractHostResults
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number,
+    _inputs: unknown[],
+    _validators: string[],
+    _repetitions: number
+  ): Promise<RunnerResult> {
+    this._killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    this._coverageInfo = this._staticCoverage
+      ? structuredClone(this._staticCoverage)
+      : undefined;
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Gets the module/target filename associated with this runner.

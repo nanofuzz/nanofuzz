@@ -4,10 +4,7 @@ import {
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
-  ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -111,143 +108,66 @@ export class GoRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: GoHost | undefined = undefined;
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
 
-    try {
-      host = await this._getHost();
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    return Buffer.from(JSON.stringify(input), "utf-8");
+  } // fn: _encodeRunInput
 
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.parse(buffer.toString("utf-8"));
+  } // fn: _decodeRunOutput
 
-      const payloadBytes = Buffer.from(JSON.stringify(input), "utf-8");
-      host.sendMessage(payloadBytes);
+  protected override _hostTimeoutPadding(): number {
+    return 1000;
+  } // fn: _hostTimeoutPadding
 
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
-
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: unknown = JSONN.parse(rawResBuf.toString("utf-8"));
-
-      if (
-        typeof hostPayload !== "object" ||
-        hostPayload === null ||
-        !("results" in hostPayload) ||
-        !Array.isArray(hostPayload.results)
-      ) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
-
-      const seq =
-        "seq" in hostPayload && typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-
-      const resultValidators: Record<string, ValidatorResult> | undefined =
-        "validators" in hostPayload && hostPayload.validators
-          ? normalizeValidatorsMap(hostPayload.validators)
-          : undefined;
-
-      const results: RunnerResultItem[] = hostPayload.results.map(
-        (item, idx) => {
-          if (!isRunnerResultItem(item)) {
-            let resultData: string;
-            try {
-              resultData = JSON.stringify(item);
-            } catch {
-              resultData = String(item);
-            }
-            return {
-              tag: "error",
-              name: "RunnerError",
-              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-              source: "host",
-            };
-          }
-          const vals = item.validators ?? resultValidators;
-          if (vals) {
-            return {
-              ...item,
-              validators: normalizeValidatorsMap(vals),
-            };
-          }
-          return item;
-        }
-      );
-
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
-      return {
-        results,
-        seq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      if (host) {
-        this.killHost();
-      }
-      if (
-        e instanceof Error &&
-        (e.name === PutTimeoutName || e.message === "PutTimeout")
-      ) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-      const err = e instanceof Error ? e : new Error(String(e));
-      const lower = err.message.toLowerCase();
-      if (
-        err.name === "UnsatisfiedAssumption" ||
-        err.name === "UnsatisfiedAssumptionError" ||
-        lower.startsWith("unsatisfied assumption")
-      ) {
-        return {
-          results: [
-            {
-              tag: "skip",
-              message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    if (this._host) {
+      this.killHost();
+    }
+    if (
+      error instanceof Error &&
+      (error.name === PutTimeoutName || error.message === "PutTimeout")
+    ) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    const err = error instanceof Error ? error : new Error(String(error));
+    const lower = err.message.toLowerCase();
+    if (
+      err.name === "UnsatisfiedAssumption" ||
+      err.name === "UnsatisfiedAssumptionError" ||
+      lower.startsWith("unsatisfied assumption")
+    ) {
       return {
         results: [
           {
-            tag: "error",
-            name: err.name,
-            message: err.message,
-            stack: err.stack,
-            source: "put",
+            tag: "skip",
+            message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
           },
         ],
-        seq: thisSeq,
+        seq,
         env: {},
       };
     }
-  } // fn: run
+    return {
+      results: [
+        {
+          tag: "error",
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+          source: "put",
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Spawns or returns the active Go runner host process, completing startup handshakes.

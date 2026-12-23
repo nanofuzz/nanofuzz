@@ -8,8 +8,7 @@ import {
   RunnerResultItem,
 } from "../Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
@@ -170,7 +169,9 @@ export class JavaRunner extends AbstractRunner {
 
       const numFunctions = 1 + (validators?.length ?? 0);
       const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
+        timeout && timeout > 0
+          ? timeout * numFunctions * repetitions + 1000
+          : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload: unknown = JSONN.unpack(rawResBuf);
 
@@ -185,64 +186,6 @@ export class JavaRunner extends AbstractRunner {
         throw new Error(
           `JavaRunnerHost coverage collection error: ${covError}`
         );
-      }
-
-      // Ingest dynamic coverage data if present
-      let dynamicCoverage: Record<string, FileCoverageData> | undefined;
-      const jacocoCov =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "jacocoCoverage" in hostPayload &&
-        isJacocoCoverageRecord(hostPayload.jacocoCoverage)
-          ? hostPayload.jacocoCoverage
-          : undefined;
-      const rawCov =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "coverageData" in hostPayload
-          ? hostPayload.coverageData
-          : undefined;
-      if (jacocoCov && this._staticCoverage) {
-        dynamicCoverage = mapDynamicCoverage(
-          this._staticCoverage,
-          jacocoCov,
-          this._branchSpecsMap
-        );
-      } else if (rawCov && isRecordOfFileCoverageData(rawCov)) {
-        dynamicCoverage = rawCov;
-      }
-
-      if (this._coverageEnabled && this._coverageInfo && dynamicCoverage) {
-        for (const fileKey of Object.keys(dynamicCoverage)) {
-          const fileCov = dynamicCoverage[fileKey];
-          const normKey = normalizePathForKey(fileKey);
-          const target =
-            this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-          if (target) {
-            if (fileCov.s && target.s) {
-              for (const sk of Object.keys(fileCov.s)) {
-                target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-              }
-            }
-            if (fileCov.f && target.f) {
-              for (const fk of Object.keys(fileCov.f)) {
-                target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-              }
-            }
-            if (fileCov.b && target.b) {
-              for (const bk of Object.keys(fileCov.b)) {
-                if (!target.b[bk]) {
-                  target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                } else if (Array.isArray(fileCov.b[bk])) {
-                  for (let i = 0; i < fileCov.b[bk].length; i++) {
-                    target.b[bk][i] =
-                      (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                  }
-                }
-              }
-            }
-          }
-        }
       }
 
       if (
@@ -278,10 +221,25 @@ export class JavaRunner extends AbstractRunner {
               source: "host",
             };
           }
-          const itemCov = item.coverageData ?? dynamicCoverage;
+          let runnerItem: RunnerResultItem = item;
+          let jacocoCoverage: unknown;
+          if (hasJacocoCoverage(item)) {
+            const { jacocoCoverage: rawCoverage, ...itemWithoutCoverage } =
+              item;
+            runnerItem = itemWithoutCoverage;
+            jacocoCoverage = rawCoverage;
+          }
+          const itemCoverage =
+            this._staticCoverage && isJacocoCoverageRecord(jacocoCoverage)
+              ? mapDynamicCoverage(
+                  this._staticCoverage,
+                  jacocoCoverage,
+                  this._branchSpecsMap
+                )
+              : undefined;
           return {
-            ...item,
-            ...(itemCov ? { coverageData: itemCov } : {}),
+            ...runnerItem,
+            ...(itemCoverage ? { coverageData: itemCoverage } : {}),
             ...(item.validators
               ? { validators: normalizeValidatorsMap(item.validators) }
               : {}),
@@ -495,6 +453,12 @@ export class JavaRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: JavaRunner
+
+function hasJacocoCoverage(
+  item: RunnerResultItem
+): item is RunnerResultItem & { jacocoCoverage: unknown } {
+  return isRecord(item) && "jacocoCoverage" in item;
+} // fn: hasJacocoCoverage
 
 /**
  * Type guard verifying whether an unknown value is a record of Jacoco class coverage data.

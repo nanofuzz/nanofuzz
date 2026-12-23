@@ -700,6 +700,15 @@ module.exports = { target, buggyValidator, hangingValidator };
         );
       }
 
+      const host4 = await runner.getHostForTesting();
+      const hostTimeout = new Error("host response timed out");
+      hostTimeout.name = "PutTimeout";
+      spyOn(host4, "getResponseBuffer").and.returnValue(
+        Promise.reject(hostTimeout)
+      );
+      const resHostTimeout = await runner.run([1], 2000, [], {}, 4);
+      expect(resHostTimeout.results).toEqual([{ tag: "timeout" }]);
+
       await runner.onRunEnd();
     } finally {
       try {

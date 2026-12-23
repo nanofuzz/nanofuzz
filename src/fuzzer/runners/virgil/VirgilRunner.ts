@@ -6,12 +6,11 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
-  ValidatorResult,
 } from "../Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
-import { isError, normalizePathForKey } from "../../Util";
+import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
 import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
@@ -141,7 +140,9 @@ export class VirgilRunner extends AbstractRunner {
 
       const numFunctions = 1 + (validators?.length ?? 0);
       const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
+        timeout && timeout > 0
+          ? timeout * numFunctions * repetitions + 500
+          : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload: unknown = JSONN.unpack(rawResBuf);
 
@@ -223,54 +224,8 @@ export class VirgilRunner extends AbstractRunner {
 
       if (e instanceof Error) {
         if (e.name === PutTimeoutName || e.message === "PutTimeout") {
-          let timeoutValidators: Record<string, ValidatorResult> | undefined;
-          if (validators && validators.length > 0) {
-            try {
-              const freshHost = await this._getHost();
-              const vReq = {
-                cmd: "validate_timeout",
-                seq: thisSeq,
-                args: inputs,
-                repetitions: 1,
-                validators: validators ?? [],
-              };
-              const vPacked = JSONN.pack(vReq);
-              freshHost.sendMessage(
-                Buffer.from(
-                  vPacked.buffer,
-                  vPacked.byteOffset,
-                  vPacked.byteLength
-                )
-              );
-              const vResBuf = await freshHost.getResponseBuffer(3000);
-              const vPayload = JSONN.unpack<RunnerResult>(vResBuf);
-              timeoutValidators = vPayload.results?.[0]?.validators
-                ? normalizeValidatorsMap(vPayload.results[0].validators)
-                : undefined;
-            } catch (err: unknown) {
-              this.killHost();
-              const errMsg = isError(err) ? err.message : String(err);
-              timeoutValidators = {};
-              for (const vName of validators) {
-                timeoutValidators[vName] = {
-                  tag:
-                    isError(err) &&
-                    (err.name === PutTimeoutName ||
-                      err.message === "PutTimeout")
-                      ? "timeout"
-                      : "error",
-                  message: errMsg,
-                };
-              }
-            }
-          }
           return {
-            results: [
-              {
-                tag: "timeout",
-                ...(timeoutValidators ? { validators: timeoutValidators } : {}),
-              },
-            ],
+            results: [{ tag: "timeout" }],
             seq: thisSeq,
             env: {},
           };

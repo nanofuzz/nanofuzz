@@ -359,13 +359,13 @@ public class JavaRunnerHost {
     }
     final int finalReps = repetitions;
 
-    if (runtimeData != null) {
-      runtimeData.reset();
-    }
-
+    boolean collectCoverage = req.get("coverage") == null || Boolean.TRUE.equals(req.get("coverage"));
     List<Map<String, Object>> results = new ArrayList<>();
 
     for (int i = 0; i < finalReps; i++) {
+      if (collectCoverage && runtimeData != null) {
+        runtimeData.reset();
+      }
       Map<String, Object> item = new LinkedHashMap<>();
       Object outputValue = null;
       Throwable caughtException = null;
@@ -441,71 +441,75 @@ public class JavaRunnerHost {
         }
       }
       item.put("validators", valMap);
-      results.add(item);
-    }
 
-    // Collect coverage data if requested
-    boolean collectCoverage = req.get("coverage") == null || Boolean.TRUE.equals(req.get("coverage"));
-    if (collectCoverage && runtimeData != null) {
-      try {
-        ExecutionDataStore execData = new ExecutionDataStore();
-        SessionInfoStore sessionInfos = new SessionInfoStore();
-        runtimeData.collect(execData, sessionInfos, false);
-
-        CoverageBuilder builder = new CoverageBuilder();
-        Analyzer analyzer = new Analyzer(execData, builder);
-        for (Map.Entry<String, byte[]> entry : originalBytecode.entrySet()) {
-          analyzer.analyzeClass(entry.getValue(), entry.getKey());
-        }
-
-        Map<String, Object> jacocoCoverage = new LinkedHashMap<>();
-        for (IClassCoverage cc : builder.getClasses()) {
-          Map<String, Object> classData = new LinkedHashMap<>();
-          classData.put("name", cc.getName());
-          classData.put("sourceFileName", cc.getSourceFileName());
-
-          Map<String, Object> linesMap = new LinkedHashMap<>();
-          for (int l = cc.getFirstLine(); l <= cc.getLastLine(); l++) {
-            ILine line = cc.getLine(l);
-            if (line.getStatus() != ICounter.EMPTY) {
-              Map<String, Object> lineData = new LinkedHashMap<>();
-              lineData.put("status", line.getStatus());
-              lineData.put("coveredInstructions", line.getInstructionCounter().getCoveredCount());
-              lineData.put("totalInstructions", line.getInstructionCounter().getTotalCount());
-              lineData.put("coveredBranches", line.getBranchCounter().getCoveredCount());
-              lineData.put("totalBranches", line.getBranchCounter().getTotalCount());
-              linesMap.put(String.valueOf(l), lineData);
-            }
+      if (collectCoverage && runtimeData != null) {
+        try {
+          item.put("jacocoCoverage", collectCoverageSnapshot());
+        } catch (Exception e) {
+          if (!response.containsKey("coverageError")) {
+            System.err.println("Nanofuzz Coverage Collection Error: " + e.getMessage());
+            e.printStackTrace(System.err);
+            response.put("coverageError",
+                e.getClass().getName() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString()));
           }
-          classData.put("lines", linesMap);
-
-          Map<String, Object> methodsMap = new LinkedHashMap<>();
-          for (IMethodCoverage mc : cc.getMethods()) {
-            Map<String, Object> methodData = new LinkedHashMap<>();
-            methodData.put("name", mc.getName());
-            methodData.put("desc", mc.getDesc());
-            methodData.put("coveredInstructions", mc.getInstructionCounter().getCoveredCount());
-            methodData.put("totalInstructions", mc.getInstructionCounter().getTotalCount());
-            methodsMap.put(mc.getName(), methodData);
-          }
-          classData.put("methods", methodsMap);
-
-          jacocoCoverage.put(cc.getName(), classData);
+        } finally {
+          runtimeData.reset();
         }
-
-        response.put("jacocoCoverage", jacocoCoverage);
-        runtimeData.reset();
-      } catch (Exception e) {
-        System.err.println("Nanofuzz Coverage Collection Error: " + e.getMessage());
-        e.printStackTrace(System.err);
-        response.put("coverageError",
-            e.getClass().getName() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString()));
       }
+      results.add(item);
     }
 
     response.put("results", results);
     return response;
   } // fn: handleRequest
+
+  private Map<String, Object> collectCoverageSnapshot() throws Exception {
+    ExecutionDataStore execData = new ExecutionDataStore();
+    SessionInfoStore sessionInfos = new SessionInfoStore();
+    runtimeData.collect(execData, sessionInfos, false);
+
+    CoverageBuilder builder = new CoverageBuilder();
+    Analyzer analyzer = new Analyzer(execData, builder);
+    for (Map.Entry<String, byte[]> entry : originalBytecode.entrySet()) {
+      analyzer.analyzeClass(entry.getValue(), entry.getKey());
+    }
+
+    Map<String, Object> jacocoCoverage = new LinkedHashMap<>();
+    for (IClassCoverage classCoverage : builder.getClasses()) {
+      Map<String, Object> classData = new LinkedHashMap<>();
+      classData.put("name", classCoverage.getName());
+      classData.put("sourceFileName", classCoverage.getSourceFileName());
+
+      Map<String, Object> linesMap = new LinkedHashMap<>();
+      for (int lineNumber = classCoverage.getFirstLine(); lineNumber <= classCoverage.getLastLine(); lineNumber++) {
+        ILine line = classCoverage.getLine(lineNumber);
+        if (line.getStatus() != ICounter.EMPTY) {
+          Map<String, Object> lineData = new LinkedHashMap<>();
+          lineData.put("status", line.getStatus());
+          lineData.put("coveredInstructions", line.getInstructionCounter().getCoveredCount());
+          lineData.put("totalInstructions", line.getInstructionCounter().getTotalCount());
+          lineData.put("coveredBranches", line.getBranchCounter().getCoveredCount());
+          lineData.put("totalBranches", line.getBranchCounter().getTotalCount());
+          linesMap.put(String.valueOf(lineNumber), lineData);
+        }
+      }
+      classData.put("lines", linesMap);
+
+      Map<String, Object> methodsMap = new LinkedHashMap<>();
+      for (IMethodCoverage methodCoverage : classCoverage.getMethods()) {
+        Map<String, Object> methodData = new LinkedHashMap<>();
+        methodData.put("name", methodCoverage.getName());
+        methodData.put("desc", methodCoverage.getDesc());
+        methodData.put("coveredInstructions", methodCoverage.getInstructionCounter().getCoveredCount());
+        methodData.put("totalInstructions", methodCoverage.getInstructionCounter().getTotalCount());
+        methodsMap.put(methodCoverage.getName(), methodData);
+      }
+      classData.put("methods", methodsMap);
+
+      jacocoCoverage.put(classCoverage.getName(), classData);
+    }
+    return jacocoCoverage;
+  } // fn: collectCoverageSnapshot
 
   /**
    * Invokes a companion property validator method under timeout supervision.

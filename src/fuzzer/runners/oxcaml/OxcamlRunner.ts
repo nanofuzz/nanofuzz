@@ -126,7 +126,9 @@ export class OxcamlRunner extends AbstractRunner {
 
       const numFunctions = 1 + (validators?.length ?? 0);
       const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
+        timeout && timeout > 0
+          ? timeout * numFunctions * repetitions + 500
+          : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
       const hostPayload = JSONN.unpack<unknown>(rawResBuf);
 
