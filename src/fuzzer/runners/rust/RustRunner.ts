@@ -22,7 +22,6 @@ export class RustRunner extends AbstractRunner {
   protected _overrides: RunnerOverrides;
   protected _host: RustHost | undefined = undefined;
   protected _sanitizerName: string = "none";
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;

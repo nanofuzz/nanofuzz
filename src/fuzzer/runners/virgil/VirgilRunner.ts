@@ -1,13 +1,7 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import { PutTimeoutName } from "../AbstractHost";
-import {
-  RunnerInput,
-  RunnerOverrides,
-  RunnerResult,
-  RunnerResultItem,
-} from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { RunnerInput, RunnerOverrides, RunnerResult } from "../Types";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -25,7 +19,6 @@ export class VirgilRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: VirgilHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _compileError?: Error;
@@ -115,170 +108,70 @@ export class VirgilRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: VirgilHost | undefined;
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
 
-    try {
-      host = await this._getHost();
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
 
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
 
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0
-          ? timeout * numFunctions * repetitions + 500
-          : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: unknown = JSONN.unpack(rawResBuf);
-
-      let rawResults: unknown[];
-      if (
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "results" in hostPayload &&
-        Array.isArray(hostPayload.results)
-      ) {
-        rawResults = hostPayload.results;
-      } else if (isRunnerResultItem(hostPayload)) {
-        rawResults = [hostPayload];
-      } else {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
-
-      const seq =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "seq" in hostPayload &&
-        typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-      const hostValidators =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "validators" in hostPayload &&
-        hostPayload.validators
-          ? normalizeValidatorsMap(hostPayload.validators)
-          : undefined;
-
-      const results: RunnerResultItem[] = rawResults.map((item, idx) => {
-        if (!isRunnerResultItem(item)) {
-          let resultData: string;
-          try {
-            resultData = JSON.stringify(item);
-          } catch {
-            resultData = String(item);
-          }
-          return {
-            tag: "error",
-            name: "RunnerError",
-            message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-            source: "host",
-          };
-        }
-        const itemCov = item.coverageData;
-        const vals = item.validators
-          ? normalizeValidatorsMap(item.validators)
-          : hostValidators;
-        return {
-          ...item,
-          ...(itemCov ? { coverageData: itemCov } : {}),
-          ...(vals ? { validators: vals } : {}),
-        };
-      });
-
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    const hostStderr = this._host?.stderr ?? "";
+    const hostExitCode = this._host?.exitCode ?? null;
+    this.killHost();
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName || error.message === "PutTimeout") {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    if (hostStderr.includes("UnsatisfiedAssumption")) {
       return {
-        results,
+        results: [{ tag: "skip", message: hostStderr.trim() }],
         seq,
         env: {},
       };
-    } catch (e: unknown) {
-      const activeHost = host ?? this._host;
-      const hostStderr = activeHost ? activeHost.stderr : "";
-      const hostExitCode = activeHost ? activeHost.exitCode : null;
-      this.killHost();
-
-      if (e instanceof Error) {
-        if (e.name === PutTimeoutName || e.message === "PutTimeout") {
-          return {
-            results: [{ tag: "timeout" }],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        if (hostStderr.includes("UnsatisfiedAssumption")) {
-          return {
-            results: [
-              {
-                tag: "skip",
-                message: hostStderr.trim(),
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        // If the process crashed/aborted with stderr or non-zero exit, capture as PUT panic
-        if (
-          hostStderr.trim().length > 0 ||
-          (hostExitCode !== null && hostExitCode !== 0)
-        ) {
-          return {
-            results: [
-              {
-                tag: "error",
-                name: "Panic",
-                message:
-                  hostStderr.trim() ||
-                  `Process exited with code ${hostExitCode}`,
-                stack: hostStderr.trim(),
-                source: "put",
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-      throw e;
     }
-  } // fn: run
+    if (
+      hostStderr.trim().length > 0 ||
+      (hostExitCode !== null && hostExitCode !== 0)
+    ) {
+      return {
+        results: [
+          {
+            tag: "error",
+            name: "Panic",
+            message:
+              hostStderr.trim() || `Process exited with code ${hostExitCode}`,
+            stack: hostStderr.trim(),
+            source: "put",
+          },
+        ],
+        seq,
+        env: {},
+      };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Spawns or returns the active Virgil runner host process.

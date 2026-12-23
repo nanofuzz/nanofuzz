@@ -21,7 +21,6 @@ export class GoRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: GoHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;

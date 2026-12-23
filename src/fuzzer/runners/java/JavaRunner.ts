@@ -7,7 +7,7 @@ import {
   RunnerResult,
   RunnerResultItem,
 } from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -38,7 +38,6 @@ export class JavaRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: JavaHost | undefined = undefined;
-  protected _seq = 0;
   protected _compiler?: JavaCompiler = undefined;
   protected _classesDir?: string = undefined;
   protected _fqClassName?: string = undefined;
@@ -148,152 +147,88 @@ export class JavaRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-
-    try {
-      const host = await this._getHost();
-
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
-
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0
-          ? timeout * numFunctions * repetitions + 1000
-          : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: unknown = JSONN.unpack(rawResBuf);
-
-      const covError =
-        typeof hostPayload === "object" &&
-        hostPayload !== null &&
-        "coverageError" in hostPayload &&
-        typeof hostPayload.coverageError === "string"
-          ? hostPayload.coverageError
-          : undefined;
-      if (this._coverageEnabled && covError) {
-        throw new Error(
-          `JavaRunnerHost coverage collection error: ${covError}`
-        );
-      }
-
-      if (
-        typeof hostPayload !== "object" ||
-        hostPayload === null ||
-        !("results" in hostPayload) ||
-        !Array.isArray(hostPayload.results)
-      ) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
-
-      const seq =
-        "seq" in hostPayload && typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-
-      const results: RunnerResultItem[] = hostPayload.results.map(
-        (item, idx) => {
-          if (!isRunnerResultItem(item)) {
-            let resultData: string;
-            try {
-              resultData = JSON.stringify(item);
-            } catch {
-              resultData = String(item);
-            }
-            return {
-              tag: "error",
-              name: "RunnerError",
-              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-              source: "host",
-            };
-          }
-          let runnerItem: RunnerResultItem = item;
-          let jacocoCoverage: unknown;
-          if (hasJacocoCoverage(item)) {
-            const { jacocoCoverage: rawCoverage, ...itemWithoutCoverage } =
-              item;
-            runnerItem = itemWithoutCoverage;
-            jacocoCoverage = rawCoverage;
-          }
-          const itemCoverage =
-            this._staticCoverage && isJacocoCoverageRecord(jacocoCoverage)
-              ? mapDynamicCoverage(
-                  this._staticCoverage,
-                  jacocoCoverage,
-                  this._branchSpecsMap
-                )
-              : undefined;
-          return {
-            ...runnerItem,
-            ...(itemCoverage ? { coverageData: itemCoverage } : {}),
-            ...(item.validators
-              ? { validators: normalizeValidatorsMap(item.validators) }
-              : {}),
-          };
-        }
-      );
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
-      return {
-        results,
-        seq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      this.killHost();
-      const isTimeout =
-        e instanceof Error &&
-        (e.name === "PutTimeout" || e.message.includes("did not respond"));
-
-      if (isTimeout) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-
-      if (e instanceof Error) {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-
-      throw e;
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _hostTimeoutPadding(): number {
+    return 1000;
+  } // fn: _hostTimeoutPadding
+
+  protected override async _ingestHostPayload(payload: unknown): Promise<void> {
+    if (
+      this._coverageEnabled &&
+      isRecord(payload) &&
+      typeof payload.coverageError === "string"
+    ) {
+      throw new Error(
+        `JavaRunnerHost coverage collection error: ${payload.coverageError}`
+      );
+    }
+  } // fn: _ingestHostPayload
+
+  protected override _transformRunResult(
+    item: RunnerResultItem
+  ): RunnerResultItem {
+    let runnerItem = item;
+    let jacocoCoverage: unknown;
+    if (hasJacocoCoverage(item)) {
+      const { jacocoCoverage: rawCoverage, ...itemWithoutCoverage } = item;
+      runnerItem = itemWithoutCoverage;
+      jacocoCoverage = rawCoverage;
+    }
+    const itemCoverage =
+      this._staticCoverage && isJacocoCoverageRecord(jacocoCoverage)
+        ? mapDynamicCoverage(
+            this._staticCoverage,
+            jacocoCoverage,
+            this._branchSpecsMap
+          )
+        : undefined;
+    const validators = item.validators
+      ? normalizeValidatorsMap(item.validators)
+      : undefined;
+    return {
+      ...runnerItem,
+      ...(itemCoverage ? { coverageData: itemCoverage } : {}),
+      ...(validators ? { validators } : {}),
+    };
+  } // fn: _transformRunResult
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this.killHost();
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    const isTimeout =
+      error.name === "PutTimeout" || error.message.includes("did not respond");
+    if (isTimeout) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter that returns or spawns the JavaHost daemon process.

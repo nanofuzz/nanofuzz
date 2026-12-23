@@ -4,11 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import * as ts from "typescript";
 import { FileCoverage } from "istanbul-lib-coverage";
-import {
-  CoverageMeasure,
-  isCoverageMapData,
-  isRecordOfFileCoverageData,
-} from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageMapData } from "./CoverageMeasure";
 import { JavascriptRunner } from "../runners/javascript/JavascriptRunner";
 import * as Config from "../../Config";
 import { VmGlobals } from "../Types";
@@ -585,16 +581,12 @@ export function compute(n: number): number {
           f.toLowerCase().includes("ext_math")
         );
         expect(extFile).toBeDefined();
-        const cov = runnerImports.coverageInfo;
-        expect(cov).toBeDefined();
-        expect(isRecordOfFileCoverageData(cov)).toBeTrue();
-        if (isRecordOfFileCoverageData(cov)) {
-          const extCov = cov[extFile!];
-          expect(extCov).toBeDefined();
-          expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
-          expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
-          expect(extCov.b["0"]).toEqual([1, 0]);
-        }
+        const extCov = resImports.results[0].coverageData?.[extFile!];
+        expect(extCov).toBeDefined();
+        if (!extCov) return;
+        expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
+        expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
+        expect(extCov.b["0"]).toEqual([1, 0]);
 
         await runnerImports.onRunEnd();
       } finally {

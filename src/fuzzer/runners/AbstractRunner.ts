@@ -5,7 +5,6 @@ import {
   RunnerResult,
   RunnerResultItem,
   TypeHint,
-  ValidatorResult,
 } from "./Types";
 import { isRunnerResultItem, normalizeValidatorsMap } from "./Util";
 
@@ -71,10 +70,8 @@ export abstract class AbstractRunner {
     repetitions: number = 1
   ): Promise<RunnerResult> {
     const seq = this._seq++;
-    let started = false;
+    await this._beforeRun();
     try {
-      await this._beforeRun();
-      started = true;
       const host = await this._getHost();
       if (!host) {
         throw new Error(`Runner "${this.name}" has no active host`);
@@ -95,9 +92,8 @@ export abstract class AbstractRunner {
         this._getHostTimeout(timeout, validators, repetitions)
       );
       const payload = this._decodeRunOutput(responseBuffer);
-      const payloadContext = await this._ingestHostPayload(payload);
-      const { rawResults, resultSeq, hostValidators } =
-        this._extractHostResults(payload, seq);
+      await this._ingestHostPayload(payload);
+      const { rawResults, resultSeq } = this._extractHostResults(payload, seq);
       const results = rawResults.map((item, index) => {
         if (!isRunnerResultItem(item)) {
           let resultData: string;
@@ -113,12 +109,7 @@ export abstract class AbstractRunner {
             source: "host" as const,
           };
         }
-        return this._transformRunResult(
-          item,
-          hostValidators,
-          payload,
-          payloadContext
-        );
+        return this._transformRunResult(item);
       });
 
       if (results.length !== repetitions) {
@@ -138,9 +129,7 @@ export abstract class AbstractRunner {
     } catch (error: unknown) {
       return this._handleRunError(error, seq, inputs, validators, repetitions);
     } finally {
-      if (started) {
-        await this._afterRun();
-      }
+      await this._afterRun();
     }
   } // fn: run
 
@@ -240,7 +229,6 @@ export abstract class AbstractRunner {
   ): {
     rawResults: unknown[];
     resultSeq: number;
-    hostValidators?: Record<string, ValidatorResult>;
   } {
     if (
       typeof payload !== "object" ||
@@ -248,9 +236,6 @@ export abstract class AbstractRunner {
       !("results" in payload) ||
       !Array.isArray(payload.results)
     ) {
-      if (this._allowsSingleResultPayload() && isRunnerResultItem(payload)) {
-        return { rawResults: [payload], resultSeq: fallbackSeq };
-      }
       throw new Error(
         `Runner "${this.name}" did not return valid results array`
       );
@@ -260,26 +245,13 @@ export abstract class AbstractRunner {
       "seq" in payload && typeof payload.seq === "number"
         ? payload.seq
         : fallbackSeq;
-    const hostValidators =
-      "validators" in payload && payload.validators
-        ? normalizeValidatorsMap(payload.validators)
-        : undefined;
-    return { rawResults: payload.results, resultSeq, hostValidators };
+    return { rawResults: payload.results, resultSeq };
   } // fn: _extractHostResults
 
-  protected _allowsSingleResultPayload(): boolean {
-    return false;
-  } // fn: _allowsSingleResultPayload
-
-  protected _transformRunResult(
-    item: RunnerResultItem,
-    hostValidators: Record<string, ValidatorResult> | undefined,
-    _payload: unknown,
-    _payloadContext: unknown
-  ): RunnerResultItem {
+  protected _transformRunResult(item: RunnerResultItem): RunnerResultItem {
     const validators = item.validators
       ? normalizeValidatorsMap(item.validators)
-      : hostValidators;
+      : undefined;
     return validators ? { ...item, validators } : item;
   } // fn: _transformRunResult
 

@@ -290,8 +290,7 @@ def targetGenerator(prng: () -> float) -> (int,) {
       }
       public override async getResponseBuffer(): Promise<Buffer> {
         const packed = JSONN.pack({
-          tag: "value",
-          value: "ok",
+          results: [{ tag: "value", value: "ok" }],
           seq: 0,
         });
         return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);

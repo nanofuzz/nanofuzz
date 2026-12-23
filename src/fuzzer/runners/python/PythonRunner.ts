@@ -34,7 +34,6 @@ export class PythonRunner extends AbstractRunner {
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: PythonHost | undefined = undefined;
-  protected _seq = 0;
   protected _coverageInfo?: FuzzCoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;

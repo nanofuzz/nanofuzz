@@ -7,7 +7,7 @@ import {
   TypeHint,
   RunnerInput,
 } from "../Types";
-import { isRunnerResultItem, normalizeValidatorsMap } from "../Util";
+import { normalizeValidatorsMap } from "../Util";
 import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
@@ -30,7 +30,6 @@ export class OxcamlRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: OxcamlHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _coverageInfo?: CoverageMapData = undefined;
@@ -99,134 +98,67 @@ export class OxcamlRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-
-    try {
-      const host = await this._getHost();
-
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-      };
-
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0
-          ? timeout * numFunctions * repetitions + 500
-          : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
-
-      if (
-        typeof hostPayload !== "object" ||
-        hostPayload === null ||
-        !("results" in hostPayload) ||
-        !Array.isArray(hostPayload.results)
-      ) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" did not return valid results array`
-        );
-      }
-
-      const rawSeq =
-        "seq" in hostPayload && typeof hostPayload.seq === "number"
-          ? hostPayload.seq
-          : thisSeq;
-      const retDef = this._env?.function?.getReturnArg();
-      const results: RunnerResultItem[] = hostPayload.results.map(
-        (rawItem, idx) => {
-          if (!isRunnerResultItem(rawItem)) {
-            let resultData: string;
-            try {
-              resultData = JSON.stringify(rawItem);
-            } catch {
-              resultData = String(rawItem);
-            }
-            return {
-              tag: "error",
-              name: "RunnerError",
-              message: `Runner "${this.name}" returned invalid result at index ${idx}: ${resultData}`,
-              source: "host",
-            };
-          }
-          const validators = rawItem.validators
-            ? normalizeValidatorsMap(rawItem.validators)
-            : undefined;
-          if (rawItem.tag === "value") {
-            const transformedVal =
-              retDef && rawItem.value !== undefined
-                ? transformHostResult(rawItem.value, retDef)
-                : rawItem.value;
-            return {
-              tag: "value",
-              value: transformedVal,
-              coverageData: rawItem.coverageData,
-              ...(validators ? { validators } : {}),
-            };
-          }
-          return {
-            ...rawItem,
-            ...(validators ? { validators } : {}),
-          };
-        }
-      );
-
-      if (results.length !== repetitions) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
-      return {
-        results,
-        seq: rawSeq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      this.killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (e.name === PutTimeoutName) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _transformRunResult(
+    item: RunnerResultItem
+  ): RunnerResultItem {
+    const validators = item.validators
+      ? normalizeValidatorsMap(item.validators)
+      : undefined;
+    if (item.tag !== "value") {
+      return validators ? { ...item, validators } : item;
+    }
+    const retDef = this._env?.function?.getReturnArg();
+    const value =
+      retDef && item.value !== undefined
+        ? transformHostResult(item.value, retDef)
+        : item.value;
+    return {
+      ...item,
+      value,
+      ...(validators ? { validators } : {}),
+    };
+  } // fn: _transformRunResult
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this.killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter for the runner's host process.

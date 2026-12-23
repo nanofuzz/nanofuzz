@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import * as ChildProcess from "node:child_process";
 import * as Config from "../../Config";
-import { CoverageMeasure, isRecordOfFileCoverageData } from "./CoverageMeasure";
+import { CoverageMeasure } from "./CoverageMeasure";
 import { JavaRunner } from "../runners/java/JavaRunner";
 import { extractJavaStaticCoverage } from "../runners/java/JavaHarness";
 import { JavaCompiler } from "../compilers/java/JavaCompiler";
@@ -528,17 +528,14 @@ public class MainApp {
         importFiles.some((f) => f.toLowerCase().includes("square.java"))
       ).toBeTrue();
 
-      // Verify dynamic hits recorded for external class
+      // Verify dynamic hits on this execution's result item.
       const extFile = importFiles.find((f) =>
         f.toLowerCase().includes("square.java")
       );
       expect(extFile).toBeDefined();
-      const cov = runnerImports.coverageInfo;
-      expect(cov).toBeDefined();
-      expect(isRecordOfFileCoverageData(cov)).toBeTrue();
-      if (!isRecordOfFileCoverageData(cov)) return;
-      const extCov = cov[extFile!];
+      const extCov = resImports.results[0].coverageData?.[extFile!];
       expect(extCov).toBeDefined();
+      if (!extCov) return;
       expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
       expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
       expect(extCov.b["0"]).toEqual([1, 0]);

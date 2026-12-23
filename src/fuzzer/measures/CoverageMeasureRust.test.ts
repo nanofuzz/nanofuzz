@@ -495,7 +495,9 @@ pub fn calculate(x: i32) -> i32 {
       // Verify dynamic hits recorded for external crate
       const extFile = importFiles.find((f) => f.includes("ext_dep"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
+      const extCov = resImports.results[0].coverageData?.[extFile!];
+      expect(extCov).toBeDefined();
+      if (!extCov) return;
       expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
       expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
       expect(extCov.b["0"]).toEqual([1, 0]);

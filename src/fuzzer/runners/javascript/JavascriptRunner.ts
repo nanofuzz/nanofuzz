@@ -1,11 +1,5 @@
 import { AbstractRunner } from "../AbstractRunner";
-import {
-  RunnerInput,
-  RunnerOverrides,
-  RunnerResult,
-  TypeHint,
-  ValidatorResult,
-} from "../Types";
+import { RunnerInput, RunnerOverrides, RunnerResult, TypeHint } from "../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
@@ -34,7 +28,6 @@ export class JavascriptRunner extends AbstractRunner {
   protected _jsFn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: NodeHost | undefined = undefined;
-  protected _seq = 0;
   protected _coverageInfo: CoverageMapData | undefined = undefined;
   protected _staticCoverage: CoverageMapData | undefined = undefined;
   protected _coverageEnabled = true;
@@ -136,7 +129,6 @@ export class JavascriptRunner extends AbstractRunner {
   ): {
     rawResults: unknown[];
     resultSeq: number;
-    hostValidators?: Record<string, ValidatorResult>;
   } {
     if (
       typeof payload !== "object" ||
