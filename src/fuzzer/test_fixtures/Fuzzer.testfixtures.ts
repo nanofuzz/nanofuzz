@@ -216,6 +216,26 @@ export function targetUserGenGenerator(
   return [n, "custom"];
 }
 
+/**
+ * Target with both a companion transformer and user generator
+ */
+export function targetCombo(n: number, s: string): string {
+  if (n === 42 && s === "secret") {
+    return "hit!";
+  }
+  return `${s}:${n}`;
+}
+export function targetComboTransformer(n: number, s: string): [number, string] {
+  return [Math.floor(n) % 100, s];
+}
+export function targetComboGenerator(
+  prng: () => number
+): [number, string] | undefined {
+  const n = prng() < 0.2 ? 42 : Math.floor(prng() * 100);
+  const s = prng() < 0.2 ? "secret" : "custom";
+  return [n, s];
+}
+
 let userGenFiniteCount = 0;
 export function targetUserGenFinite(n: number): number {
   return n * 2;

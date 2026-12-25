@@ -6,6 +6,7 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
+  RunnerResultPayload,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
 import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
@@ -188,7 +189,10 @@ export class JavaRunner extends AbstractRunner {
       const hostTimeout =
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: JavaHostResponse = JSONN.unpack(rawResBuf);
+      const hostPayload: RunnerResultPayload & {
+        jacocoCoverage?: Record<string, JacocoClassCoverage>;
+        coverageError?: string;
+      } = JSONN.unpack(rawResBuf);
 
       if (this._coverageEnabled && hostPayload.coverageError) {
         throw new Error(
@@ -249,6 +253,9 @@ export class JavaRunner extends AbstractRunner {
       const expectedCount = repetitions ?? 1;
       const seq =
         typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      this.recordBusyTime(runTime);
 
       let results: RunnerResultItem[] = [];
       if (Array.isArray(hostPayload.results)) {
@@ -268,6 +275,7 @@ export class JavaRunner extends AbstractRunner {
       return {
         results,
         seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
@@ -275,6 +283,7 @@ export class JavaRunner extends AbstractRunner {
       const isTimeout =
         e instanceof Error &&
         (e.name === "PutTimeout" || e.message.includes("did not respond"));
+      this.recordRestart(isTimeout ? "timeout" : "crash");
 
       if (isTimeout) {
         return {
@@ -284,6 +293,7 @@ export class JavaRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -413,6 +423,13 @@ export class JavaRunner extends AbstractRunner {
   } // fn: killHost
 
   /**
+   * Returns the PID of the spawned Java host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+
+  /**
    * Cleans up runner resources at the end of a fuzz campaign.
    */
   public override async onRunEnd(): Promise<void> {
@@ -420,15 +437,3 @@ export class JavaRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: JavaRunner
-
-// ============================================================================
-// Types
-// ============================================================================
-
-type JavaHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: unknown;
-  jacocoCoverage?: Record<string, JacocoClassCoverage>;
-  coverageError?: string;
-};

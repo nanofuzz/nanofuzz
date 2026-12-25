@@ -5,10 +5,11 @@ import {
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
+  RunnerResultPayload,
   ValidatorResult,
 } from "../Types";
 import { isRunnerResultItem } from "../Util";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageMapData } from "istanbul-lib-coverage";
 import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
@@ -136,7 +137,7 @@ export class GoRunner extends AbstractRunner {
         timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
 
       const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: GoHostResponse = JSONN.parse(
+      const hostPayload: RunnerResultPayload = JSONN.parse(
         rawResBuf.toString("utf-8")
       );
 
@@ -197,7 +198,7 @@ export class GoRunner extends AbstractRunner {
             } else {
               resultValidators[k] = { tag: "error", message: vMsg };
             }
-          } else {
+          } else if (v.tag === "value") {
             resultValidators[k] = { tag: "value", value: v.value };
           }
         }
@@ -216,19 +217,25 @@ export class GoRunner extends AbstractRunner {
         );
       }
 
+      const runTime =
+        typeof hostPayload.runTime === "number" ? hostPayload.runTime : 0;
+      this.recordBusyTime(runTime);
+
       return {
         results,
         seq,
+        runTime,
         env: {},
       };
     } catch (e: unknown) {
       if (host) {
         this.killHost();
       }
-      if (
+      const isTimeout =
         e instanceof Error &&
-        (e.name === PutTimeoutName || e.message === "PutTimeout")
-      ) {
+        (e.name === PutTimeoutName || e.message === "PutTimeout");
+      this.recordRestart(isTimeout ? "timeout" : "crash");
+      if (isTimeout) {
         return {
           results: [
             {
@@ -236,6 +243,7 @@ export class GoRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -254,6 +262,7 @@ export class GoRunner extends AbstractRunner {
             },
           ],
           seq: thisSeq,
+          runTime: 0, // Host process died or timed out; no productive run time
           env: {},
         };
       }
@@ -268,6 +277,7 @@ export class GoRunner extends AbstractRunner {
           },
         ],
         seq: thisSeq,
+        runTime: 0, // Host process died or timed out; no productive run time
         env: {},
       };
     }
@@ -446,14 +456,11 @@ export class GoRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: killHost
-} // class: GoRunner
 
-type GoHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<
-    string,
-    { tag: "value" | "error" | "skip"; value?: unknown; message?: string }
-  >;
-};
+  /**
+   * Returns the PID of the spawned Go host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
+} // class: GoRunner

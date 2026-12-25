@@ -8,7 +8,9 @@ import {
   FuzzResultCategory,
   FuzzTestResult,
   FuzzValueOrigin,
+  WorkerTelemetryItem,
 } from "./Types";
+import { AbstractRunner } from "./runners/AbstractRunner";
 
 /**
  * Type guard function that returns true if the input object
@@ -459,3 +461,39 @@ export class CpuSampler {
     return { idle, total };
   } // fn: _getTicks
 } // class: CpuSampler
+
+/**
+ * Collects worker telemetry items for an array of test execution runners,
+ * optional generator runner, and optional transformer runner.
+ *
+ * @param workers Execution runners or worker contexts
+ * @param userGenRunner Optional user generator runner
+ * @param transformRunner Optional transformer runner
+ * @returns Array of WorkerTelemetryItem
+ */
+export function collectWorkerTelemetry(
+  workers: readonly (
+    | AbstractRunner
+    | { id?: number; runner: AbstractRunner }
+  )[],
+  userGenRunner?: AbstractRunner,
+  transformRunner?: AbstractRunner
+): WorkerTelemetryItem[] {
+  const list: WorkerTelemetryItem[] = [];
+  for (let i = 0; i < workers.length; i++) {
+    const item = workers[i];
+    const runner = item instanceof AbstractRunner ? item : item.runner;
+    const id =
+      item instanceof AbstractRunner || item.id === undefined
+        ? `R${i}`
+        : `R${item.id}`;
+    list.push(runner.getTelemetry(id, "run"));
+  }
+  if (userGenRunner) {
+    list.push(userGenRunner.getTelemetry("G0", "gen"));
+  }
+  if (transformRunner) {
+    list.push(transformRunner.getTelemetry("T0", "trn"));
+  }
+  return list;
+} // fn: collectWorkerTelemetry

@@ -29,12 +29,15 @@ import {
   FuzzTestResults,
   FuzzTestStats,
   CurrentRunStats,
+  FailureSummaryItem,
 } from "./Types";
 import { MeasureFactory } from "./measures/MeasureFactory";
+import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
   categorizeResult,
+  collectWorkerTelemetry,
   getIoKey,
   isError,
   isSameJudgments,
@@ -50,7 +53,7 @@ import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
 import { RunnerResult } from "./runners/Types";
 import { CompilerStaleness } from "./compilers/Types";
-import { getToolVersion } from "../ToolVersion";
+import { FuzzStats } from "./FuzzStats";
 import { GeneratorExhaustedError } from "./generators/Types";
 
 export class Tester {
@@ -58,6 +61,7 @@ export class Tester {
   protected _fnName: string; // function name
   protected _leaderboard = new Leaderboard<InputAndSource>(); // top test results, according to measures
   protected _measures; // set of measures for executions
+  protected _covMeasure?: CoverageMeasure;
   protected _allInputs: Map<string, unknown> = new Map(); // language-specific dupe check for input generation
   protected _state: "init" | "ready" | "running" | "paused" | "crashed" =
     "init"; // tester state
@@ -83,6 +87,10 @@ export class Tester {
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
   protected _savedGeneratorOptions?: FuzzOptions["generators"];
+  protected _recentFailures: FailureSummaryItem[] = [];
+  protected _recentHarnessErrors: FailureSummaryItem[] = [];
+  protected _nextFailureId = 1;
+  protected _nextHarnessErrorId = 1;
   protected getFuzzerFocus(): FuzzerFocus {
     return this._fuzzerFocus;
   }
@@ -167,9 +175,19 @@ export class Tester {
     this._measures = MeasureFactory(this._program.lang).filter((m) =>
       m.name in optMeasures ? optMeasures[m.name].enabled : false
     );
+    this._covMeasure = this._measures.find(
+      (m): m is CoverageMeasure => m instanceof CoverageMeasure
+    );
 
     // Initialize results
-    this._results = this._getInitializedResults();
+    this._results = FuzzStats.getInitializedResults(
+      this._options,
+      this._executionOptions,
+      this._function,
+      this._validators,
+      this._transformers,
+      this._userGenerators
+    );
 
     // Generators
     this._compositeInputGenerator = new CompositeInputGenerator(
@@ -234,138 +252,6 @@ export class Tester {
     // Not stale
     return false;
   } // fn: isStale
-
-  /**
-   * Creates a new, empty set of fuzzer results
-   *
-   * @returns initialized Fuzzer Results
-   */
-  protected _getInitializedResults(): FuzzTestResults {
-    return {
-      toolVersion: getToolVersion(),
-      env: {
-        options: structuredClone(this._options),
-        executionOptions: structuredClone(this._executionOptions),
-        function: this._function,
-        validators: structuredClone(this._validators),
-        transformers: CompanionManager.getTransformers(
-          this._program,
-          this._function
-        ),
-        userGenerators: CompanionManager.getUserGenerators(
-          this._program,
-          this._function
-        ),
-      },
-      stopReason: FuzzStopReason.CRASH, // updated later
-      stats: {
-        timers: {
-          total: 0, // updated later
-          put: 0, // updated later
-          val: 0, // updated later
-          gen: 0, // updated later
-          measure: 0, // updated later
-          compile: 0, // updated later
-          instrument: 0, // updated later
-          transform: 0, // updated later
-        },
-        counters: {
-          testingRuns: 0, // updated later
-          inputsGenerated: 0, // updated later
-          dupesGenerated: 0, // updated later
-          inputsInjected: 0, // updated later
-          passedTests: 0, // updated later
-          erroredTests: 0, // updated later
-          inputsSkipped: 0, // updated later
-          inputsInterrupted: 0, // updated later
-          failedTests: 0, // updated later
-        },
-        outcomes: {
-          total: 0,
-          exceptions: 0,
-          timeouts: 0,
-          categories: {
-            ok: 0,
-            badValue: 0,
-            timeout: 0,
-            exception: 0,
-            skip: 0,
-            disagree: 0,
-            failure: 0,
-          },
-          oracles: {
-            heuristic: { pass: 0, fail: 0, unknown: 0 },
-            human: { pass: 0, fail: 0, unknown: 0 },
-            property: { pass: 0, fail: 0, unknown: 0 },
-          },
-          firstFailure: undefined,
-        },
-        generators: {
-          RandomInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          MutationInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          AiInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-          UserInputGenerator: {
-            timers: {
-              gen: 0, // updated below
-              run: 0, // updated later
-              val: 0, // updated later
-              measure: 0, // updated later
-              transform: 0, // updated later
-            },
-            counters: {
-              dupesGenerated: 0, // updated later
-              inputsGenerated: 0, // updated later
-              dupeTicks: [],
-            },
-          },
-        },
-        measures: {}, // updated later
-      },
-      interesting: {
-        inputs: [],
-      },
-      results: [], // filled later
-    };
-  } // fn: _getInitializedResults
 
   /**
    * Sets the tester options
@@ -729,6 +615,13 @@ export class Tester {
         update({
           type: "progress-tick",
           pct,
+          stats: runStats,
+          generatorStats: this._results.stats.generators,
+          workers: collectWorkerTelemetry(
+            [runner],
+            userGenRunner,
+            transformRunner
+          ),
         });
       }
     };
@@ -840,6 +733,8 @@ export class Tester {
             cancelled: cancelFn(),
             pct: 100,
             stats: runStats,
+            recentFailures: [...this._recentFailures],
+            recentHarnessErrors: [...this._recentHarnessErrors],
           });
 
           this._state = "paused";
@@ -920,6 +815,12 @@ export class Tester {
                   this._compositeInputGenerator.getPendingGeneratorNames(),
                 stats: runStats,
                 pct: typeof stopCondition === "number" ? stopCondition : 0,
+                generatorStats: this._results.stats.generators,
+                workers: collectWorkerTelemetry(
+                  [runner],
+                  userGenRunner,
+                  transformRunner
+                ),
               });
             }, 200);
             try {
@@ -1051,6 +952,7 @@ export class Tester {
             if (pinnedTest.expectedOutput) {
               result.expectedOutput = pinnedTest.expectedOutput;
             }
+            genStats = this._results.stats.generators.SeedInputGenerator;
           }
           runStats.counters.inputsInjected++;
         } else {
@@ -1083,6 +985,15 @@ export class Tester {
           pct: typeof stopCondition === "number" ? stopCondition : 100,
           stillInjecting,
           isCancelled: Boolean(cancelFn && cancelFn()),
+          coverage: this._covMeasure?.getBranchCoverageSummary(),
+          generatorStats: this._results.stats.generators,
+          workers: collectWorkerTelemetry(
+            [runner],
+            userGenRunner,
+            transformRunner
+          ),
+          recentFailures: [...this._recentFailures],
+          recentHarnessErrors: [...this._recentHarnessErrors],
         });
 
         const provenance =
@@ -1127,6 +1038,7 @@ export class Tester {
                   },
                 ],
                 seq: -1,
+                runTime: 0, // Host process died or communication failed; no productive run time
                 env: {},
               };
             } else {
@@ -1140,6 +1052,7 @@ export class Tester {
                   },
                 ],
                 seq: -1,
+                runTime: 0, // Host process died or communication failed; no productive run time
                 env: {},
               };
             }
@@ -1401,6 +1314,11 @@ export class Tester {
             break;
         }
 
+        // Track recent failure summaries for dashboard display
+        if (result.category !== "ok" && result.category !== "skip") {
+          this._recordFailureSummary(result);
+        }
+
         // Take measurements for this test run
         {
           const startMeasureTime = performance.now(); // start timer
@@ -1433,6 +1351,13 @@ export class Tester {
           this._results.stats.timers.measure += measureTime;
           if (genStats) {
             genStats.timers.measure += measureTime;
+            if (
+              result.interestingReasons &&
+              result.interestingReasons.length > 0
+            ) {
+              genStats.counters.interestingInputs =
+                (genStats.counters.interestingInputs ?? 0) + 1;
+            }
           }
         }
 
@@ -1467,6 +1392,29 @@ export class Tester {
       }
     }
   } // fn: _run
+
+  /**
+   * Records a failure summary into the bounded recent failures ring buffer.
+   */
+  protected _recordFailureSummary(result: FuzzTestResult): void {
+    if (result.category === "failure" && result.harnessErrors.length > 0) {
+      this._nextHarnessErrorId = FuzzStats.recordFailure(
+        result,
+        this._fuzzerFocus.mode,
+        this._validators,
+        this._recentHarnessErrors,
+        this._nextHarnessErrorId
+      );
+    } else {
+      this._nextFailureId = FuzzStats.recordFailure(
+        result,
+        this._fuzzerFocus.mode,
+        this._validators,
+        this._recentFailures,
+        this._nextFailureId
+      );
+    }
+  } // fn: _recordFailureSummary
 
   /**
    * Returns diagnostic messages from the composite input generator.

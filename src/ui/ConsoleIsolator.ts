@@ -105,6 +105,16 @@ export class ConsoleIsolator {
   } // fn: asCli
 
   /**
+   * Writes raw chunk text directly to process.stdout with CLI privileges.
+   *
+   * @param chunk String or buffer to write to stdout
+   * @returns boolean returned by process.stdout.write
+   */
+  public writeDirect(chunk: string | Uint8Array): boolean {
+    return this.asCli(() => process.stdout.write(chunk));
+  } // fn: writeDirect
+
+  /**
    * Writes arguments directly to the underlying console.log with CLI privileges.
    *
    * @param args Log arguments

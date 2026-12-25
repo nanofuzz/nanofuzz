@@ -519,6 +519,83 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     await runner.onRunEnd();
   });
 
+  it("handles hanging property validator with in-host timeout without restarting process", async () => {
+    const rsPath = path.join(tempDir, "hanging_validator_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `use nanofuzz_runtime::FuzzTestResult;
+
+pub fn add_one(x: i32) -> i32 {
+    x + 1
+}
+
+pub fn hangingValidator(r: &FuzzTestResult) -> &'static str {
+    loop {}
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["add_one"];
+    const validatorDef = program.functionsExported["hangingValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new RustRunner(rsPath, "add_one", env);
+    await runner.onRunStart();
+
+    const initialPid = runner.pid;
+    const res = await runner.run([7], 100, ["hangingValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].value).toBe(8);
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["hangingValidator"]).toEqual({
+        tag: "timeout",
+      });
+    }
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
+
+    await runner.onRunEnd();
+  });
+
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const rsPath = path.join(tempDir, "reps_timeout_test.rs");
+    fs.writeFileSync(
+      rsPath,
+      `pub fn slow_or_fast(hang: bool, a: i32) -> i32 {
+    if hang {
+        loop {}
+    }
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    a + 1
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["slow_or_fast"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new RustRunner(rsPath, "slow_or_fast", env);
+    await runner.onRunStart();
+
+    const initialPid = runner.pid;
+    // 3 repetitions, each sleeps 10ms (~30ms total). With timeout=300ms per rep, none should time out!
+    const res = await runner.run([false, 10], 300, [], undefined, 3);
+    expect(res.results.length).toBe(3);
+    for (const item of res.results) {
+      expect(item.tag).toBe("value");
+      if (item.tag === "value") {
+        expect(item.value).toBe(11);
+      }
+    }
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
+
+    await runner.onRunEnd();
+  });
+
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const rsPath = path.join(tempDir, "timeout_test.rs");
     fs.writeFileSync(
@@ -539,11 +616,14 @@ pub fn doubleValidator(r: &FuzzTestResult) -> &'static str {
     const runner = new RustRunner(rsPath, "loop_or_add", env);
     await runner.onRunStart();
 
+    const initialPid = runner.pid;
     // Call that times out
     const timeoutRes = await runner.run([true, 10], 100);
     expect(timeoutRes.results[0].tag).toBe("timeout");
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
 
-    // Next call spawns a fresh host and succeeds
+    // Next call succeeds on same host
     const okRes = await runner.run([false, 10], 5000);
     expect(okRes.results[0].tag).toBe("value");
     if (okRes.results[0].tag === "value") {

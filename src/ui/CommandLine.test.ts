@@ -11,8 +11,8 @@ import {
   clearCapturedConsoleLogs,
   getCapturedConsoleLogs,
 } from "./ConsoleIsolator";
+import { formatDuration } from "./FuzzTextFormatter";
 import {
-  formatDuration,
   formatRate,
   formatThroughput,
   formatTestCounts,
@@ -150,6 +150,7 @@ describe("cli:", () => {
     expect(helpRes.status).toBe(0);
     expect(helpRes.stdout).toContain("Usage: nanofuzz");
     expect(helpRes.stdout).toContain("--no-progress-bar");
+    expect(helpRes.stdout).toContain("--dashboard");
 
     const versionRes = await runCli(["--version"]);
     expect(versionRes.status).toBe(0);
@@ -1567,6 +1568,24 @@ describe("cli:", () => {
         writable: true,
       });
     }
+  });
+
+  it("--dashboard: displays dashboard output and header", async () => {
+    const targetFile = "src/fuzzer/test_fixtures/Fuzzer.testfixtures.ts";
+    const targetFn = "testCoverageOneFile";
+
+    const res = await runCli([
+      targetFile,
+      targetFn,
+      "--dashboard",
+      "--max-tests",
+      "5",
+      "--seed",
+      "cli_seed_dashboard",
+    ]);
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("Target: " + targetFile + "::" + targetFn);
   });
 
   it("--cig-* flags: composite input generator parameters", async () => {

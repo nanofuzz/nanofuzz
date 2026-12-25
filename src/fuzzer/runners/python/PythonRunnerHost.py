@@ -17,7 +17,7 @@ for _p in sys.path[1:]:
 
 sys.path = ([_script_dir] if _script_dir else []) + _stdlib_paths
 
-from typing import Any, Literal, List, Tuple, Union, TypedDict, NotRequired, Optional, cast
+from typing import Any, Literal, List, Tuple, Union, TypedDict, NotRequired, Optional, cast, Mapping
 import signal
 
 # Ignore SIGINT in child runner host; lifecycle is managed exclusively by parent process
@@ -86,6 +86,7 @@ import ctypes
 import sysconfig
 import inspect
 import asyncio
+import time
 
 
 # autopep8: on
@@ -180,6 +181,7 @@ class RunnerValueResult(TypedDict):
     tag: Literal["value"]
     values: List[Any]
     seq: int
+    runTime: float
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
@@ -195,6 +197,7 @@ class RunnerErrorResult(TypedDict):
     stack: NotRequired[str]
     source: Literal["put", "host"]
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
@@ -207,6 +210,7 @@ class RunnerSkipResult(TypedDict):
     tag: Literal["skip"]
     message: str
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
@@ -218,6 +222,7 @@ class RunnerSkipResult(TypedDict):
 class RunnerTimeoutResult(TypedDict):
     tag: Literal["timeout"]
     seq: int
+    runTime: NotRequired[float]
     # lines executed by this call
     coverageData: NotRequired[dict[str, List[int]]]
     # arcs taken by this call
@@ -226,8 +231,14 @@ class RunnerTimeoutResult(TypedDict):
     validators: NotRequired[dict[str, Any]]
 
 
+class RunnerResultPayload(TypedDict):
+    results: List[dict[str, Any]]
+    seq: int
+    runTime: float
+
+
 RunnerResult = Union[RunnerValueResult,
-                     RunnerErrorResult, RunnerSkipResult, RunnerTimeoutResult]
+                     RunnerErrorResult, RunnerSkipResult, RunnerTimeoutResult, RunnerResultPayload]
 
 
 pid = os.getpid()
@@ -240,7 +251,7 @@ real_stdout = (
 _tracer_running = False
 
 
-class PutTimeoutException(Exception):
+class PutTimeoutException(BaseException):
     """Raised in the main thread when a test execution times out."""
     pass
 
@@ -283,11 +294,13 @@ def run_coroutine_with_timeout(coro: Any, timeout_ms: int) -> Any:
             pass
 
 
-def _raise_async_exception(target_thread_id: int, exception_cls: type) -> None:
-    """Injects an exception asynchronously into a CPython thread."""
+def _raise_async_exception(target_thread_id: int, exception_cls: Optional[type]) -> None:
+    """Injects an exception asynchronously into a CPython thread, or clears it if exception_cls is None."""
+    exc_obj = ctypes.py_object(
+        exception_cls) if exception_cls is not None else None
     ret = ctypes.pythonapi.PyThreadState_SetAsyncExc(
         ctypes.c_ulong(target_thread_id),
-        ctypes.py_object(exception_cls)
+        exc_obj
     )
     if ret > 1:
         # Revert if more than one thread was affected
@@ -308,20 +321,36 @@ def call_with_timeout(fn: Any, args: List[Any], timeout_ms: int) -> Any:
         return res
 
     main_thread_id = threading.get_ident()
+    timer_lock = threading.Lock()
+    timer_fired = False
+
+    def _timeout_handler():
+        nonlocal timer_fired
+        with timer_lock:
+            timer_fired = True
+            _raise_async_exception(main_thread_id, PutTimeoutException)
+
     timer = threading.Timer(
         timeout_ms / 1000.0,
-        _raise_async_exception,
-        args=(main_thread_id, PutTimeoutException)
+        _timeout_handler
     )
     timer.start()
     try:
         res = fn(*args)
         if inspect.iscoroutine(res):
-            timer.cancel()
+            with timer_lock:
+                timer.cancel()
             return run_coroutine_with_timeout(res, timeout_ms)
+        with timer_lock:
+            if timer_fired:
+                raise PutTimeoutException("Execution timed out")
+            timer.cancel()
         return res
     finally:
-        timer.cancel()
+        with timer_lock:
+            timer.cancel()
+            if timer_fired:
+                _raise_async_exception(main_thread_id, None)
 
 
 def is_module_of_package(filename: str, modulename: str) -> bool:
@@ -684,14 +713,16 @@ def program_files(
         raise ValueError(
             f"Invalid coverage_scope '{coverage_scope}'. Allowed values: {VALID_COVERAGE_SCOPES}"
         )
-    root = os.path.realpath(source_root) if source_root else os.path.dirname(filename)
+    root = os.path.realpath(
+        source_root) if source_root else os.path.dirname(filename)
 
     # Explicit file whitelist override (e.g. CLI or benchmark harness targeting a specific PUT file)
     include_env = os.environ.get("NANOFUZZ_COVERAGE_INCLUDE_FILES")
     if include_env:
         raw_includes = json.loads(include_env)
         target_files = [
-            os.path.realpath(f) if os.path.isabs(f) else os.path.realpath(os.path.join(root, f))
+            os.path.realpath(f) if os.path.isabs(
+                f) else os.path.realpath(os.path.join(root, f))
             for f in raw_includes
         ]
         existing_targets = [f for f in target_files if os.path.exists(f)]
@@ -969,6 +1000,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         error = e
         error_name = "ArgumentError"
 
+    start_host_exec = time.perf_counter()
     repetitions = int(input.get("repetitions", 1))
     results = []
 
@@ -987,8 +1019,10 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 try:
                     with redirect_stdout(io.StringIO()) as f:
                         with isolate_put_environment():
-                            single_val = call_with_timeout(fn, args, timeout_ms)
-                            r_val = sanitize_output(single_val) if single_val is not None else None
+                            single_val = call_with_timeout(
+                                fn, args, timeout_ms)
+                            r_val = sanitize_output(
+                                single_val) if single_val is not None else None
                 except PutTimeoutException:
                     r_timeout = True
                 except Exception as e:
@@ -1001,7 +1035,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
             if r_timeout:
                 results.append({"tag": "timeout", "validators": {}})
             elif r_skip is not None:
-                results.append({"tag": "skip", "message": str(r_skip), "validators": {}})
+                results.append(
+                    {"tag": "skip", "message": str(r_skip), "validators": {}})
             elif r_error is not None:
                 results.append({
                     "tag": "error",
@@ -1012,7 +1047,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                     "validators": {},
                 })
             else:
-                results.append({"tag": "value", "value": r_val, "validators": {}})
+                results.append(
+                    {"tag": "value", "value": r_val, "validators": {}})
     else:
         if error is None:
             try:
@@ -1023,7 +1059,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                                 fn.hypothesis.inner_test, args, timeout_ms)
                             value = sanitize_output(single_val)
                         else:
-                            single_val = call_with_timeout(fn, args, timeout_ms)
+                            single_val = call_with_timeout(
+                                fn, args, timeout_ms)
                             value = sanitize_output(single_val)
             except PutTimeoutException:
                 is_timeout = True
@@ -1091,12 +1128,19 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 validator_results[v_name] = {
                     "tag": "skip", "message": str(v_skip)}
             elif v_error is not None:
-                validator_results[v_name] = {
-                    "tag": "error",
-                    "name": v_error.__class__.__name__,
-                    "message": str(v_error),
-                    "stack": "".join(traceback.format_exception(v_error)),
-                }
+                if v_error.__class__.__name__ == "AssertionError":
+                    msg = str(v_error) if str(v_error) else "assertion failed"
+                    validator_results[v_name] = {
+                        "tag": "value",
+                        "value": ["fail", msg],
+                    }
+                else:
+                    validator_results[v_name] = {
+                        "tag": "error",
+                        "name": v_error.__class__.__name__,
+                        "message": str(v_error),
+                        "stack": "".join(traceback.format_exception(v_error)),
+                    }
             else:
                 validator_results[v_name] = {
                     "tag": "value",
@@ -1129,6 +1173,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                             [src, dest] for src, dest in arcs)
 
     val_dict = validator_results if validator_results else {}
+    run_time = (time.perf_counter() - start_host_exec) * 1000.0
 
     if repetitions == 1:
         if is_timeout:
@@ -1173,6 +1218,7 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
     return {
         "results": results,
         "seq": input["seq"],
+        "runTime": run_time,
     }
 
 
@@ -1182,7 +1228,7 @@ def put_result(result: RunnerResult) -> None:
     logging.debug(f"[{pid}]  - Result returned")
 
 
-def send_msg(data: Union[dict[str, Any], str]) -> None:
+def send_msg(data: Union[Mapping[str, Any], str, RunnerResult]) -> None:
     try:
         msg = cast(bytes, msgpack.packb(
             data, default=default_serializer, use_bin_type=True))
@@ -1279,6 +1325,7 @@ if __name__ == "__main__":
         if sys.path[0] != source_root:
             sys.path.insert(0, source_root)
 
+        init_cov: Optional[coverage.Coverage] = None
         if is_respawn:
             # Respawn: do NOT run init_cov tracer, and skip static_coverage_all AST analysis
             logging.debug(
@@ -1328,8 +1375,10 @@ if __name__ == "__main__":
             initialCoverage = {}
             for file in pgm_files:
                 info = dict(covInfo[file])
-                lines = coverage_lines(init_cov, file)
-                arcs = coverage_arcs(init_cov, file)
+                lines = coverage_lines(
+                    init_cov, file) if init_cov is not None else []
+                arcs = coverage_arcs(
+                    init_cov, file) if init_cov is not None else []
                 if lines:
                     info["lines"] = lines
                 if arcs:
@@ -1396,5 +1445,14 @@ if __name__ == "__main__":
     # Start the run loop
     while True:
         logging.debug(f"[{pid}] Top of main loop")
-        put_result(run_put(get_inputs(), filename, fnname, fn,
-                   cov, covInfo, pgm_files))  # Call the put
+        try:
+            put_result(run_put(get_inputs(), filename, fnname, fn,
+                       cov, covInfo, pgm_files))  # Call the put
+        except PutTimeoutException:
+            logging.debug(
+                f"[{pid}] Caught late PutTimeoutException in main loop")
+            err_item = {
+                "tag": "timeout",
+                "validators": {},
+            }
+            send_msg({"results": [err_item], "seq": -1, "runTime": 0})
