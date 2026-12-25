@@ -15,6 +15,7 @@ import { PutTimeoutName } from "../AbstractHost";
 import { RustHost } from "./RustHost";
 import { buildRustHarness } from "./RustHarness";
 import { getSanitizerAdapter } from "./sanitizers/Registry";
+import { RustCompiler } from "../../compilers/rust/RustCompiler";
 
 /**
  * Test runner for compiled Rust targets.
@@ -24,6 +25,7 @@ export class RustRunner extends AbstractRunner {
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
+  protected _runtimeCratePath: string;
   protected _host: RustHost | undefined = undefined;
   protected _sanitizerName: string = "none";
   protected _harnessBinary: string | undefined = undefined;
@@ -41,13 +43,15 @@ export class RustRunner extends AbstractRunner {
     filename: string,
     fn: string,
     env?: FuzzEnv,
-    overrides: RunnerOverrides = {}
+    overrides: RunnerOverrides = {},
+    runtimeCratePath: string = RustCompiler.getRuntimeCratePath()
   ) {
     super(fn);
     this._filename = filename;
     this._fn = fn;
     this._env = env;
     this._overrides = overrides;
+    this._runtimeCratePath = runtimeCratePath;
   } // constructor
 
   /**
@@ -65,6 +69,7 @@ export class RustRunner extends AbstractRunner {
       buildRustHarness(
         this._filename,
         this._fn,
+        this._runtimeCratePath,
         this._env,
         undefined,
         this._sanitizerName
@@ -220,6 +225,7 @@ export class RustRunner extends AbstractRunner {
         buildRustHarness(
           this._filename,
           this._fn,
+          this._runtimeCratePath,
           this._env,
           undefined,
           this._sanitizerName

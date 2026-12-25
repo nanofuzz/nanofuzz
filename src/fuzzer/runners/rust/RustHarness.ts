@@ -25,6 +25,7 @@ import { getSanitizerAdapter } from "./sanitizers/Registry";
  *
  * @param targetFile Source file containing the target function
  * @param fnName Name of the function to test
+ * @param runtimeCratePath Packaged nanofuzz-runtime crate directory
  * @param env FuzzEnv containing function definitions and validators
  * @param tmpDir Base temporary directory for compilation outputs
  * @param sanitizer Optional sanitizer to enable (e.g. "borrow")
@@ -33,6 +34,7 @@ import { getSanitizerAdapter } from "./sanitizers/Registry";
 export function buildRustHarness(
   targetFile: string,
   fnName: string,
+  runtimeCratePath: string,
   env?: FuzzEnv,
   tmpDir?: string,
   sanitizer?: string
@@ -384,14 +386,6 @@ export function buildRustHarness(
       // ignore chmod errors
     }
     fs.writeFileSync(vf.destFile, vf.instrumentedSrc, "utf8");
-  }
-
-  // Locate the nanofuzz-runtime crate
-  const runtimeCratePath = findRuntimeCrate();
-  if (!runtimeCratePath) {
-    throw new Error(
-      "Could not find nanofuzz-runtime crate in project or extension build directory"
-    );
   }
 
   // Check for ancestor Cargo.toml to extract user dependencies
@@ -1330,36 +1324,6 @@ function getDeserializationInfo(typeAnnot: string): {
   }
   return { deserType: trimmed, callPrefix: "" };
 } // fn: getDeserializationInfo
-
-/**
- * Finds the local path to the nanofuzz-runtime crate.
- */
-function findRuntimeCrate(): string | undefined {
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [];
-
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(path.join(rootDir, "build", "runtime", "rust"));
-    candidates.push(
-      path.join(rootDir, "build", "extension", "nanofuzz-runtime")
-    );
-    candidates.push(path.join(rootDir, "packages", "runtime", "rust"));
-  }
-
-  candidates.push(path.resolve("./build/runtime/rust"));
-  candidates.push(path.resolve("./build/extension/nanofuzz-runtime"));
-  candidates.push(path.resolve("./packages/runtime/rust"));
-
-  for (const c of candidates) {
-    if (fs.existsSync(path.join(c, "Cargo.toml"))) {
-      return c;
-    }
-  }
-
-  return undefined;
-} // fn: findRuntimeCrate
 
 /**
  * Parses [workspace.dependencies] from a workspace Cargo.toml.
