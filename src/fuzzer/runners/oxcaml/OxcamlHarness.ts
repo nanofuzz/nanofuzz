@@ -1993,30 +1993,13 @@ function extractDuneLibraries(dunePath: string): string[] {
 function findRuntimePackage(): string | undefined {
   const currModuleDir = path.dirname(path.resolve(module.filename));
   const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [
-    path.join(__dirname, "nanofuzz_runtime_oxcaml"),
-    path.resolve(currModuleDir, "nanofuzz_runtime_oxcaml"),
-  ];
+  const runtimePackageDir = projectRoot
+    ? path.join(path.dirname(projectRoot), "build", "runtime", "oxcaml")
+    : path.resolve("./build/runtime/oxcaml");
 
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(
-      path.join(rootDir, "packages", "runtime", "oxcaml"),
-      path.join(rootDir, "build", "extension", "nanofuzz_runtime_oxcaml")
-    );
-  }
-
-  candidates.push(
-    path.resolve("./packages/runtime/oxcaml"),
-    path.resolve("./build/extension/nanofuzz_runtime_oxcaml")
-  );
-
-  for (const c of candidates) {
-    if (fs.existsSync(path.join(c, "dune-project"))) {
-      return c;
-    }
-  }
-  return undefined;
+  return fs.existsSync(path.join(runtimePackageDir, "dune-project"))
+    ? runtimePackageDir
+    : undefined;
 } // fn: findRuntimePackage
 
 /**

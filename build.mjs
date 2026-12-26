@@ -116,12 +116,10 @@ if (fs.existsSync(rustRuntimeDir)) {
   console.log("copied runtime (rust)");
 }
 
-// Build and copy OCaml runtime library (nanofuzz_runtime)
+// Copy OCaml runtime library sources (nanofuzz_runtime)
 const oxRuntimeDir = path.resolve("./packages/runtime/oxcaml");
 if (fs.existsSync(oxRuntimeDir)) {
-  const destOxRuntime = path.resolve(
-    "./build/extension/nanofuzz_runtime_oxcaml"
-  );
+  const destOxRuntime = path.resolve("./build/runtime/oxcaml");
   fs.mkdirSync(destOxRuntime, { recursive: true });
   fs.cpSync(oxRuntimeDir, destOxRuntime, {
     recursive: true,

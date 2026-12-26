@@ -224,7 +224,7 @@ describe("fuzzer/adapters/dune/DuneTestAdapter:", () => {
       throw new Error("Dune executable not found in environment");
     }
 
-    const runtimePath = path.resolve("./packages/runtime/oxcaml");
+    const runtimePath = path.resolve("./build/runtime/oxcaml");
     fs.cpSync(runtimePath, path.join(tempDir, "nanofuzz_runtime"), {
       recursive: true,
       filter: (s) => !s.includes("_build"),
