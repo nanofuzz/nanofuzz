@@ -252,7 +252,7 @@ if (fs.existsSync(javaRuntimeDir)) {
 // Copy Go runtime package
 const goRuntimeDir = path.resolve("./packages/runtime/go");
 if (fs.existsSync(goRuntimeDir)) {
-  const destGoRuntime = path.resolve("./build/extension/nanofuzz-runtime-go");
+  const destGoRuntime = path.resolve("./build/runtime/go");
   fs.mkdirSync(destGoRuntime, { recursive: true });
   fs.cpSync(goRuntimeDir, destGoRuntime, {
     recursive: true,

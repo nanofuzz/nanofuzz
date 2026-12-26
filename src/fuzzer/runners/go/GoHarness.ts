@@ -4,7 +4,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
 import { CoverageHitsMap } from "../Types";
-import { GoCompiler } from "../../compilers/go/GoCompiler";
+import { GoCompiler, resolveGoRuntimeDir } from "../../compilers/go/GoCompiler";
 import { GoCompilerError } from "../../compilers/go/Types";
 import { GoProgram } from "../../analysis/go/GoProgram";
 import { FuzzEnv } from "../../Types";
@@ -401,41 +401,6 @@ ${userModDeps}
 
   fs.writeFileSync(path.join(harnessDir, "go.mod"), modContent, "utf8");
 } // fn: setupHarnessGoMod
-
-/**
- * Resolves the filesystem directory containing the nanofuzz Go runtime module.
- *
- * @returns Absolute directory path to packages/runtime/go
- */
-function resolveGoRuntimeDir(): string {
-  const built = path.resolve("./build/extension/nanofuzz-runtime-go");
-  if (fs.existsSync(built) && fs.existsSync(path.join(built, "go.mod"))) {
-    return built;
-  }
-  const source = path.resolve("./packages/runtime/go");
-  if (fs.existsSync(source) && fs.existsSync(path.join(source, "go.mod"))) {
-    return source;
-  }
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const root = findInAncestor(currModuleDir, "package.json");
-  if (root) {
-    const candidate = path.join(
-      path.dirname(root),
-      "packages",
-      "runtime",
-      "go"
-    );
-    if (fs.existsSync(candidate)) return candidate;
-    const builtCand = path.join(
-      path.dirname(root),
-      "build",
-      "extension",
-      "nanofuzz-runtime-go"
-    );
-    if (fs.existsSync(builtCand)) return builtCand;
-  }
-  return path.resolve("./packages/runtime/go");
-} // fn: resolveGoRuntimeDir
 
 /**
  * Loads the Go harness daemon template source file from disk.
