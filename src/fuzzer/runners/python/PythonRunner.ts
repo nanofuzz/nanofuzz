@@ -242,8 +242,7 @@ export class PythonRunner extends AbstractRunner {
     const projectRoot = findInAncestor(currModuleDir, "package.json");
     if (projectRoot) {
       const extDir = path.dirname(projectRoot);
-      pyPaths.push(path.join(extDir, "build", "extension"));
-      pyPaths.push(path.join(extDir, "packages", "runtime", "python", "src"));
+      pyPaths.push(path.join(extDir, "build", "runtime", "python"));
     }
 
     if (pythonEnv.env.PYTHONPATH) {

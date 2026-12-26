@@ -238,6 +238,30 @@ def process_bytes(data: bytes) -> bytes:
     raise ImportError(f"{__file__} shadowed the standard library's '{__name__}'")
 `;
 
+    it("imports the bundled runtime from build/runtime/python", async () => {
+      const packageJson = findInAncestor(__dirname, "package.json");
+      expect(packageJson).toBeDefined();
+      const expectedRuntime = path.join(
+        path.dirname(packageJson!),
+        "build",
+        "runtime",
+        "python",
+        "nanofuzz_runtime",
+        "__init__.py"
+      );
+      const result = await runInProject(
+        {
+          "target.py": `import nanofuzz_runtime
+
+def runtime_path() -> str:
+    return nanofuzz_runtime.__file__
+`,
+        },
+        { file: "target.py", fn: "runtime_path", args: [] }
+      );
+      expectValue(result, expectedRuntime);
+    });
+
     it("runs programs whose package has a logging.py", async () => {
       // The runner host itself imports the standard library's `logging`, so it
       // would fail to start if it imported `mypkg/logging.py` instead

@@ -78,7 +78,7 @@ const pyRuntimeSrc = path.resolve(
   "./packages/runtime/python/src/nanofuzz_runtime"
 );
 if (fs.existsSync(pyRuntimeSrc)) {
-  const destPyRuntime = path.resolve("./build/extension/nanofuzz_runtime");
+  const destPyRuntime = path.resolve("./build/runtime/python/nanofuzz_runtime");
   fs.mkdirSync(destPyRuntime, { recursive: true });
   fs.cpSync(pyRuntimeSrc, destPyRuntime, { recursive: true });
   console.log("copied runtime (python)");
