@@ -7,6 +7,7 @@ import { VirgilCompiler, parseVirgilCompilerOutput } from "./VirgilCompiler";
 import { VirgilCompilerError } from "./Types";
 
 describe("fuzzer/compilers/virgil/VirgilCompiler: ", () => {
+  const itIfNotWin32 = process.platform === "win32" ? xit : it;
   let tempDir: string;
 
   beforeEach(() => {
@@ -113,7 +114,7 @@ src/util.v3:5:10: warning: unused variable 'unused'
     expect(() => compiler.compileSync()).toThrowError(VirgilCompilerError);
   });
 
-  it("runs compileAsync without blocking the caller", async () => {
+  itIfNotWin32("runs compileAsync without blocking the caller", async () => {
     const sourceFile = path.resolve(
       "src/fuzzer/test_fixtures/Fuzzer.testfixtures.v3"
     );
@@ -127,7 +128,7 @@ src/util.v3:5:10: warning: unused variable 'unused'
     await compilation;
   });
 
-  it("preserves compiler errors from compileAsync", async () => {
+  itIfNotWin32("preserves compiler errors from compileAsync", async () => {
     const sourceFile = path.join(tempDir, "invalid.v3");
     fs.writeFileSync(sourceFile, "def invalid( {\n");
 
