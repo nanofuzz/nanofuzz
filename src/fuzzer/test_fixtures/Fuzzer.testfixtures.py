@@ -1,11 +1,8 @@
-from typing import Any, Callable, Literal, List, TypedDict, Union, Tuple
+from typing import Callable, Literal, List, TypedDict, Union, Tuple
+from nanofuzz_runtime import FuzzTestResult
 
 
 type a = str
-
-
-FuzzTestResult = TypedDict('FuzzTestResult', {
-                           'in': List[Any], 'out': Any, 'exception': bool, 'timeout': bool})
 
 
 def greeting(name: a) -> a:
