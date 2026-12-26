@@ -197,9 +197,7 @@ if (fs.existsSync(javaRuntimeDir)) {
     );
   }
 
-  const destJavaRuntime = path.resolve(
-    "./build/extension/nanofuzz-runtime-java"
-  );
+  const destJavaRuntime = path.resolve("./build/runtime/java");
   fs.mkdirSync(destJavaRuntime, { recursive: true });
   fs.cpSync(javaRuntimeDir, destJavaRuntime, {
     recursive: true,
