@@ -9,6 +9,7 @@ import { findInAncestor } from "../../Util";
 import * as Config from "../../../Config";
 import { CompilerStaleness } from "../Types";
 import { OxcamlCompilerError, OxcamlCompilerErrorDetails } from "./Types";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 /**
  * An OCaml / OxCaml compiler wrapper for Dune and ocamlopt.
@@ -353,15 +354,14 @@ export class OxcamlCompiler {
    * @param fqModulePath Absolute path to source file to compile
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new OxcamlCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new OxcamlCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**

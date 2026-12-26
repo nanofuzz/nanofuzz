@@ -73,6 +73,25 @@ pkg/a.go:15:10: cannot use "foo" (type string) as type int in assignment
     expect(err.details.diagnostics?.[1].span?.line).toBe(15);
   });
 
+  it("compiles a valid Go file asynchronously", async () => {
+    const goFile = path.join(tempDir, "async.go");
+    fs.writeFileSync(goFile, "package main\nfunc main() {}\n");
+
+    await expectAsync(GoCompiler.compileAsync(goFile)).toBeResolved();
+  });
+
+  it("preserves GoCompilerError from asynchronous compilation", async () => {
+    const brokenFile = path.join(tempDir, "async_broken.go");
+    fs.writeFileSync(
+      brokenFile,
+      'package main\nfunc broken() int { return "not an int" }\n'
+    );
+
+    await expectAsync(
+      GoCompiler.compileAsync(brokenFile)
+    ).toBeRejectedWithError(GoCompilerError);
+  });
+
   it("integrates with CompilerFactory", () => {
     const goFile = path.join(tempDir, "main.go");
     fs.writeFileSync(goFile, "package main\nfunc main() {}\n");

@@ -33,6 +33,7 @@ export class Instrumenter {
     }
     return displayPath;
   } // fn: normalizeDisplayPath()
+
   /**
    * Computes a unique deterministic hash for a given set of active measures.
    */

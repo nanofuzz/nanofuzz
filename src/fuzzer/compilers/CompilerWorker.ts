@@ -12,10 +12,10 @@ import type {
   CompilerMessageFromWorker,
 } from "./Types";
 import * as CompilerFactory from "./CompilerFactory";
-import { Instrumenter } from "./Instrumenter";
-import { MeasureFactory } from "../measures/MeasureFactory";
+import * as InstrumenterFactory from "./InstrumenterFactory";
 import { isError } from "../Util";
 import { CompilerError } from "./Types";
+import { FuzzStatusUpdater } from "../Types";
 
 console.debug("CompilerWorker started");
 
@@ -30,31 +30,16 @@ function processMessage(message: CompilerMessageToWorker): void {
         if (!compiler) {
           throw new Error(`No compiler found for module: ${message.module}`);
         }
-        const mod = compiler.compileSync((msg) => {
-          if (msg.type === "compiling") {
-            console.log(` - Compile...: ${msg.file}`);
+        const updateFn: FuzzStatusUpdater = (status) => {
+          if (status.type === "compiling") {
+            console.log(` - Compile...: ${status.file}`);
+          } else if (status.type === "instrumenting") {
+            console.log(` - Instrument: ${status.file}`);
           }
-        });
-
-        const allMeasures = MeasureFactory("typescript");
-        const measures =
-          message.measures && message.measures.length > 0
-            ? allMeasures.filter((m) => message.measures!.includes(m.name))
-            : allMeasures;
-
-        if (measures.length > 0) {
-          Instrumenter.prepareInstrumentedTree(
-            mod,
-            compiler.getCompiledDependencies(),
-            measures,
-            compiler.options.tmpDir,
-            (msg) => {
-              if (msg.type === "instrumenting") {
-                console.log(` - Instrument: ${msg.file}`);
-              }
-            }
-          );
-        }
+        };
+        const compiledModule = compiler.compileSync(updateFn);
+        const instrument = InstrumenterFactory.fromCompiler(compiler);
+        instrument?.(compiledModule, updateFn);
 
         const reply: CompilerMessageFromWorker = {
           command: "prepare.result",
@@ -62,29 +47,16 @@ function processMessage(message: CompilerMessageToWorker): void {
           id: message.id,
         };
         parentPort?.postMessage(reply);
-      } catch (e: unknown) {
-        let reply: CompilerMessageFromWorker = {
+      } catch (error: unknown) {
+        const reply: CompilerMessageFromWorker = {
           command: "prepare.result",
           success: false,
           id: message.id,
+          errorName: isError(error) ? error.name : "Error",
+          errorMessage: isError(error) ? error.message : String(error),
+          ...(isError(error) && error.stack ? { errorStack: error.stack } : {}),
+          ...(error instanceof CompilerError ? { details: error.details } : {}),
         };
-        if (isError(e)) {
-          if (e instanceof CompilerError) {
-            reply = {
-              ...reply,
-              ...e.details,
-              output: [e.message, ...(e.details.output ?? [])],
-            };
-          } else {
-            reply.output = [
-              `${e.name} during background preparation:`,
-              e.message,
-              e.stack ?? `<no stack>`,
-            ];
-          }
-        } else {
-          reply.output = [`Unknown error during preparation`];
-        }
         parentPort?.postMessage(reply);
       }
       break;

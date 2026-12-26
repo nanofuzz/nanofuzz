@@ -1,5 +1,5 @@
 import * as ProgramFactory from "../analysis/ProgramFactory";
-import { TypescriptCompiler } from "./TypescriptCompiler";
+import { TypescriptCompiler } from "./typescript/TypescriptCompiler";
 import { RustCompiler } from "./rust/RustCompiler";
 import { OxcamlCompiler } from "./oxcaml/OxcamlCompiler";
 import { JavaCompiler } from "./java/JavaCompiler";
