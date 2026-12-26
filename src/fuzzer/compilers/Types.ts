@@ -38,7 +38,6 @@ export type CompilerMessageToWorker =
       command: "prepare";
       id: number;
       module: string;
-      measures?: string[];
     }
   | {
       command: "exit";
@@ -47,7 +46,18 @@ export type CompilerMessageToWorker =
 /**
  * Messages from the worker to the Compiler
  */
-export type CompilerMessageFromWorker = {
-  command: "prepare.result";
-  id: number;
-} & ({ success: true } | ({ success: false } & Partial<CompilerErrorDetails>));
+export type CompilerMessageFromWorker =
+  | {
+      command: "prepare.result";
+      id: number;
+      success: true;
+    }
+  | {
+      command: "prepare.result";
+      id: number;
+      success: false;
+      errorName: string;
+      errorMessage: string;
+      errorStack?: string;
+      details?: CompilerErrorDetails;
+    };

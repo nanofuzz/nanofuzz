@@ -112,4 +112,27 @@ src/util.v3:5:10: warning: unused variable 'unused'
 
     expect(() => compiler.compileSync()).toThrowError(VirgilCompilerError);
   });
+
+  it("runs compileAsync without blocking the caller", async () => {
+    const sourceFile = path.resolve(
+      "src/fuzzer/test_fixtures/Fuzzer.testfixtures.v3"
+    );
+    let compilationFinished = false;
+    const compilation = VirgilCompiler.compileAsync(sourceFile).then(() => {
+      compilationFinished = true;
+    });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(compilationFinished).toBeFalse();
+    await compilation;
+  });
+
+  it("preserves compiler errors from compileAsync", async () => {
+    const sourceFile = path.join(tempDir, "invalid.v3");
+    fs.writeFileSync(sourceFile, "def invalid( {\n");
+
+    await expectAsync(
+      VirgilCompiler.compileAsync(sourceFile)
+    ).toBeRejectedWithError(VirgilCompilerError);
+  });
 });

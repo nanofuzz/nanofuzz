@@ -73,6 +73,12 @@ describe("fuzzer/compilers/rust/RustCompiler: ", () => {
     expect(staleCheck).toBeFalse();
   });
 
+  it("compiles a valid Cargo project asynchronously", async () => {
+    const runtimeLib = path.resolve("./packages/runtime/rust/src/lib.rs");
+
+    await expectAsync(RustCompiler.compileAsync(runtimeLib)).toBeResolved();
+  });
+
   it("links the runtime into a Cargo project with spaced paths", () => {
     const projDir = path.join(tempDir, "cargo project nanofuzz runtime");
     const srcDir = path.join(projDir, "src");
@@ -200,6 +206,18 @@ pub fn answer(n: i32) -> i32 {
       expect(firstDiag.span).toBeDefined();
       expect(firstDiag.span?.lineStart).toBe(2);
     }
+  });
+
+  it("preserves RustCompilerError from asynchronous compilation", async () => {
+    const brokenFile = path.join(tempDir, "async_broken.rs");
+    fs.writeFileSync(
+      brokenFile,
+      'pub fn broken() -> i32 { let value: i32 = "not an int"; value }'
+    );
+
+    await expectAsync(
+      RustCompiler.compileAsync(brokenFile)
+    ).toBeRejectedWithError(RustCompilerError);
   });
 
   it("integrates with CompilerFactory", () => {

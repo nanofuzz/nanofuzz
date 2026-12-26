@@ -14,6 +14,7 @@ import {
   RustCompilerDiagnosticSpan,
 } from "./Types";
 import { RustProgram } from "../../analysis/rust/RustProgram";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 /**
  * A Rust compiler wrapper for cargo and rustc.
@@ -395,15 +396,14 @@ export class RustCompiler {
    * Compiles the Rust file asynchronously.
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new RustCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new RustCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**

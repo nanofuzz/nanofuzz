@@ -1,9 +1,9 @@
 import path from "node:path";
 import fs from "node:fs";
 import { TypescriptCompiler } from "./TypescriptCompiler";
-import { Instrumenter } from "./Instrumenter";
-import { MeasureFactory } from "../measures/MeasureFactory";
-import { initParser } from "../FuzzerTestHelper";
+import { Instrumenter } from "../Instrumenter";
+import { MeasureFactory } from "../../measures/MeasureFactory";
+import { initParser } from "../../FuzzerTestHelper";
 
 describe("CompilerWorker", () => {
   beforeAll(async () => {

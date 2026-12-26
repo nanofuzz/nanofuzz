@@ -77,6 +77,14 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
     expect(staleCheck).toBeFalse();
   });
 
+  it("compiles a valid Dune project asynchronously", async () => {
+    const runtimeLib = path.resolve(
+      "./build/runtime/oxcaml/src/nanofuzz_runtime.ml"
+    );
+
+    await expectAsync(OxcamlCompiler.compileAsync(runtimeLib)).toBeResolved();
+  });
+
   it("detects source file changes and reports staleness", () => {
     const standaloneMl = path.join(tempDir, "sample.ml");
     fs.writeFileSync(standaloneMl, "let add (a : int) (b : int) : int = a + b");
@@ -105,6 +113,15 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
     expect(() => {
       compiler.compileSync();
     }).toThrowError(OxcamlCompilerError);
+  });
+
+  it("preserves OxcamlCompilerError from asynchronous compilation", async () => {
+    const brokenMl = path.join(tempDir, "async_broken.ml");
+    fs.writeFileSync(brokenMl, "let x = ;;;; syntax error +++ ???");
+
+    await expectAsync(
+      OxcamlCompiler.compileAsync(brokenMl)
+    ).toBeRejectedWithError(OxcamlCompilerError);
   });
 
   it("integrates with CompilerFactory", () => {
