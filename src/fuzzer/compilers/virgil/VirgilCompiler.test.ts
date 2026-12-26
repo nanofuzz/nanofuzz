@@ -36,6 +36,17 @@ describe("fuzzer/compilers/virgil/VirgilCompiler: ", () => {
     expect(compiler instanceof VirgilCompiler).toBeTrue();
   });
 
+  it("resolves the bundled runtime from build/runtime/virgil", () => {
+    const runtimePath = path.resolve(
+      "./build/runtime/virgil/nanofuzz_runtime.v3"
+    );
+
+    expect(fs.existsSync(runtimePath)).toBeTrue();
+    expect(VirgilCompiler.resolveVirgilRuntime()).toBe(
+      fs.realpathSync(runtimePath)
+    );
+  });
+
   it("parses Virgil compiler diagnostics with file, line, column, and message", () => {
     const rawStderr = `
 src/math.v3:14:8: type error: cannot assign int to string

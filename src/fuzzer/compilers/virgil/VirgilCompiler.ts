@@ -344,7 +344,7 @@ export class VirgilCompiler {
   } // fn: resolveVirgilLibFile
 
   /**
-   * Resolves the nanofuzz_runtime.v3 source file from built extension or development source paths.
+   * Resolves nanofuzz_runtime.v3 from the bundled runtime directory.
    *
    * @returns Path to the nanofuzz_runtime.v3 file, or undefined if not found
    */
@@ -352,33 +352,17 @@ export class VirgilCompiler {
     const currModuleDir = path.dirname(
       path.resolve(module.filename ?? __dirname)
     );
-    const candidates = [
-      path.join(__dirname, "nanofuzz_runtime", "nanofuzz_runtime.v3"),
-      path.join(currModuleDir, "nanofuzz_runtime", "nanofuzz_runtime.v3"),
-    ];
-
     const pkgRoot = findInAncestor(currModuleDir, "package.json");
-    if (pkgRoot) {
-      const rootDir = path.dirname(pkgRoot);
-      candidates.push(
-        path.join(
-          rootDir,
-          "build",
-          "extension",
-          "nanofuzz_runtime",
-          "nanofuzz_runtime.v3"
-        )
-      );
-    }
+    if (!pkgRoot) return undefined;
 
-    candidates.push(
-      path.resolve("./build/extension/nanofuzz_runtime/nanofuzz_runtime.v3")
+    const runtimePath = path.join(
+      path.dirname(pkgRoot),
+      "build",
+      "runtime",
+      "virgil",
+      "nanofuzz_runtime.v3"
     );
-
-    for (const c of candidates) {
-      if (fs.existsSync(c)) return path.resolve(c);
-    }
-    return undefined;
+    return fs.existsSync(runtimePath) ? path.resolve(runtimePath) : undefined;
   } // fn: resolveVirgilRuntime
 
   /**

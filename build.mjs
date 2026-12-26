@@ -224,7 +224,7 @@ if (fs.existsSync(goRuntimeDir)) {
 // Copy Virgil runtime package (nanofuzz_runtime)
 const virgilRuntimeDir = path.resolve("./packages/runtime/virgil");
 if (fs.existsSync(virgilRuntimeDir)) {
-  const destVirgilRuntime = path.resolve("./build/extension/nanofuzz_runtime");
+  const destVirgilRuntime = path.resolve("./build/runtime/virgil");
   fs.mkdirSync(destVirgilRuntime, { recursive: true });
   fs.cpSync(virgilRuntimeDir, destVirgilRuntime, { recursive: true });
   console.log("copied runtime (virgil)");

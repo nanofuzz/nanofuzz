@@ -207,7 +207,7 @@ export function buildVirgilHarness(
   const runtimeV3Src = resolveVirgilRuntime();
   if (!runtimeV3Src) {
     throw new Error(
-      `Cannot find nanofuzz_runtime.v3: expected under build/extension/nanofuzz_runtime`
+      `Cannot find nanofuzz_runtime.v3: expected at build/runtime/virgil/nanofuzz_runtime.v3`
     );
   }
   const runtimeDest = path.join(harnessDir, "nanofuzz_runtime.v3");
