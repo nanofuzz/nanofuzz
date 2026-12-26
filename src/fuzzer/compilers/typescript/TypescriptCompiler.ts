@@ -12,36 +12,18 @@
  */
 import vm from "node:vm";
 import fs from "node:fs";
-import { Worker } from "worker_threads";
 import path from "node:path";
 import os from "node:os";
-import * as JSONN from "../../Jsonn";
-import { FuzzStatusUpdater, VmGlobals } from "../Types";
-import { findInAncestor } from "../Util";
-import {
-  CompilerStaleness,
-  CompilerMessageToWorker,
-  CompilerMessageFromWorker,
-} from "./Types";
-import { TypescriptCompilerError } from "./typescript/Types";
+import * as JSONN from "../../../Jsonn";
+import { FuzzStatusUpdater, VmGlobals } from "../../Types";
+import { findInAncestor } from "../../Util";
+import { CompilerStaleness } from "../Types";
+import { TypescriptCompilerError } from "./Types";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 // Global list of compilations by entrypoint module
 const _compilationsByModule: {
   [k: string]: string[];
-} = {};
-
-// Background worker
-let compilerWorker: Worker | undefined = undefined;
-let compileId = 0;
-
-// Pending Worker Tasks
-type TscFinishedCallback<T> = (value: T | PromiseLike<T>) => void;
-type TscRejectCallback = (reason?: unknown) => void;
-const _pendingCompilations: {
-  [k: number]: {
-    resolve: TscFinishedCallback<void>;
-    reject: TscRejectCallback;
-  };
 } = {};
 
 /**
@@ -70,6 +52,7 @@ export class TypescriptCompiler {
 
   /**
    * Gets the current compiler options
+   *
    * @returns current set of compiler options
    */
   get options(): CompilerOptions {
@@ -80,68 +63,14 @@ export class TypescriptCompiler {
    * Compile a Typescript file in the background
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    // If there's no compiler worker, create one
-    if (!compilerWorker) {
-      // Start compiler worker
-      const currModuleDir = path.dirname(path.resolve(module.filename));
-      const packageJsonPath = findInAncestor(currModuleDir, "package.json");
-      const projectRoot = packageJsonPath
-        ? path.dirname(packageJsonPath)
-        : path.resolve(currModuleDir, "..", "..");
-      const workerPath = path.resolve(
-        path.join(projectRoot, "build", "workers", "CompilerWorker.js")
-      );
-      compilerWorker = new Worker(workerPath, { name: "CompilerWorker" });
-
-      // Handle messages from the worker
-      compilerWorker.on("message", (message: CompilerMessageFromWorker) => {
-        switch (message.command) {
-          case "prepare.result":
-            if (message.id in _pendingCompilations) {
-              if (message.success) {
-                _pendingCompilations[message.id].resolve();
-              } else {
-                const errMsg =
-                  "output" in message && message.output
-                    ? message.output.join("\n")
-                    : `Background compilation failed`;
-                _pendingCompilations[message.id].reject(new Error(errMsg));
-              }
-              console.info(
-                `Background compilation# ${message.id} ${message.success ? "succeeded" : "failed"}`
-              );
-              delete _pendingCompilations[message.id];
-            } else {
-              throw new Error(
-                `No background compilation pending for ${message.id}`
-              );
-            }
-        }
-      });
-      compilerWorker.on("exit", (code) => {
-        console.log(`CompilerWorker exited with code ${code}`);
-        compilerWorker = undefined;
-        Object.keys(_pendingCompilations).forEach((k) => {
-          console.debug(`Auto-rejecting pending background compilation ${k}.`);
-          _pendingCompilations[Number(k)].reject();
-          delete _pendingCompilations[Number(k)];
-        });
-      });
-    } // if: no compiler worker
-
-    return new Promise<void>((resolve, reject) => {
-      const id = compileId++;
-      const message: CompilerMessageToWorker = {
-        command: "prepare",
-        id,
-        module: fqModulePath,
-      };
-      _pendingCompilations[id] = { resolve, reject };
-      if (compilerWorker) {
-        compilerWorker.postMessage(message);
-      } else {
-        reject();
-      }
+    return compileInWorker(fqModulePath, (message) => {
+      const errorMessage = [
+        message.errorMessage,
+        ...(message.details?.output ?? []),
+      ].join("\n");
+      const error = new Error(errorMessage);
+      error.name = message.errorName;
+      return error;
     });
   }
   public async compileAsync(fqModulePath: string): Promise<void> {
