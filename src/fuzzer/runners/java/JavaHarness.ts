@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import * as Parser from "../../adapters/ParserAdapter";
 import { FuzzEnv } from "../../Types";
 import { findInAncestor } from "../../Util";
@@ -22,8 +22,8 @@ export function buildJavaHarness(
   _env?: FuzzEnv,
   extraClasspath?: string[]
 ): {
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
   branchSpecsMap: Record<string, JavaBranchSpec[]>;
   directImportClasspath: string[];
 } {
@@ -53,7 +53,7 @@ export function buildJavaHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetExtraction = extractJavaStaticCoverage(targetSrc, normTarget);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetExtraction.staticCov,
   };
   const branchSpecsMap: Record<string, JavaBranchSpec[]> = {
@@ -147,13 +147,13 @@ export function buildJavaHarness(
  *
  * @param src Java source code string
  * @param targetFile Path to the source file
- * @returns Static FileCoverageData and branch specification metadata
+ * @returns Static file coverage and branch specification metadata
  */
 export function extractJavaStaticCoverage(
   src: string,
   targetFile: string = ""
 ): {
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchSpecs: JavaBranchSpec[];
 } {
   const tree = Parser.parse("java", src);
@@ -161,12 +161,12 @@ export function extractJavaStaticCoverage(
     throw new Error("Parser failed to parse Java source for static coverage");
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchSpecs: JavaBranchSpec[] = [];
 
   let sIdx = 0;
@@ -462,7 +462,7 @@ export function extractJavaStaticCoverage(
     }
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile.replace(/\\/g, "/"),
     statementMap,
     fnMap,
@@ -479,22 +479,22 @@ export function extractJavaStaticCoverage(
 } // fn: extractJavaStaticCoverage
 
 /**
- * Maps dynamic JaCoCo line and branch execution metrics onto an Istanbul FileCoverageData schema.
+ * Maps dynamic JaCoCo line and branch execution metrics onto coverage data.
  *
  * @param staticCovMap Static coverage maps for all project files
  * @param jacocoCoverage Execution coverage reported by JVM host JaCoCo agent
  * @param branchSpecsMap Optional branch specifications by file
- * @returns Updated Record of FileCoverageData populated with single-run hit counts
+ * @returns Coverage map populated with single-run hit counts
  */
 export function mapDynamicCoverage(
-  staticCovMap: Record<string, FileCoverageData>,
+  staticCovMap: CoverageHitsMap,
   jacocoCoverage: Record<string, JacocoClassCoverage>,
   branchSpecsMap?: Record<string, JavaBranchSpec[]>
-): Record<string, FileCoverageData> {
-  const result: Record<string, FileCoverageData> = {};
+): CoverageHitsMap {
+  const result: CoverageHitsMap = {};
 
   for (const [filePath, staticCov] of Object.entries(staticCovMap)) {
-    const fileCov: FileCoverageData = {
+    const fileCov: CoverageHitsMap[string] = {
       path: staticCov.path,
       statementMap: { ...staticCov.statementMap },
       fnMap: { ...staticCov.fnMap },

@@ -1,11 +1,8 @@
-from typing import Any, Callable, Literal, List, TypedDict, Union, Tuple
+from typing import Callable, Literal, List, TypedDict, Union, Tuple
+from nanofuzz_runtime import FuzzTestResult
 
 
 type a = str
-
-
-FuzzTestResult = TypedDict('FuzzTestResult', {
-                           'in': List[Any], 'out': Any, 'exception': bool, 'timeout': bool})
 
 
 def greeting(name: a) -> a:
@@ -141,3 +138,12 @@ def test_bigint_targetValidator(r: FuzzTestResult) -> Literal["pass", "fail", "u
     if r['exception']:
         return "pass"
     return "pass" if r['out'] == r['in'][0] * 2 else "fail"
+
+
+def test_property_failure_target(x: int) -> int:
+    return x * 2
+
+
+def test_property_failure_targetValidator(r: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:
+    # Invariant: output must be odd (which is impossible for x * 2)
+    return "pass" if (r['out'] % 2 != 0) else "fail"

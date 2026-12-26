@@ -73,8 +73,8 @@ describe("fuzzer/compilers/rust/RustCompiler: ", () => {
     expect(staleCheck).toBeFalse();
   });
 
-  it("compiles a Cargo project importing nanofuzz_runtime without manifest dependency", () => {
-    const projDir = path.join(tempDir, "cargo_proj_nanofuzz_runtime");
+  it("links the runtime into a Cargo project with spaced paths", () => {
+    const projDir = path.join(tempDir, "cargo project nanofuzz runtime");
     const srcDir = path.join(projDir, "src");
     fs.mkdirSync(srcDir, { recursive: true });
 
@@ -87,6 +87,7 @@ edition = "2021"
 
 [lib]
 path = "src/lib.rs"
+
 `
     );
 
@@ -103,9 +104,30 @@ pub fn add(a: i32, b: i32) -> i32 {
     );
 
     const compiler = new RustCompiler(libRs);
+    Reflect.set(compiler, "_options", {
+      ...compiler.options,
+      tmpDir: path.join(tempDir, "compile output with spaces"),
+    });
     const compiledFile = compiler.compileSync();
     expect(compiledFile).toBe(libRs);
     expect(compiler.isStale()).toBeFalse();
+  });
+
+  it("compiles a standalone Rust file importing nanofuzz_runtime", () => {
+    const standaloneRs = path.join(tempDir, "standalone_runtime.rs");
+    fs.writeFileSync(
+      standaloneRs,
+      `use nanofuzz_runtime::{assume, FuzzTestResult};
+
+pub fn answer(n: i32) -> i32 {
+    assume!(n >= 0, "n must be non-negative");
+    n
+}
+`
+    );
+
+    const compiler = new RustCompiler(standaloneRs);
+    expect(compiler.compileSync()).toBe(standaloneRs);
   });
 
   it("detects source file changes and reports staleness", () => {

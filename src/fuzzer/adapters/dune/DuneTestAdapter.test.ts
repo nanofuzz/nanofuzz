@@ -224,7 +224,7 @@ describe("fuzzer/adapters/dune/DuneTestAdapter:", () => {
       throw new Error("Dune executable not found in environment");
     }
 
-    const runtimePath = path.resolve("./packages/runtime/oxcaml");
+    const runtimePath = path.resolve("./build/runtime/oxcaml");
     fs.cpSync(runtimePath, path.join(tempDir, "nanofuzz_runtime"), {
       recursive: true,
       filter: (s) => !s.includes("_build"),
@@ -260,7 +260,9 @@ let add_validator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtim
   match Nanofuzz_runtime.get_in 0 result, Nanofuzz_runtime.get_in 1 result with
   | Some (\`Int a), Some (\`Int b) ->
     (match Nanofuzz_runtime.get_out result with
-     | \`Int out_val -> if out_val = a + b then Nanofuzz_runtime.Pass else Nanofuzz_runtime.Fail
+     | \`Int out_val ->
+       Nanofuzz_runtime.assert_true ~message:"sum must match out" (out_val = a + b);
+       Nanofuzz_runtime.Pass
      | _ -> Nanofuzz_runtime.Unknown)
   | _ -> Nanofuzz_runtime.Unknown
 `

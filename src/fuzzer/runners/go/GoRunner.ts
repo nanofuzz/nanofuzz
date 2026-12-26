@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
-  ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import {
+  isCoverageHits,
+  isCoverageHitsMap,
+} from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -28,15 +28,12 @@ export class GoRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: GoHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
+  protected _staticCoverage?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   /**
    * Initializes a Go runner instance for the specified target file and function.
@@ -113,165 +110,49 @@ export class GoRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: GoHost | undefined = undefined;
-
-    try {
-      host = await this._getHost();
-
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
-
-      const payloadBytes = Buffer.from(JSON.stringify(input), "utf-8");
-      host.sendMessage(payloadBytes);
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
-
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: GoHostResponse = JSONN.parse(
-        rawResBuf.toString("utf-8")
-      );
-
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
-      }
-
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-
-      let resultValidators: Record<string, ValidatorResult> | undefined;
-      if (hostPayload.validators) {
-        resultValidators = {};
-        for (const [k, v] of Object.entries(hostPayload.validators)) {
-          if (v.tag === "skip") {
-            resultValidators[k] = { tag: "skip", message: v.message ?? "" };
-          } else if (v.tag === "error") {
-            const vMsg = v.message ?? "";
-            if (vMsg.toLowerCase().startsWith("unsatisfied assumption")) {
-              const clean = vMsg.replace(/^unsatisfied assumption:\s*/i, "");
-              resultValidators[k] = { tag: "skip", message: clean };
-            } else {
-              resultValidators[k] = { tag: "error", message: vMsg };
-            }
-          } else {
-            resultValidators[k] = { tag: "value", value: v.value };
-          }
-        }
-      }
-
-      const expectedCount = repetitions ?? 1;
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
-      }
-
-      if (results.length !== expectedCount) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
-        );
-      }
-
-      return {
-        results,
-        seq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      if (host) {
-        this.killHost();
-      }
-      if (
-        e instanceof Error &&
-        (e.name === PutTimeoutName || e.message === "PutTimeout")
-      ) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-      const err = e instanceof Error ? e : new Error(String(e));
-      const lower = err.message.toLowerCase();
-      if (
-        err.name === "UnsatisfiedAssumption" ||
-        err.name === "UnsatisfiedAssumptionError" ||
-        lower.startsWith("unsatisfied assumption")
-      ) {
-        return {
-          results: [
-            {
-              tag: "skip",
-              message: err.message.replace(/^unsatisfied assumption:\s*/i, ""),
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-      return {
-        results: [
-          {
-            tag: "error",
-            name: err.name,
-            message: err.message,
-            stack: err.stack,
-            source: "put",
-          },
-        ],
-        seq: thisSeq,
-        env: {},
-      };
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    return Buffer.from(JSON.stringify(input), "utf-8");
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.parse(buffer.toString("utf-8"));
+  } // fn: _decodeRunOutput
+
+  protected override _hostTimeoutPadding(): number {
+    return 1000;
+  } // fn: _hostTimeoutPadding
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    if (this._host) {
+      this.killHost();
+    }
+    if (
+      error instanceof Error &&
+      (error.name === PutTimeoutName || error.message === "PutTimeout")
+    ) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    const err = error instanceof Error ? error : new Error(String(error));
+    return {
+      results: [
+        {
+          tag: "error",
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+          source: "put",
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Spawns or returns the active Go runner host process, completing startup handshakes.
@@ -324,10 +205,7 @@ export class GoRunner extends AbstractRunner {
     // Consume static coverage metadata handshake
     const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
     const rawCov = JSONN.parse<unknown>(rawCovBuf.toString("utf-8"));
-    if (
-      !isRecordOfFileCoverageData(rawCov) ||
-      Object.keys(rawCov).length === 0
-    ) {
+    if (!isCoverageHitsMap(rawCov) || Object.keys(rawCov).length === 0) {
       host.kill();
       throw new Error(
         `Go runner host sent invalid static coverage handshake: ${rawCovBuf.toString("utf-8")}`
@@ -346,7 +224,7 @@ export class GoRunner extends AbstractRunner {
     // Consume initialization coverage hits (from init() and package var initializations)
     const rawInitCovBuf = await host.getResponseBuffer(hostStartupTimeout);
     const rawInitCov = JSONN.parse<unknown>(rawInitCovBuf.toString("utf-8"));
-    if (!isRecordOfFileCoverageData(rawInitCov)) {
+    if (!isCoverageHits(rawInitCov)) {
       host.kill();
       throw new Error(
         `Go runner host sent invalid initialization coverage handshake: ${rawInitCovBuf.toString("utf-8")}`
@@ -410,32 +288,16 @@ export class GoRunner extends AbstractRunner {
   /**
    * Returns cumulative statement, function, and branch coverage across all test runs.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
 
   /**
    * Returns initial static coverage captured during host initialization.
    */
-  public get staticCoverage(): CoverageMapData | undefined {
+  public get staticCoverage(): CoverageHitsMap | undefined {
     return this._staticCoverage;
   } // fn: staticCoverage
-
-  /**
-   * Returns the dynamic coverage delta captured during the last test execution.
-   */
-  public get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // fn: lastRunCoverage
-
-  /**
-   * Registers a listener callback triggered on every dynamic coverage update.
-   *
-   * @param callback Function invoked with dynamic coverage data
-   */
-  public setCoverageCallback(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: setCoverageCallback
 
   /**
    * Terminates the active Go host process and clears internal host reference.
@@ -447,13 +309,3 @@ export class GoRunner extends AbstractRunner {
     }
   } // fn: killHost
 } // class: GoRunner
-
-type GoHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<
-    string,
-    { tag: "value" | "error" | "skip"; value?: unknown; message?: string }
-  >;
-};

@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
   TypeHint,
   RunnerInput,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { normalizeValidatorsMap } from "../Util";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { isError, normalizePathForKey } from "../../Util";
 import { isKeyedObject } from "../../../Util";
@@ -30,15 +30,11 @@ export class OxcamlRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: OxcamlHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   constructor(
     filename: string,
@@ -59,7 +55,6 @@ export class OxcamlRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -79,7 +74,6 @@ export class OxcamlRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
 
     // Yield so all runners in Promise.all finish synchronous compilation
@@ -104,135 +98,67 @@ export class OxcamlRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-
-    try {
-      const host = await this._getHost();
-
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-      };
-
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: OxcamlHostResponse = JSONN.unpack(rawResBuf);
-
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
-      }
-
-      const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-
-      let results: RunnerResultItem[] = [];
-      const retDef = this._env?.function?.getReturnArg();
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem).map((item) => {
-          if (item.tag === "value" && retDef && item.value !== undefined) {
-            return {
-              ...item,
-              value: transformHostResult(item.value, retDef),
-            };
-          }
-          return item;
-        });
-      }
-
-      if (results.length !== expectedCount) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
-        );
-      }
-
-      return {
-        results,
-        seq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      this.killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (e.name === PutTimeoutName) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _transformRunResult(
+    item: RunnerResultItem
+  ): RunnerResultItem {
+    const validators = item.validators
+      ? normalizeValidatorsMap(item.validators)
+      : undefined;
+    if (item.tag !== "value") {
+      return validators ? { ...item, validators } : item;
+    }
+    const retDef = this._env?.function?.getReturnArg();
+    const value =
+      retDef && item.value !== undefined
+        ? transformHostResult(item.value, retDef)
+        : item.value;
+    return {
+      ...item,
+      value,
+      ...(validators ? { validators } : {}),
+    };
+  } // fn: _transformRunResult
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this.killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter for the runner's host process.
@@ -258,7 +184,6 @@ export class OxcamlRunner extends AbstractRunner {
           this._coverageInfo[normKey] = sCov;
         }
       }
-      this._staticCoverage = structuredClone(this._coverageInfo);
       this._pgmFiles = Object.keys(allStaticCov);
     }
 
@@ -278,9 +203,8 @@ export class OxcamlRunner extends AbstractRunner {
         const rawCovVal = JSONN.unpack<unknown>(rawCovBuf);
         const rawCov =
           typeof rawCovVal === "string" ? JSON.parse(rawCovVal) : rawCovVal;
-        if (isRecordOfFileCoverageData(rawCov)) {
+        if (isCoverageHitsMap(rawCov)) {
           this._coverageInfo = rawCov;
-          this._staticCoverage = structuredClone(rawCov);
           this._pgmFiles = Object.keys(rawCov);
         }
       } catch {
@@ -303,23 +227,9 @@ export class OxcamlRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback to be invoked with coverage data.
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Kills the running host process if active.
@@ -339,12 +249,6 @@ export class OxcamlRunner extends AbstractRunner {
     this.killHost();
   } // fn: onRunEnd
 } // class: OxcamlRunner
-
-type OxcamlHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: CoverageMapData;
-};
 
 /**
  * Transforms the raw value returned from the OCaml host process back to JavaScript domain types.

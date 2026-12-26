@@ -1,5 +1,8 @@
 import { PythonRunner } from "./PythonRunner";
+import { PythonHost, PythonEnv } from "./PythonHost";
+import { pythonModuleFor } from "./PythonModule";
 import { RunnerResultItem } from "../Types";
+import * as JSONN from "../../../Jsonn";
 import {
   FuzzEnv,
   FuzzGeneratorStatsBase,
@@ -8,7 +11,10 @@ import {
   FuzzTestResults,
 } from "../../Types";
 import { FunctionDef } from "../../analysis/FunctionDef";
-import { CoverageMeasure } from "../../measures/CoverageMeasure";
+import {
+  CoverageMeasure,
+  isCoverageHits,
+} from "../../measures/CoverageMeasure";
 import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
@@ -192,6 +198,7 @@ def process_bytes(data: bytes) -> bytes:
         fn: string; // the function's name
         args: unknown[]; // the function's arguments
         validators?: string[]; // property validators to run on its result
+        timeout?: number; // per-run timeout in ms
       }
     ): Promise<RunnerResultItem> {
       return withProject(files, run, async (dir) => {
@@ -205,7 +212,9 @@ def process_bytes(data: bytes) -> bytes:
         const runner = new PythonRunner(pyPath, run.fn, env);
         await runner.onRunStart();
         try {
-          return (await runner.run(run.args, 10000, run.validators)).results[0];
+          return (
+            await runner.run(run.args, run.timeout ?? 10000, run.validators)
+          ).results[0];
         } finally {
           await runner.onRunEnd();
         }
@@ -228,6 +237,30 @@ def process_bytes(data: bytes) -> bytes:
       `if __name__ == "${name}":
     raise ImportError(f"{__file__} shadowed the standard library's '{__name__}'")
 `;
+
+    it("imports the bundled runtime from build/runtime/python", async () => {
+      const packageJson = findInAncestor(__dirname, "package.json");
+      expect(packageJson).toBeDefined();
+      const expectedRuntime = path.join(
+        path.dirname(packageJson!),
+        "build",
+        "runtime",
+        "python",
+        "nanofuzz_runtime",
+        "__init__.py"
+      );
+      const result = await runInProject(
+        {
+          "target.py": `import nanofuzz_runtime
+
+def runtime_path() -> str:
+    return nanofuzz_runtime.__file__
+`,
+        },
+        { file: "target.py", fn: "runtime_path", args: [] }
+      );
+      expectValue(result, expectedRuntime);
+    });
 
     it("runs programs whose package has a logging.py", async () => {
       // The runner host itself imports the standard library's `logging`, so it
@@ -394,7 +427,285 @@ def doubleValidator(r) -> str:
       );
       expectValue(result, 2);
       expect(result.validators?.["doubleValidator"]).toEqual(
-        jasmine.objectContaining({ tag: "value", value: "pass" })
+        jasmine.objectContaining({ tag: "value", value: ["pass"] })
+      );
+    });
+
+    it("captures python assert statement and returns failure tuple with message", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def assertValidator(r) -> str:
+    assert r["out"] > 10, "out must be greater than 10"
+    return "pass"
+
+def tupleValidator(r):
+    if r["out"] <= 10:
+        return ("fail", "tuple fail explanation")
+    return "pass"
+
+def boolValidator(r) -> bool:
+    return r["out"] > 10
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "identity",
+          args: [5],
+          validators: ["assertValidator", "tupleValidator", "boolValidator"],
+        }
+      );
+      expectValue(result, 5);
+      expect(result.validators?.["assertValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail", "out must be greater than 10"],
+        })
+      );
+      expect(result.validators?.["tupleValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail", "tuple fail explanation"],
+        })
+      );
+      expect(result.validators?.["boolValidator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail"],
+        })
+      );
+
+      // Verify batch repetitions with failing validators
+      await withProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def assertValidator(r) -> str:
+    assert r["out"] > 10, "out must be greater than 10"
+    return "pass"
+
+def tupleValidator(r):
+    if r["out"] <= 10:
+        return ["fail", "tuple fail explanation"]
+    return "pass"
+
+def boolValidator(r):
+    return r["out"] > 10
+`,
+        },
+        {},
+        async (dir) => {
+          const pyPath = path.join(dir, "pkg/target.py");
+          const program = ProgramFactory.fromFile(pyPath, "python");
+          const env = createFuzzEnv(program.functionsExported["identity"]);
+          const runner = new PythonRunner(pyPath, "identity", env);
+          await runner.onRunStart();
+          try {
+            // Batch run where validators fail
+            const batchFail = await runner.run(
+              [5],
+              10000,
+              ["assertValidator", "tupleValidator", "boolValidator"],
+              {},
+              3
+            );
+            expect(batchFail.results.length).toBe(3);
+            for (let i = 0; i < batchFail.results.length; i++) {
+              expect(
+                batchFail.results[i].validators?.["assertValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["fail", "out must be greater than 10"],
+                })
+              );
+              expect(
+                batchFail.results[i].validators?.["tupleValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["fail", "tuple fail explanation"],
+                })
+              );
+              expect(
+                batchFail.results[i].validators?.["boolValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["fail"],
+                })
+              );
+            }
+
+            // Batch run where validators pass
+            const batchPass = await runner.run(
+              [20],
+              10000,
+              ["assertValidator", "tupleValidator", "boolValidator"],
+              {},
+              3
+            );
+            expect(batchPass.results.length).toBe(3);
+            for (let i = 0; i < batchPass.results.length; i++) {
+              expect(
+                batchPass.results[i].validators?.["assertValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["pass"],
+                })
+              );
+              expect(
+                batchPass.results[i].validators?.["tupleValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["pass"],
+                })
+              );
+              expect(
+                batchPass.results[i].validators?.["boolValidator"]
+              ).toEqual(
+                jasmine.objectContaining({
+                  tag: "value",
+                  value: ["pass"],
+                })
+              );
+            }
+          } finally {
+            await runner.onRunEnd();
+          }
+        }
+      );
+    });
+
+    it("runs property validators when Python target raises an exception", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def throws_on_negative(x: int) -> int:
+    if x < 0:
+        raise ValueError("negative value not allowed")
+    return x * 2
+
+def exn_validator(r) -> str:
+    if r.get("exception"):
+        details = r.get("exception_details") or {}
+        if details.get("name") == "ValueError" and "negative value not allowed" in details.get("message", ""):
+            return "pass"
+        return "fail"
+    return "pass" if r.get("out") >= 0 else "fail"
+
+def direct_fail_validator(r) -> str:
+    return "fail"
+
+def direct_unknown_validator(r) -> str:
+    return "unknown"
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "throws_on_negative",
+          args: [-5],
+          validators: [
+            "exn_validator",
+            "direct_fail_validator",
+            "direct_unknown_validator",
+          ],
+        }
+      );
+
+      expect(result.tag).toBe("error");
+      expect(result.validators?.["exn_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["pass"],
+        })
+      );
+      expect(result.validators?.["direct_fail_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["fail"],
+        })
+      );
+      expect(result.validators?.["direct_unknown_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["unknown"],
+        })
+      );
+    });
+
+    it("executes Python property validators when the PUT times out", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def hanging(x: int) -> int:
+    while True:
+        pass
+
+def timeout_validator(r) -> str:
+    return "pass" if r.get("timeout") else "fail"
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "hanging",
+          args: [1],
+          validators: ["timeout_validator"],
+          timeout: 100,
+        }
+      );
+
+      expect(result.tag).toBe("timeout");
+      expect(result.validators?.["timeout_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "value",
+          value: ["pass"],
+        })
+      );
+    });
+
+    it("captures unhandled exception and timeout in Python property validator", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def identity(x: int) -> int:
+    return x
+
+def buggy_validator(r):
+    return 1 / 0
+
+def hanging_validator(r):
+    while True:
+        pass
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "identity",
+          args: [1],
+          validators: ["buggy_validator", "hanging_validator"],
+          timeout: 200,
+        }
+      );
+
+      expectValue(result, 1);
+      expect(result.validators?.["buggy_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "error",
+          name: "ZeroDivisionError",
+        })
+      );
+      expect(result.validators?.["hanging_validator"]).toEqual(
+        jasmine.objectContaining({
+          tag: "timeout",
+        })
       );
     });
 
@@ -507,6 +818,60 @@ def sample(prng: int) -> float:
       expect(batchRes.results[0].tag).toBe("value");
       if (batchRes.results[0].tag === "value") {
         expect(typeof batchRes.results[0].value).toBe("number");
+      }
+      // Each individual result item must have its own isolated, non-empty coverageData,
+      // asserting the exact hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+      expect(batchRes.results.length).toBe(4);
+      const firstCov = batchRes.results[0].coverageData;
+      expect(firstCov).toBeDefined();
+      for (let i = 0; i < batchRes.results.length; i++) {
+        const itemCov = batchRes.results[i].coverageData;
+        expect(itemCov).toBeDefined();
+        expect(itemCov).toEqual(firstCov);
+        expect(isCoverageHits(itemCov)).toBeTrue();
+        if (isCoverageHits(itemCov)) {
+          const fileCov = Object.values(itemCov)[0];
+          expect(fileCov.s["1"]).toBe(1);
+          expect(fileCov.f["0"]).toBe(1);
+        }
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore residual file lock cleanup errors on Windows
+      }
+    }
+  });
+
+  it("omits coverageData when coverage is disabled", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-");
+    const pyPath = path.join(tmpDir, "nocov_test.py");
+    const pyCode = `def add_nums(a: int, b: int) -> int:
+    return a + b
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const pgm = ProgramFactory.fromFile(pyPath);
+      const fnDef = pgm.functionsExported["add_nums"];
+      const env = createFuzzEnv(fnDef);
+      env.options.measures.CoverageMeasure.enabled = false;
+      const runner = new PythonRunner(pyPath, "add_nums", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([1, 2], 5000, [], {}, 3);
+      expect(res.results.length).toBe(3);
+      for (const item of res.results) {
+        expect(item.tag).toBe("value");
+        expect(item.coverageData).toBeUndefined();
       }
 
       await runner.onRunEnd();
@@ -1654,34 +2019,37 @@ def uncalled_func(y: int) -> int:
       });
       await runner.onRunStart();
 
-      // 1. Check runner.coverageInfo immediately after onRunStart before running any test inputs.
-      // Expect initial static analysis (executable, functions, branches) for the file.
+      // Check runner.coverageInfo immediately after onRunStart before running any test inputs.
+      // Expect initial static analysis (statementMap, fnMap, branchMap) for the file.
       expect(runner.coverageInfo).toBeDefined();
       const realPyPath = getRealPath(pyPath);
       const initialCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(initialCov).toBeDefined();
-      expect(initialCov?.executable).toBeDefined();
-      expect(initialCov?.executable?.length).toBeGreaterThan(0);
-      expect(initialCov?.functions).toBeDefined();
-      expect(initialCov?.functions?.length).toBeGreaterThanOrEqual(2);
-      expect(initialCov?.branches).toBeDefined();
+      expect(initialCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
+      expect(initialCov?.fnMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.fnMap ?? {}).length
+      ).toBeGreaterThanOrEqual(2);
+      expect(initialCov?.branchMap).toBeDefined();
 
-      // 2. Execute a normal test run.
-      // Expect runner.coverageInfo to retain static fields (executable, functions, branches) plus dynamic fields (lines, arcs).
+      // Execute a normal test run.
+      // Expect runner.coverageInfo to retain static fields (statementMap, fnMap, branchMap) with dynamic hit counts in execution results.
       const valRes = await runner.run([5], 10000);
       expect(valRes.results[0].tag).toBe("value");
       expect(runner.coverageInfo).toBeDefined();
       const runCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(runCov).toBeDefined();
-      expect(runCov?.executable).toBeDefined();
-      expect(runCov?.executable?.length).toBeGreaterThan(0);
-      expect(runCov?.functions).toBeDefined();
-      expect(runCov?.lines).toBeDefined();
+      expect(runCov?.statementMap).toBeDefined();
+      expect(Object.keys(runCov?.statementMap ?? {}).length).toBeGreaterThan(0);
+      expect(runCov?.fnMap).toBeDefined();
 
-      // 3. Execute a test run that times out using a second runner/file.
-      // Expect runner.coverageInfo to RETAIN the static structure (executable, functions, branches)
+      // Execute a test run that times out using a second runner/file.
+      // Expect runner.coverageInfo to RETAIN the static structure (statementMap, fnMap, branchMap)
       // rather than being wiped to undefined.
       const pyPath2 = path.join(tmpDir, "timeoutModule.py");
       const pyTimeoutCode = `
@@ -1703,9 +2071,11 @@ def process_val(x: int) -> int:
       const timeoutCov =
         runner2.coverageInfo?.[pyPath2] ?? runner2.coverageInfo?.[realPyPath2];
       expect(timeoutCov).toBeDefined();
-      expect(timeoutCov?.executable).toBeDefined();
-      expect(timeoutCov?.executable?.length).toBeGreaterThan(0);
-      expect(timeoutCov?.functions).toBeDefined();
+      expect(timeoutCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(timeoutCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
+      expect(timeoutCov?.fnMap).toBeDefined();
 
       await runner.onRunEnd();
       await runner2.onRunEnd();
@@ -1765,6 +2135,9 @@ def x(val: int) -> int:
       expect(res.results[0].tag).toBe("value");
 
       if (res.results[0].tag === "value") {
+        if (res.results[0].coverageData) {
+          measure.recordHits(res.results[0].coverageData);
+        }
         const testResult: FuzzTestResult = {
           pinned: false,
           inputGenerated: {
@@ -1889,7 +2262,7 @@ def x(val: int) -> int:
       expect(stats.counters.statementsCovered).toBe(6);
       expect(stats.counters.functionsCovered).toBe(1);
 
-      const fileMapNoPath = structuredClone(stats.files[0].fileMap.data);
+      const fileMapNoPath = structuredClone(stats.files[0].fileMap);
 
       // Single run expectation: all 6 statements are covered (1 hit each)
       expect(fileMapNoPath.s).toEqual({
@@ -1906,6 +2279,9 @@ def x(val: int) -> int:
         measure.onBeforeNextTestExecution();
         const r = await runner.run([0], 2000);
         if (r.results[0]?.tag === "value") {
+          if (r.results[0].coverageData) {
+            measure.recordHits(r.results[0].coverageData);
+          }
           measure.measure(
             {
               tick,
@@ -2009,17 +2385,16 @@ def x(val: int) -> int:
       const initialCov =
         runner.coverageInfo?.[pyPath] ?? runner.coverageInfo?.[realPyPath];
       expect(initialCov).toBeDefined();
-      expect(initialCov?.executable).toBeDefined();
-      expect(initialCov?.executable?.length).toBeGreaterThan(0);
-      expect(initialCov?.lines).toBeUndefined();
+      expect(initialCov?.statementMap).toBeDefined();
+      expect(
+        Object.keys(initialCov?.statementMap ?? {}).length
+      ).toBeGreaterThan(0);
 
       // Dynamic coverage is still collected during test execution
       const res = await runner.run([0], 10000);
+      expect(res.results.length).toBe(1);
       expect(res.results[0].tag).toBe("value");
-      expect(
-        runner.coverageInfo?.[realPyPath]?.lines ??
-          runner.coverageInfo?.[pyPath]?.lines
-      ).toEqual([5]);
+      expect(res.results[0].coverageData).toBeDefined();
 
       if (res.results[0]?.tag === "value") {
         const testResult: FuzzTestResult = {
@@ -2400,7 +2775,313 @@ def read_provenance() -> str:
       }
     }
   });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal process exit", async () => {
+    const tmpDir = getTmpDir("nanofuzz-crash-py-");
+    const pyPath = path.join(tmpDir, "crash_mod.py");
+    fs.writeFileSync(
+      pyPath,
+      `import os
+
+def crash_or_ok(should_crash: bool) -> str:
+    if should_crash:
+        os._exit(1)
+    return "recovered"
+`
+    );
+
+    try {
+      const program = ProgramFactory.fromFile(pyPath, "python");
+      const fnDef = program.functionsExported["crash_or_ok"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "crash_or_ok", env);
+      await runner.onRunStart();
+
+      // First call causes fatal process termination via os._exit
+      const crashRes = await runner.run([true], 5000);
+      expect(crashRes.results[0].tag).toBe("error");
+
+      // Second call should automatically respawn host and succeed
+      const okRes = await runner.run([false], 5000);
+      expect(okRes.results[0].tag).toBe("value");
+      if (okRes.results[0].tag === "value") {
+        expect(okRes.results[0].value).toBe("recovered");
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    const dummyPyEnv: PythonEnv = {
+      env: {},
+      interpreter: process.execPath,
+      libs: null,
+      paths: [],
+      module: pythonModuleFor("dummy.py"),
+    };
+
+    class MockPythonHost extends PythonHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super([], undefined, dummyPyEnv);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestablePythonRunner extends PythonRunner {
+      constructor(filename: string, fn: string) {
+        super(filename, fn);
+        this._pythonEnv = dummyPyEnv;
+      }
+
+      public setMockHost(host: PythonHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestablePythonRunner("dummy.py", "target_fn");
+
+    // host returns empty results []
+    const mockHost1 = new MockPythonHost({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "target_fn" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockPythonHost({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "target_fn" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockPythonHost({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "target_fn" returned 2 results, expected 4'
+      );
+    }
+  });
+
+  it("cross-checks multi-file complex control flow between coverage.py baseline and sys.monitoring collector", async () => {
+    const tmpDir = getTmpDir("nanofuzz-py-crosscheck-");
+    const calcPath = path.join(tmpDir, "calc.py");
+    const appPath = path.join(tmpDir, "app.py");
+
+    const calcCode = `def factorial(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * factorial(n - 1)
+
+def loop_accum(n: int) -> int:
+    total = 0
+    for i in range(n):
+        total += (i * 2) if i % 2 == 0 else (i * 3)
+    return total
+`;
+
+    const appCode = `import calc
+
+def compute(x: int) -> int:
+    fact = calc.factorial(x)
+    accum = calc.loop_accum(x)
+    return fact + accum
+`;
+    fs.writeFileSync(calcPath, calcCode, "utf8");
+    fs.writeFileSync(appPath, appCode, "utf8");
+
+    try {
+      // Run under coverage.py baseline to capture executed lines and branch arcs
+      const covPyScript = `import coverage, os, sys, json
+tmpdir = sys.argv[1]
+app_file = os.path.realpath(os.path.join(tmpdir, 'app.py'))
+calc_file = os.path.realpath(os.path.join(tmpdir, 'calc.py'))
+sys.path.insert(0, tmpdir)
+import app
+cov = coverage.Coverage(branch=True, source=[tmpdir], data_file=None)
+cov.start()
+res = app.compute(5)
+cov.stop()
+d = cov.get_data()
+out = {
+    'calc_lines': sorted(d.lines(calc_file) or []),
+    'calc_arcs': sorted(d.arcs(calc_file) or []),
+    'app_lines': sorted(d.lines(app_file) or []),
+    'app_arcs': sorted(d.arcs(app_file) or []),
+    'res': res
+}
+print(json.dumps(out))
+`;
+      const pythonEnv = PythonRunner.envFor(appPath);
+      const pyProc = spawnSync(
+        pythonEnv.interpreter,
+        ["-c", covPyScript, tmpDir],
+        {
+          encoding: "utf8",
+          env: pythonEnv.env,
+        }
+      );
+      expect(pyProc.status).withContext(pyProc.stderr).toBe(0);
+      const covPyData = JSON.parse(pyProc.stdout);
+      expect(covPyData.res).toBe(120 + 24); // factorial(5)=120, loop_accum(5)=24
+
+      // Run under our PythonRunner with the new sys.monitoring collector
+      const program = ProgramFactory.fromFile(appPath, "python");
+      const fnDef = program.functionsExported["compute"];
+      const env = createFuzzEnv(fnDef, { fnTimeout: 5000 });
+
+      const runner = new PythonRunner(appPath, "compute", env);
+      await runner.onRunStart();
+
+      const runResult = await runner.run([5], 5000, [], {}, 1);
+      expect(runResult.results.length).toBe(1);
+      expect(runResult.results[0].tag).toBe("value");
+      if (runResult.results[0].tag === "value") {
+        expect(runResult.results[0].value).toBe(144);
+      }
+
+      const rawItemCov = runResult.results[0].coverageData;
+      expect(isCoverageHits(rawItemCov)).toBeTrue();
+      if (isCoverageHits(rawItemCov)) {
+        const normApp = Object.keys(rawItemCov).find((k) =>
+          k.endsWith("app.py")
+        );
+        const normCalc = Object.keys(rawItemCov).find((k) =>
+          k.endsWith("calc.py")
+        );
+        expect(normApp).toBeDefined();
+        expect(normCalc).toBeDefined();
+
+        const appCov = rawItemCov[normApp!];
+        const calcCov = rawItemCov[normCalc!];
+        const staticCov = runner.coverageInfo!;
+        const appStatic = staticCov[normApp!];
+        const calcStatic = staticCov[normCalc!];
+
+        // Cross-check: every line reported by coverage.py must have hit count >= 1 in our collector
+        const calcHitLines = Object.entries(calcCov.s)
+          .filter(([, hits]) => hits > 0)
+          .map(([sKey]) => calcStatic.statementMap[sKey].start.line);
+
+        for (const l of covPyData.calc_lines) {
+          expect(calcHitLines).toContain(l);
+        }
+
+        const appHitLines = Object.entries(appCov.s)
+          .filter(([, hits]) => hits > 0)
+          .map(([sKey]) => appStatic.statementMap[sKey].start.line);
+
+        for (const l of covPyData.app_lines) {
+          expect(appHitLines).toContain(l);
+        }
+
+        // Exact frequency checks: factorial is recursive with depth 5 -> entered 5 times
+        expect(calcCov.f["0"]).toBe(5);
+
+        // loop_accum loop executes 5 times -> loop body statement executes 5 times
+        const loopBodyStmt = Object.entries(calcStatic.statementMap).find(
+          ([, loc]) => loc.start.line === 9
+        );
+        expect(loopBodyStmt).toBeDefined();
+        if (loopBodyStmt) {
+          expect(calcCov.s[loopBodyStmt[0]]).toBe(5);
+        }
+
+        // Branch arm checks: factorial if n <= 1 took true branch once (base case) and false branch 4 times
+        const factBranch = Object.entries(calcStatic.branchMap).find(
+          ([, b]) => b.line === 2
+        );
+        expect(factBranch).toBeDefined();
+        if (factBranch) {
+          const armHits = calcCov.b[factBranch[0]];
+          expect(armHits).toEqual([1, 4]);
+        }
+      }
+
+      // Multi-repetition test: assert each repetition returns distinct, non-aliased coverage instances
+      const batchResult = await runner.run([5], 5000, [], {}, 3);
+      expect(batchResult.results.length).toBe(3);
+
+      const covRep0 = batchResult.results[0].coverageData;
+      const covRep1 = batchResult.results[1].coverageData;
+      const covRep2 = batchResult.results[2].coverageData;
+
+      expect(covRep0).toBeDefined();
+      expect(covRep1).toBeDefined();
+      expect(covRep2).toBeDefined();
+
+      // References must NOT be identical (no accidental shared object reference)
+      expect(covRep0).not.toBe(covRep1);
+      expect(covRep1).not.toBe(covRep2);
+
+      // Contents must match for identical deterministic calls
+      expect(covRep0).toEqual(covRep1);
+      expect(covRep1).toEqual(covRep2);
+
+      await runner.onRunEnd();
+    } finally {
+      if (fs.existsSync(tmpDir)) {
+        try {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  });
 });
+
+// ============================================================================
+// Helper Functions
+// ============================================================================
 
 /**
  * Generates a default FuzzEnv for testing.
@@ -2408,9 +3089,9 @@ def read_provenance() -> str:
  */
 function createFuzzEnv(
   fnDef: FunctionDef,
-  optionsOverrides?: Partial<FuzzEnv["options"]>
+  optionsOverrides?: Record<string, unknown>
 ): FuzzEnv {
-  return {
+  const env: FuzzEnv = {
     function: fnDef,
     options: {
       argDefaults: ArgDef.getDefaultOptions(),
@@ -2433,13 +3114,16 @@ function createFuzzEnv(
         AiInputGenerator: { enabled: false },
         UserInputGenerator: { enabled: false },
       },
-      ...optionsOverrides,
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
     validators: [],
     transformers: [],
     userGenerators: [],
   };
+  if (optionsOverrides) {
+    Object.assign(env.options, optionsOverrides);
+  }
+  return env;
 } // fn: createFuzzEnv
 
 function getRealPath(p: string): string {

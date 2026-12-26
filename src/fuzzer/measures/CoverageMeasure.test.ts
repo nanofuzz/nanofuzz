@@ -1,9 +1,6 @@
-import { CoverageMeasure } from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageHitsMap } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import {
-  PythonCoverageMapData,
-  PythonFileCoverageData,
-} from "../runners/Types";
+import { CoverageHitsMap } from "../runners/Types";
 import { InputAndSource } from "../Types";
 import { normalizePathForKey } from "../Util";
 import {
@@ -11,6 +8,7 @@ import {
   mutantAt,
   anyResult,
   coveredKeys,
+  coverageSummary,
   statsOf,
   resultsStub,
 } from "./CoverageMeasureTestHelper";
@@ -34,7 +32,7 @@ import {
  * A `PythonRunner` that holds a fixed coverage report in memory rather than spawning Python.
  */
 class StubPythonRunner extends PythonRunner {
-  public constructor(coverage: PythonCoverageMapData) {
+  public constructor(coverage: CoverageHitsMap) {
     super(Object.keys(coverage)[0] ?? pyFileName, "anyFn");
     this._coverageInfo = coverage;
   }
@@ -44,14 +42,17 @@ class StubPythonRunner extends PythonRunner {
  * A test harness for `CoverageMeasure` providing multi-file or single-file test driving.
  */
 class TestCoreCoverageMeasure extends CoverageMeasure {
-  private readonly _coverage: PythonCoverageMapData;
+  private readonly _coverage: CoverageHitsMap;
 
-  public constructor(statics: Record<string, PythonFileCoverageData>) {
+  public constructor(statics: CoverageHitsMap) {
     super();
     this._requireRunner = true;
     this._coverage = {};
     for (const [file, info] of Object.entries(statics)) {
-      this._coverage[file] = { ...info };
+      this._coverage[file] = {
+        ...structuredClone(info),
+        path: file,
+      };
     }
     this._runners = [new StubPythonRunner(this._coverage)];
     this.onRunStart(this._runners);
@@ -59,11 +60,9 @@ class TestCoreCoverageMeasure extends CoverageMeasure {
 
   public record(runs: Record<string, PythonRun>): void {
     this.onBeforeNextTestExecution();
-    for (const [file, info] of Object.entries(this._coverage)) {
-      info.lines = runs[file]?.lines;
-      info.arcs = runs[file]?.arcs;
+    for (const [file, run] of Object.entries(runs)) {
+      this.recordHits({ [file]: run });
     }
-    this.recordHits(this._coverage);
   }
 
   public recordSingle(run: PythonRun, file: string = pyFileName): void {
@@ -73,7 +72,7 @@ class TestCoreCoverageMeasure extends CoverageMeasure {
 
 describe("fuzzer/measures/CoverageMeasure: core logic", () => {
   const singleFileMeasure = (
-    staticInfo: PythonFileCoverageData = twoPathStatic
+    staticInfo: CoverageHitsMap[string] = twoPathStatic
   ) => new TestCoreCoverageMeasure({ [pyFileName]: staticInfo });
 
   const runTest = (
@@ -162,11 +161,8 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
     it("measure repeats the location maps unchanged while the counters change", () => {
       const measure = singleFileMeasure(twoPathStatic);
 
-      const first = runTest(
-        measure,
-        twoPathNegative,
-        inputAt(0)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const first = runTest(measure, twoPathNegative, inputAt(0))
+        .coverageMeasure.current[pyFileName];
       const maps = {
         statementMap: structuredClone(first.statementMap),
         fnMap: structuredClone(first.fnMap),
@@ -174,16 +170,30 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       };
       expect(first.b).toEqual({ 0: [1, 0] });
 
-      const second = runTest(
-        measure,
-        twoPathPositive,
-        inputAt(1)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const second = runTest(measure, twoPathPositive, inputAt(1))
+        .coverageMeasure.current[pyFileName];
 
       expect(second.statementMap).toEqual(maps.statementMap);
       expect(second.fnMap).toEqual(maps.fnMap);
       expect(second.branchMap).toEqual(maps.branchMap);
       expect(second.b).toEqual({ 0: [0, 1] });
+    });
+
+    it("returns plain canonical maps for measurements and statistics", async () => {
+      const measure = singleFileMeasure(twoPathStatic);
+      const measurement = runTest(measure, twoPathNegative, inputAt(0));
+      const current = measurement.coverageMeasure.current;
+      const accum = measurement.coverageMeasure.accum;
+      const stats = await measure.getCoverageStats();
+
+      expect(isCoverageHitsMap(current)).toBeTrue();
+      expect(isCoverageHitsMap(accum)).toBeTrue();
+      expect(Object.getPrototypeOf(current)).toBe(Object.prototype);
+      expect(Object.getPrototypeOf(current[pyFileName])).toBe(Object.prototype);
+      expect(Object.getPrototypeOf(stats.files[0].fileMap)).toBe(
+        Object.prototype
+      );
+      expect(JSON.parse(JSON.stringify(current))).toEqual(current);
     });
   });
 
@@ -309,6 +319,33 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
         [fileB]: linearStatic,
       });
 
+    it("merges canonical maps and copies newly added file counters", () => {
+      const accum: CoverageHitsMap = {
+        [fileA]: { ...structuredClone(twoPathStatic), path: fileA },
+      };
+      const incoming: CoverageHitsMap = {
+        [fileA]: {
+          ...structuredClone(twoPathStatic),
+          ...twoPathNegative,
+          path: fileA,
+        },
+        [fileB]: {
+          ...structuredClone(linearStatic),
+          ...linearRun,
+          path: fileB,
+        },
+      };
+
+      expect(CoverageMeasure.merge(accum, incoming, [fileA])).toEqual(4);
+      expect(accum[fileA].b).toEqual({ 0: [1, 0] });
+      expect(accum[fileB]).toBeUndefined();
+      expect(CoverageMeasure.merge(accum, incoming)).toEqual(3);
+      expect(accum[fileA].b).toEqual({ 0: [2, 0] });
+      expect(accum[fileB].s).toEqual(linearRun.s);
+      incoming[fileB].s[1] = 9;
+      expect(accum[fileB].s[1]).toEqual(1);
+    });
+
     it("measure records each file's own coverage when a call runs through two", () => {
       const measure = twoFileMeasure();
 
@@ -316,14 +353,14 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const current = measure.measure(inputAt(0), anyResult).coverageMeasure
         .current;
 
-      expect(current.files().sort()).toEqual([fileA, fileB].sort());
+      expect(Object.keys(current).sort()).toEqual([fileA, fileB].sort());
 
-      const a = current.fileCoverageFor(fileA);
+      const a = current[fileA];
       expect(a.s).toEqual({ 0: 0, 1: 1, 2: 1, 3: 0 });
       expect(a.f).toEqual({ 0: 1 });
       expect(a.b).toEqual({ 0: [1, 0] });
 
-      const b = current.fileCoverageFor(fileB);
+      const b = current[fileB];
       expect(b.s).toEqual({ 0: 0, 1: 1, 2: 1 });
       expect(b.f).toEqual({ 0: 1 });
       expect(b.b).toEqual({});
@@ -336,15 +373,15 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const current = measure.measure(inputAt(0), anyResult).coverageMeasure
         .current;
 
-      expect(current.files().sort()).toEqual([fileA, fileB].sort());
-      const b = current.fileCoverageFor(fileB);
+      expect(Object.keys(current).sort()).toEqual([fileA, fileB].sort());
+      const b = current[fileB];
       expect(b.s).toEqual({ 0: 0, 1: 0, 2: 0 });
       expect(b.f).toEqual({ 0: 0 });
 
-      expect(current.fileCoverageFor(fileA).f).toEqual({ 0: 1 });
-      expect(current.fileCoverageFor(fileA).b).toEqual({ 0: [1, 0] });
+      expect(current[fileA].f).toEqual({ 0: 1 });
+      expect(current[fileA].b).toEqual({ 0: [1, 0] });
 
-      const summary = current.getCoverageSummary().toJSON();
+      const summary = coverageSummary(current);
       expect(summary.statements.total).toEqual(7);
       expect(summary.statements.covered).toEqual(2);
       expect(summary.functions.total).toEqual(2);
@@ -394,33 +431,32 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       expect(dupe.coverageMeasure.accumDelta).toEqual(0);
 
       const rootAccum = measure.getCoverage(0).coverageMeasure.accum;
-      expect(rootAccum.files().sort()).toEqual([fileA, fileB].sort());
-      expect(rootAccum.fileCoverageFor(fileB).f).toEqual({ 0: 2 });
-      expect(rootAccum.fileCoverageFor(fileB).s).toEqual({ 0: 0, 1: 2, 2: 2 });
+      expect(Object.keys(rootAccum).sort()).toEqual([fileA, fileB].sort());
+      expect(rootAccum[fileB].f).toEqual({ 0: 2 });
+      expect(rootAccum[fileB].s).toEqual({ 0: 0, 1: 2, 2: 2 });
     });
 
     it("measure does not carry a file's coverage into the next call", () => {
       const measure = twoFileMeasure();
 
       measure.record({ [fileA]: twoPathNegative, [fileB]: linearRun });
-      const firstB = measure
-        .measure(inputAt(0), anyResult)
-        .coverageMeasure.current.fileCoverageFor(fileB);
+      const firstB = measure.measure(inputAt(0), anyResult).coverageMeasure
+        .current[fileB];
       expect(firstB.f).toEqual({ 0: 1 });
 
       measure.record({ [fileA]: twoPathPositive });
       const second = measure.measure(inputAt(1), anyResult).coverageMeasure
         .current;
 
-      expect(second.fileCoverageFor(fileB).s).toEqual({ 0: 0, 1: 0, 2: 0 });
-      expect(second.fileCoverageFor(fileB).f).toEqual({ 0: 0 });
-      expect(second.fileCoverageFor(fileA).s).toEqual({
+      expect(second[fileB].s).toEqual({ 0: 0, 1: 0, 2: 0 });
+      expect(second[fileB].f).toEqual({ 0: 0 });
+      expect(second[fileA].s).toEqual({
         0: 0,
         1: 1,
         2: 0,
         3: 1,
       });
-      expect(second.fileCoverageFor(fileA).b).toEqual({ 0: [0, 1] });
+      expect(second[fileA].b).toEqual({ 0: [0, 1] });
     });
 
     it("measure keeps files in separate directories apart", () => {
@@ -435,18 +471,18 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const current = measure.measure(inputAt(0), anyResult).coverageMeasure
         .current;
 
-      expect(current.files().sort()).toEqual([dirCore, dirUtil].sort());
-      expect(current.fileCoverageFor(dirCore).path).toEqual(dirCore);
-      expect(current.fileCoverageFor(dirUtil).path).toEqual(dirUtil);
-      expect(current.fileCoverageFor(dirCore).s).toEqual({
+      expect(Object.keys(current).sort()).toEqual([dirCore, dirUtil].sort());
+      expect(current[dirCore].path).toEqual(dirCore);
+      expect(current[dirUtil].path).toEqual(dirUtil);
+      expect(current[dirCore].s).toEqual({
         0: 0,
         1: 1,
         2: 1,
         3: 0,
       });
-      expect(current.fileCoverageFor(dirCore).b).toEqual({ 0: [1, 0] });
-      expect(current.fileCoverageFor(dirUtil).s).toEqual({ 0: 0, 1: 1, 2: 1 });
-      expect(current.fileCoverageFor(dirUtil).b).toEqual({});
+      expect(current[dirCore].b).toEqual({ 0: [1, 0] });
+      expect(current[dirUtil].s).toEqual({ 0: 0, 1: 1, 2: 1 });
+      expect(current[dirUtil].b).toEqual({});
     });
 
     it("measure does not conflate two files sharing a basename", () => {
@@ -460,16 +496,18 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       measure.record({ [pkgUtil]: twoPathNegative });
       const first = measure.measure(inputAt(0), anyResult).coverageMeasure;
 
-      expect(first.current.files().sort()).toEqual([libUtil, pkgUtil].sort());
-      expect(first.current.fileCoverageFor(pkgUtil).b).toEqual({ 0: [1, 0] });
-      expect(first.current.fileCoverageFor(libUtil).b).toEqual({ 0: [0, 0] });
+      expect(Object.keys(first.current).sort()).toEqual(
+        [libUtil, pkgUtil].sort()
+      );
+      expect(first.current[pkgUtil].b).toEqual({ 0: [1, 0] });
+      expect(first.current[libUtil].b).toEqual({ 0: [0, 0] });
       expect(first.globalDelta).toEqual(4);
 
       measure.record({ [libUtil]: twoPathPositive });
       const second = measure.measure(inputAt(1), anyResult).coverageMeasure;
 
-      expect(second.current.fileCoverageFor(libUtil).b).toEqual({ 0: [0, 1] });
-      expect(second.current.fileCoverageFor(pkgUtil).b).toEqual({ 0: [0, 0] });
+      expect(second.current[libUtil].b).toEqual({ 0: [0, 1] });
+      expect(second.current[pkgUtil].b).toEqual({ 0: [0, 0] });
       expect(second.globalDelta).toEqual(4);
     });
   });

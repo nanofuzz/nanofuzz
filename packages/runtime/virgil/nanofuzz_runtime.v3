@@ -15,6 +15,25 @@ component NanofuzzRuntime {
     }
 }
 
+class ExceptionDetails {
+    var name: string;
+    var message: string;
+    var stack: string;
+    var is_panic: bool;
+
+    new(name: string, message: string, stack: string, is_panic: bool) {
+        this.name = name;
+        this.message = message;
+        this.stack = stack;
+        this.is_panic = is_panic;
+    }
+
+    def get_name() -> string { return name; }
+    def get_message() -> string { return message; }
+    def get_stack() -> string { return stack; }
+    def is_panic_val() -> bool { return is_panic; }
+}
+
 class FuzzTestResult {
     var in_strings: Array<string>;
     var out_string: string;
@@ -22,6 +41,7 @@ class FuzzTestResult {
     var out_bytes: Array<byte>;
     var exception: bool;
     var timeout: bool;
+    var exception_details: ExceptionDetails;
 
     new(in_strings: Array<string>, out_string: string, exception: bool, timeout: bool) {
         this.in_strings = in_strings;
@@ -30,6 +50,15 @@ class FuzzTestResult {
         this.out_bytes = Array<byte>.new(0);
         this.exception = exception;
         this.timeout = timeout;
+        this.exception_details = null;
+    }
+
+    def set_exception_details(details: ExceptionDetails) {
+        this.exception_details = details;
+    }
+
+    def get_exception_details() -> ExceptionDetails {
+        return exception_details;
     }
 
     def set_in_bytes(b: Array<Array<byte>>) {

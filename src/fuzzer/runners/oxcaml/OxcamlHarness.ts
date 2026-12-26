@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import { OxcamlCompiler } from "../../compilers/oxcaml/OxcamlCompiler";
 import { OxcamlCompilerError } from "../../compilers/oxcaml/Types";
 import { OxcamlProgram } from "../../analysis/oxcaml/OxcamlProgram";
@@ -18,13 +18,11 @@ import * as Config from "../../../Config";
 import { parseCoverageScope } from "../../measures/Util";
 import { CoverageScopeConfig } from "../../measures/Types";
 
-const HARNESS_TEMPLATE_VER = "OxcamlHarness-0.4.0";
-
 const _instrumentCache = new Map<
   string,
   {
     instrumentedSrc: string;
-    staticCov: FileCoverageData;
+    staticCov: CoverageHitsMap[string];
     branchArms: Array<[number, number]>;
   }
 >();
@@ -46,8 +44,8 @@ export function buildOxcamlHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
 } {
   const normTarget = fs.existsSync(targetFile)
     ? fs.realpathSync(path.resolve(targetFile))
@@ -77,7 +75,7 @@ export function buildOxcamlHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetCov = instrumentOxcamlSource(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetCov.staticCov,
   };
   const manifestEntries: CoverageManifestEntry[] = [
@@ -157,10 +155,11 @@ export function buildOxcamlHarness(
   }
 
   const validators = env?.validators.map((v) => v.name) ?? [];
+  const templateSrc = getTemplate();
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${HARNESS_TEMPLATE_VER}:${targetSrc}`
+      `${normTarget}:${fnName}:${validators.sort().join(",")}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${targetSrc}`
     )
     .digest("hex");
 
@@ -426,7 +425,7 @@ export function instrumentOxcamlSource(
   fileId: number = 0
 ): {
   instrumentedSrc: string;
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchArms: Array<[number, number]>;
 } {
   const cacheKey = `${targetFile}:${fileId}:${crypto.createHash("md5").update(src).digest("hex")}`;
@@ -444,12 +443,12 @@ export function instrumentOxcamlSource(
     throw new Error("Parser failed to parse OCaml source for instrumentation");
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchArms: Array<[number, number]> = [];
   const insertions: Array<{
     pos: number;
@@ -754,7 +753,7 @@ export function instrumentOxcamlSource(
       instrumentedSrc.slice(ins.pos);
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,
@@ -784,7 +783,7 @@ function generateHarnessSource(
   targetFile: string,
   fnName: string,
   env?: FuzzEnv,
-  staticCovMap?: Record<string, FileCoverageData>,
+  staticCovMap?: CoverageHitsMap,
   manifestEntries?: CoverageManifestEntry[]
 ): string {
   const prog = ProgramFactory.fromFile(targetFile, "oxcaml");
@@ -855,7 +854,10 @@ function generateHarnessSource(
   const retType = retArg ? OxcamlProgram.getTypeAnnotation(retArg) : "int";
   const serExpr = isGenerator
     ? (() => {
-        const targetFn = CompanionManager.getUserGeneratorTarget(fnName, "oxcaml");
+        const targetFn = CompanionManager.getUserGeneratorTarget(
+          fnName,
+          "oxcaml"
+        );
         const genTargetDef =
           env?.function?.getName() === targetFn
             ? env?.function
@@ -900,28 +902,7 @@ function generateHarnessSource(
   if (isVoid) {
     fnCallCode = `let () = ${callInvocation} in let out_msgpck = Msgpck.List [Msgpck.Nil] in Ok (out_msgpck)`;
   } else {
-    fnCallCode = `(* Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals *)
-      let repetitions =
-        match find_key "repetitions" msg with
-        | Msgpck.Int r -> max 1 r
-        | _ -> 1
-      in
-      if repetitions > 1 then
-        let batch_vals = ref [] in
-        let rec loop_batch n =
-          if n > 0 then
-            let out_val = ${callInvocation} in
-            let single_msg = ${serExpr} in
-            batch_vals := single_msg :: !batch_vals;
-            loop_batch (n - 1)
-        in
-        loop_batch repetitions;
-        let out_msgpck = Msgpck.List (List.rev !batch_vals) in
-        Ok (out_msgpck)
-      else
-        let out_val = ${callInvocation} in
-        let out_msgpck = Msgpck.List [${serExpr}] in
-        Ok (out_msgpck)`;
+    fnCallCode = `let out_val = ${callInvocation} in let out_msgpck = Msgpck.List [${serExpr}] in Ok (out_msgpck)`;
   }
 
   // Validators execution
@@ -943,16 +924,24 @@ function generateHarnessSource(
 
     validatorLines.push(
       `if List.mem "${v.name}" validators then begin
-        let first_out =
-          match out_msgpck with
-          | Msgpck.List (h :: _) -> h
-          | _ -> out_msgpck
-        in
-        let ftr = Nanofuzz_runtime.make_fuzz_test_result
-          ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
-          ~out:(Nanofuzz_runtime.msgpck_to_yojson first_out)
-          ~exception_:false
-          ~timeout:false
+        let ftr =
+          let exc_det =
+            if is_exn then
+              Some ({
+                Nanofuzz_runtime.name = "Exception";
+                message = exn_msg;
+                stack = if bt = "" then None else Some bt;
+                is_panic = None;
+                cause = None;
+              })
+            else None
+          in
+          Nanofuzz_runtime.make_fuzz_test_result_with_details
+            ~inputs:(List.map Nanofuzz_runtime.msgpck_to_yojson args)
+            ~out:(Nanofuzz_runtime.msgpck_to_yojson cur_out)
+            ~exception_:is_exn
+            ~timeout:is_timeout
+            ~exception_details:exc_det
         in
         let vr =
           try
@@ -962,6 +951,11 @@ function generateHarnessSource(
           with
           | Unsatisfied_assumption msg ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
+          | Assert_failure (file, line, col) ->
+            let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
+          | Assertion_failure msg ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
           | exn ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
         in
@@ -990,7 +984,7 @@ function generateHarnessSource(
     .replace("/* __NANOFUZZ_CALL_ARGS__ */", callArgsStr)
     .replace("/* __NANOFUZZ_CALL_ARGS_PAT__ */", callArgsPatStr)
     .replace("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
-    .replace(
+    .replaceAll(
       "/* __NANOFUZZ_VALIDATORS__ */",
       validatorLines.join("\n              ")
     );
@@ -1999,30 +1993,13 @@ function extractDuneLibraries(dunePath: string): string[] {
 function findRuntimePackage(): string | undefined {
   const currModuleDir = path.dirname(path.resolve(module.filename));
   const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [
-    path.join(__dirname, "nanofuzz_runtime_oxcaml"),
-    path.resolve(currModuleDir, "nanofuzz_runtime_oxcaml"),
-  ];
+  const runtimePackageDir = projectRoot
+    ? path.join(path.dirname(projectRoot), "build", "runtime", "oxcaml")
+    : path.resolve("./build/runtime/oxcaml");
 
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(
-      path.join(rootDir, "packages", "runtime", "oxcaml"),
-      path.join(rootDir, "build", "extension", "nanofuzz_runtime_oxcaml")
-    );
-  }
-
-  candidates.push(
-    path.resolve("./packages/runtime/oxcaml"),
-    path.resolve("./build/extension/nanofuzz_runtime_oxcaml")
-  );
-
-  for (const c of candidates) {
-    if (fs.existsSync(path.join(c, "dune-project"))) {
-      return c;
-    }
-  }
-  return undefined;
+  return fs.existsSync(path.join(runtimePackageDir, "dune-project"))
+    ? runtimePackageDir
+    : undefined;
 } // fn: findRuntimePackage
 
 /**

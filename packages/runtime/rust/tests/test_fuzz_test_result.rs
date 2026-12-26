@@ -68,6 +68,36 @@ fn test_validator_result() {
 }
 
 #[test]
+fn test_fuzz_test_result_with_exception_details() {
+    let raw_json = r#"{
+        "in": [-1],
+        "out": null,
+        "exception": true,
+        "timeout": false,
+        "exceptionDetails": {
+            "name": "Panic",
+            "message": "negative input",
+            "isPanic": true,
+            "cause": {
+                "name": "Underlying",
+                "message": "underlying cause"
+            }
+        }
+    }"#;
+
+    let res: FuzzTestResult = serde_json::from_str(raw_json).expect("failed to deserialize");
+    assert!(res.exception);
+    let details = res.exception_details().expect("missing exception details");
+    assert_eq!(details.name, "Panic");
+    assert_eq!(details.message, "negative input");
+    assert_eq!(details.is_panic, Some(true));
+    assert_eq!(
+        details.cause.as_ref().map(|c| c.name.as_str()),
+        Some("Underlying")
+    );
+}
+
+#[test]
 fn test_implicit_oracle() {
     use nanofuzz_runtime::implicit_oracle;
 

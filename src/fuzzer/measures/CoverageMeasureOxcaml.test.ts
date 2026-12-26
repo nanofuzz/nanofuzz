@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import * as Config from "../../Config";
 import { CoverageMeasure } from "./CoverageMeasure";
+import { coverageSummary } from "./CoverageMeasureTestHelper";
 import { OxcamlRunner } from "../runners/oxcaml/OxcamlRunner";
 import { instrumentOxcamlSource } from "../runners/oxcaml/OxcamlHarness";
 import { ArgDef } from "../analysis/ArgDef";
@@ -124,6 +125,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement1 = measure.measure(
       {
@@ -134,8 +138,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
       createDummyResult()
     );
 
-    const currentSummary1 =
-      measurement1.coverageMeasure.current.getCoverageSummary();
+    const currentSummary1 = coverageSummary(
+      measurement1.coverageMeasure.current
+    );
     expect(currentSummary1.statements.total).toBeGreaterThan(0);
     expect(currentSummary1.statements.covered).toBeGreaterThan(0);
     expect(currentSummary1.functions.covered).toBe(1);
@@ -145,6 +150,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement2 = measure.measure(
       {
@@ -155,8 +163,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
       createDummyResult()
     );
 
-    const currentSummary2 =
-      measurement2.coverageMeasure.current.getCoverageSummary();
+    const currentSummary2 = coverageSummary(
+      measurement2.coverageMeasure.current
+    );
     expect(currentSummary2.branches.covered).toBe(1);
     expect(measurement2.coverageMeasure.globalDelta).toBeGreaterThan(0);
 
@@ -281,6 +290,9 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }
@@ -294,7 +306,7 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
       createDummyResult()
     );
 
-    const summary = measurement.coverageMeasure.current.getCoverageSummary();
+    const summary = coverageSummary(measurement.coverageMeasure.current);
     expect(summary.functions.covered).toBe(2);
     expect(summary.statements.covered).toBeGreaterThanOrEqual(2);
 
@@ -451,10 +463,15 @@ describe("fuzzer/measures/CoverageMeasure: OCaml / OxCaml", () => {
       // Verify dynamic hits recorded for external library
       const extFile = importFiles.find((f) => f.includes("ext_dep.ml"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
-      expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
-      expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
-      expect(extCov.b["0"]).toEqual([1, 0]);
+      for (const result of resImports.results) {
+        const extCov = result.coverageData?.[extFile!];
+        expect(extCov).toBeDefined();
+        if (extCov) {
+          expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
+          expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
+          expect(extCov.b["0"]).toEqual([1, 0]);
+        }
+      }
 
       await runnerImports.onRunEnd();
     } finally {

@@ -185,7 +185,7 @@ export function formatFailureBlock(
   const getFailedValidatorsStr = (): string => {
     const failedNames: string[] = [];
     if (result.passedValidators) {
-      result.passedValidators.forEach((j, i) => {
+      result.passedValidators.forEach(([j], i) => {
         if (j === "fail" && validators[i]) {
           failedNames.push(validators[i].name);
         }
@@ -230,11 +230,12 @@ export function formatFailureBlock(
       lines.push(`❌ EXCEPTION:`);
       lines.push(`   - Failing test input     : ${argStr}${shrinkSuffix}`);
       lines.push(`   - Test output            : (none)`);
-      lines.push(`   - Failed Validator(s)    : Heuristic Validator`);
+      lines.push(`   - Failed Validator(s)    : ${getFailedValidatorsStr()}`);
 
       const { excLine, stackLines } = formatExceptionAndStack(
-        result.exceptionMessage,
-        result.stack
+        result.exceptionDetails?.message,
+        result.exceptionDetails?.stack,
+        result.exceptionDetails?.name ?? "Error"
       );
 
       if (excLine || stackLines.length > 0) {
@@ -292,7 +293,7 @@ export function formatFailureBlock(
           : result.output.length > 0
             ? ValueMapper.toLang(lang, result.output[0]?.value)
             : result.exception
-              ? `(exception${result.exceptionMessage ? `: ${result.exceptionMessage}` : ""})`
+              ? `(exception${result.exceptionDetails?.message ? `: ${result.exceptionDetails.message}` : ""})`
               : result.timeout
                 ? `(timeout after ${fnTimeout} ms)`
                 : "(none)";

@@ -72,7 +72,7 @@ pub fn rs_transformed(n: i32) -> i32 {
 
 pub fn rs_transformedTransformer(n: i32) -> (i32,) {
     // Transformer assumption filter
-    assume!(n != 5, "Transformer skipped n=5");
+    assume!(n < 0, "Transformer skipped non-negative n");
     /* Return tuple */
     (n * 10,)
 }
@@ -131,6 +131,14 @@ pub fn shift_pointValidator(r: &FuzzTestResult) -> &'static str {
     } else {
         "fail"
     }
+}
+
+pub fn test_always_fail_target(x: i32) -> i32 {
+    x.wrapping_add(1)
+}
+
+pub fn test_always_fail_targetValidator(_r: &FuzzTestResult) -> &'static str {
+    "fail"
 }
 
 pub fn transform_point(p: GeoPoint) -> GeoPoint {

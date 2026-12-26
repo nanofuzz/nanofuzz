@@ -380,11 +380,14 @@ describe("fuzzer: general & parameterized engine tests", () => {
       it("propagates generator exceptions not NOMOREINPUTS", async () => {
         spyOn(
           CompositeInputGenerator.prototype,
-          "nextTransformed"
+          "nextTransformedWithCoverage"
         ).and.callFake(async () => {
           throw new Error("Simulated unexpected generator bug");
         });
-        spyOn(CompositeInputGenerator.prototype, "next").and.callFake(() => {
+        spyOn(
+          CompositeInputGenerator.prototype,
+          "nextWithCoverage"
+        ).and.callFake(() => {
           throw new Error("Simulated unexpected generator bug");
         });
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { JavaCompiler } from "./JavaCompiler";
+import { findRuntimeJar, JavaCompiler } from "./JavaCompiler";
 import * as CompilerFactory from "../CompilerFactory";
 import { JavaCompilerError } from "./Types";
 
@@ -38,6 +38,28 @@ describe("fuzzer/compilers/java/JavaCompiler: ", () => {
     expect(
       JavaCompiler.canExecute("non_existent_binary_xyz_12345")
     ).toBeFalse();
+  });
+
+  it("finds the bundled runtime JAR in build/runtime/java", () => {
+    const runtimeJar = findRuntimeJar();
+    expect(runtimeJar).toBeDefined();
+    expect(path.dirname(runtimeJar!)).toBe(
+      fs.realpathSync(path.resolve("./build/runtime/java"))
+    );
+  });
+
+  it("prefers a runtime JAR provided by the user's Java project", () => {
+    const projectTargetDir = path.join(tempDir, "java_project", "target");
+    fs.mkdirSync(projectTargetDir, { recursive: true });
+    const projectRuntimeJar = path.join(
+      projectTargetDir,
+      "nanofuzz-runtime-project.jar"
+    );
+    fs.writeFileSync(projectRuntimeJar, "");
+
+    expect(findRuntimeJar(path.dirname(projectTargetDir))).toBe(
+      fs.realpathSync(projectRuntimeJar)
+    );
   });
 
   it("detects pom.xml in ancestor directories for Maven projects", () => {

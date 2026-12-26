@@ -1,27 +1,16 @@
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
   TypeHint,
-  ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
 import { NodeHost } from "./NodeHost";
 import { FuzzEnv } from "../../Types";
-import {
-  isCoverageMapData,
-  isRecordOfFileCoverageData,
-} from "../../measures/CoverageMeasure";
-import {
-  CoverageMapData,
-  Range,
-  FunctionMapping,
-  BranchMapping,
-} from "istanbul-lib-coverage";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { findInAncestor, isError, normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
 import { parseCoverageScope } from "../../measures/Util";
@@ -44,12 +33,9 @@ export class JavascriptRunner extends AbstractRunner {
   protected _jsFn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: NodeHost | undefined = undefined;
-  protected _seq = 0;
-  protected _coverageInfo: CoverageMapData | undefined = undefined;
-  protected _staticCoverage: CoverageMapData | undefined = undefined;
-  protected _lastRunCoverage?: CoverageMapData;
+  protected _coverageInfo: CoverageHitsMap | undefined = undefined;
+  protected _staticCoverage: CoverageHitsMap | undefined = undefined;
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
   protected _overrides: RunnerOverrides;
 
   /**
@@ -119,148 +105,81 @@ export class JavascriptRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    try {
-      const host = await this._getHost();
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
-
-      const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
-      const input: RunnerInput = {
-        args: inputs,
-        seq: thisSeq,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-        collect: {
-          coverageData: this._coverageEnabled ? true : undefined,
-          debugData: debugEnabled ? true : undefined,
-        },
-      };
-
-      const payload = serialize(input);
-
-      host.sendMessage(payload);
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const parsedRes = deserialize(rawResBuf);
-
-      if (isParsedHostResponse(parsedRes) && parsedRes.coverageData) {
-        if (isRecordOfFileCoverageData(parsedRes.coverageData)) {
-          this._lastRunCoverage = parsedRes.coverageData;
-          if (!this._coverageInfo) {
-            this._coverageInfo = {};
-          }
-          for (const fileKey of Object.keys(parsedRes.coverageData)) {
-            const fileCov = parsedRes.coverageData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            let target = this._coverageInfo[normKey];
-            if (!target) {
-              target = {
-                path: normKey,
-                statementMap: fileCov.statementMap
-                  ? structuredClone(fileCov.statementMap)
-                  : {},
-                fnMap: fileCov.fnMap ? structuredClone(fileCov.fnMap) : {},
-                branchMap: fileCov.branchMap
-                  ? structuredClone(fileCov.branchMap)
-                  : {},
-                s: {},
-                f: {},
-                b: {},
-              };
-              this._coverageInfo[normKey] = target;
-            }
-            if (fileCov.s && target.s) {
-              for (const sk of Object.keys(fileCov.s)) {
-                target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-              }
-            }
-            if (fileCov.f && target.f) {
-              for (const fk of Object.keys(fileCov.f)) {
-                target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-              }
-            }
-            if (fileCov.b && target.b) {
-              for (const bk of Object.keys(fileCov.b)) {
-                if (!target.b[bk]) {
-                  target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                } else if (Array.isArray(fileCov.b[bk])) {
-                  for (let i = 0; i < fileCov.b[bk].length; i++) {
-                    target.b[bk][i] =
-                      (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                  }
-                }
-              }
-            }
-          }
-        }
-        this._coverageCallback?.(parsedRes.coverageData);
-      }
-
-      const expectedCount = repetitions ?? 1;
-      let results: RunnerResultItem[] = [];
-      let seq = thisSeq;
-      if (parsedRes && typeof parsedRes === "object") {
-        if ("seq" in parsedRes && typeof parsedRes.seq === "number") {
-          seq = parsedRes.seq;
-        }
-        if ("results" in parsedRes && Array.isArray(parsedRes.results)) {
-          results = parsedRes.results.filter(isRunnerResultItem);
-        }
-      }
-      if (results.length !== expectedCount) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
-        );
-      }
-
-      const result: RunnerResult = {
-        results,
-        seq,
-        env: {},
-      };
-
-      if (result.seq >= 0 && result.seq !== thisSeq) {
-        throw new Error(
-          `Internal error: RunnerResult seq# does not match RunnerInput`
-        );
-      }
-
-      return result;
-    } catch (e: unknown) {
-      this._killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (this._staticCoverage) {
-        this._coverageInfo = structuredClone(this._staticCoverage);
-      } else {
-        this._coverageInfo = undefined;
-      }
-      if (e.name === PutTimeoutName) {
-        return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
+
+  protected override _getCollectOptions(): RunnerInput["collect"] {
+    const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
+    return {
+      coverageData: this._coverageEnabled ? true : undefined,
+      debugData: debugEnabled ? true : undefined,
+    };
+  } // fn: _getCollectOptions
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    return serialize(input);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return deserialize(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _extractHostResults(
+    payload: unknown,
+    fallbackSeq: number
+  ): {
+    rawResults: unknown[];
+    resultSeq: number;
+  } {
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !("results" in payload) ||
+      !Array.isArray(payload.results)
+    ) {
+      const resultSeq =
+        typeof payload === "object" &&
+        payload !== null &&
+        "seq" in payload &&
+        typeof payload.seq === "number"
+          ? payload.seq
+          : fallbackSeq;
+      return { rawResults: [], resultSeq };
+    }
+    return super._extractHostResults(payload, fallbackSeq);
+  } // fn: _extractHostResults
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number,
+    _inputs: unknown[],
+    _validators: string[],
+    _repetitions: number
+  ): Promise<RunnerResult> {
+    this._killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Gets the module/target filename associated with this runner.
@@ -274,25 +193,9 @@ export class JavascriptRunner extends AbstractRunner {
    *
    * @returns the current code coverage information, or `undefined` if not available
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // property: get coverageInfo
-
-  /**
-   * Gets the single most recent execution's coverage data.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback to be invoked when coverage data is available.
-   *
-   * @param callback a function to be called with coverage data
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Tears down the runner host at the end of the test run
@@ -386,7 +289,7 @@ export class JavascriptRunner extends AbstractRunner {
       const initialCoverage = deserialize(
         await host.getResponseBuffer(hostStartupTimeout)
       );
-      if (!isRespawn && isCoverageMapData(initialCoverage)) {
+      if (!isRespawn && isCoverageHitsMap(initialCoverage)) {
         this._coverageInfo = {};
         for (const k of Object.keys(initialCoverage)) {
           const normKey = normalizePathForKey(k);
@@ -434,7 +337,7 @@ export class JavascriptRunner extends AbstractRunner {
    */
   public killHost(): void {
     this._killHost();
-  }
+  } // fn: killHost
 
   /**
    * Kill the current Node host
@@ -496,32 +399,13 @@ export class JavascriptRunner extends AbstractRunner {
   }
 } // class: JavascriptRunner
 
-type FileCoverageData = {
-  path?: string;
-  statementMap?: { [key: string]: Range };
-  fnMap?: { [key: string]: FunctionMapping };
-  branchMap?: { [key: string]: BranchMapping };
-  s?: Record<string, number>;
-  f?: Record<string, number>;
-  b?: Record<string, number[]>;
-};
-
-type ParsedHostResponse = {
-  seq?: number;
-  tag?: "value" | "timeout" | "skip" | "error";
-  values?: unknown[];
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  coverageData?: Record<string, FileCoverageData>;
-  validators?: Record<string, ValidatorResult>;
-};
-
-function isParsedHostResponse(val: unknown): val is ParsedHostResponse {
-  return typeof val === "object" && val !== null;
-}
-
+/**
+ * Extracts target module/script file path from a NodeJS.Module, string, or FuzzEnv.
+ *
+ * @param module Module object or string file path
+ * @param env Fuzz execution environment
+ * @returns Resolved module file path
+ */
 function getModuleFilename(
   module: NodeJS.Module | string,
   env?: FuzzEnv
@@ -541,12 +425,24 @@ function getModuleFilename(
     return env.function.getModule();
   }
   return "";
-}
+} // fn: getModuleFilename
 
+/**
+ * Checks whether an argument definition represents a UUID string.
+ *
+ * @param arg Argument definition
+ * @returns True if argument is a UUID string
+ */
 function isUuidArg(arg: ArgDef): boolean {
   return arg.getTypeRef() === "UUID" && arg.getType() === ArgTag.STRING;
-}
+} // fn: isUuidArg
 
+/**
+ * Determines the base TypeHint for an argument definition without array dimensions.
+ *
+ * @param arg Argument definition
+ * @returns Base TypeHint description
+ */
 function getBaseTypeHint(arg: ArgDef): TypeHint {
   if (isUuidArg(arg)) {
     return "uuid";
@@ -601,8 +497,14 @@ function getBaseTypeHint(arg: ArgDef): TypeHint {
     default:
       return "default";
   }
-}
+} // fn: getBaseTypeHint
 
+/**
+ * Determines the full TypeHint for an argument definition including array dimensions.
+ *
+ * @param arg Argument definition
+ * @returns TypeHint representation
+ */
 function getTypeHint(arg: ArgDef): TypeHint {
   const dims = arg.getDim();
   let hint: TypeHint = getBaseTypeHint(arg);

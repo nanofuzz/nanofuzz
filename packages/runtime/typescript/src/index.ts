@@ -6,16 +6,45 @@ import { version } from "./version";
 export { version };
 
 /**
- * Simplified single Fuzzer Test Result
+ * Shallow underlying cause of an exception.
+ */
+export type ExceptionCause = {
+  name: string;
+  message: string;
+  stack?: string;
+  isPanic?: true;
+};
+
+/**
+ * Structured details for an uncaught exception or panic.
+ */
+export type ExceptionDetails = {
+  name: string;
+  message: string;
+  stack?: string;
+  isPanic?: true;
+  cause?: ExceptionCause;
+};
+
+/**
+ * Simplified single Fuzzer Test Result represented as a discriminated union on exception.
  */
 export type FuzzTestResult = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   in: any[]; // function input
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   out: any; // function output
-  exception: boolean; // true if an exception was thrown
   timeout: boolean; // true if the fn call timed out
-};
+} & (
+  | {
+      exception: true;
+      exceptionDetails: ExceptionDetails;
+    }
+  | {
+      exception: false;
+      exceptionDetails?: undefined;
+    }
+);
 
 /**
  * Throw to skip a test input due to an unsatisfied assumption.
@@ -38,6 +67,21 @@ export function assume(condition: unknown, message?: string): true {
     throw new UnsatisfiedAssumption(message ?? "Unsatisfied assumption");
   }
   return true;
+}
+
+/**
+ * Evaluates condition for truthiness. If condition is truthy, returns true.
+ * If condition is falsy, throws AssertionError.
+ */
+export function assert(
+  condition: unknown,
+  message?: string
+): asserts condition {
+  if (!condition) {
+    const err = new Error(message ?? "assertion failed");
+    err.name = "AssertionError";
+    throw err;
+  }
 }
 
 /**

@@ -8,11 +8,7 @@ import { ExampleOracle } from "./oracles/ExampleOracle";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import {
-  RunnerCoverage,
-  RunnerResult,
-  ValidatorResult,
-} from "./runners/Types";
+import { CoverageHits, RunnerResult, ValidatorResult } from "./runners/Types";
 import {
   FuzzOptions,
   FuzzPinnedTest,
@@ -35,7 +31,7 @@ export interface FuzzWorkerContext {
 export interface FuzzExecutionOutput {
   result: FuzzTestResult;
   exeOutput?: RunnerResult;
-  coverageHits: RunnerCoverage[];
+  coverageHits: CoverageHits[];
   valTime: number;
   runTime: number;
 }
@@ -156,7 +152,8 @@ export class FuzzExecutor {
     genTime: number = 0,
     transformTime: number = 0,
     cancelFn?: () => boolean,
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    generationCoverageData?: CoverageHits
   ): Promise<FuzzExecutionOutput | undefined> {
     const result: FuzzTestResult = this._createInitialResult(
       candidate,
@@ -173,8 +170,17 @@ export class FuzzExecutor {
       );
     }
 
+    const coverageHits: CoverageHits[] = generationCoverageData
+      ? [generationCoverageData]
+      : [];
+    if (candidate.transformerResult) {
+      for (const item of candidate.transformerResult.results) {
+        if (item.coverageData) coverageHits.push(item.coverageData);
+      }
+    }
+
     if (result.skipped || result.harnessErrors.length > 0) {
-      return { result, coverageHits: [], valTime: 0, runTime: 0 };
+      return { result, coverageHits, valTime: 0, runTime: 0 };
     }
 
     // Call the PUT via the worker runner
@@ -245,10 +251,12 @@ export class FuzzExecutor {
       valTime = performance.now() - startValTime;
     }
 
-    const activeRunners = this._getActiveRunners(worker, candidate);
-    const coverageHits = activeRunners
-      .map((r) => r.lastRunCoverage)
-      .filter((c): c is RunnerCoverage => c !== undefined);
+    // Collect per-execution coverage hits from input transformation and PUT execution
+    for (const item of exeOutput.results) {
+      if (item.coverageData) {
+        coverageHits.push(item.coverageData);
+      }
+    }
 
     return {
       result,
@@ -272,7 +280,7 @@ export class FuzzExecutor {
     result: FuzzTestResult,
     candidate: TransformedInputAndSource,
     generator: CompositeInputGenerator,
-    coverageHits?: RunnerCoverage[]
+    coverageHits?: CoverageHits[]
   ): { measureTime: number } {
     result.category = categorizeResult(result);
 
@@ -319,7 +327,8 @@ export class FuzzExecutor {
     generator: CompositeInputGenerator,
     getEffectiveCancelFn?: () => (() => boolean) | undefined,
     initMeasTime: number = 0,
-    env?: Record<string, string>
+    env?: Record<string, string>,
+    generationCoverageData?: CoverageHits
   ): Promise<
     { result: FuzzTestResult; valTime: number; measureTime: number } | undefined
   > {
@@ -331,7 +340,8 @@ export class FuzzExecutor {
       genTime,
       0,
       cancelFn,
-      env
+      env,
+      generationCoverageData
     );
     if (!exec) {
       return undefined;
@@ -493,9 +503,14 @@ export class FuzzExecutor {
         break;
       case "error":
         result.exception = true;
-        result.exceptionMessage = primary.message;
         result.exceptionDisplay = `(${primary.name}) ${primary.message}`;
-        result.stack = primary.stack;
+        result.exceptionDetails = {
+          name: primary.name,
+          message: primary.message,
+          stack: primary.stack,
+          isPanic: primary.isPanic,
+          cause: primary.cause,
+        };
         break;
       case "timeout":
         result.timeout = true;

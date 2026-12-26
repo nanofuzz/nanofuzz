@@ -957,6 +957,24 @@ def piped(value: int | None) -> None:
     );
   });
 
+  it("unwraps NotRequired annotations and marks TypedDict fields optional", () => {
+    const types = ProgramFactory.fromSource(
+      () => `from typing import NotRequired as Maybe, Optional, TypedDict
+
+class Details(TypedDict):
+    comment: Maybe[Optional[str]]`,
+      "python"
+    ).types;
+
+    const comment = types["Details"].type?.children[0];
+    expect(comment?.optional).toBeTrue();
+    expect(comment?.type?.type).toEqual(ArgTag.UNION);
+    expect(comment?.type?.children.map((child) => child.type?.type)).toEqual([
+      ArgTag.STRING,
+      ArgTag.LITERAL,
+    ]);
+  });
+
   it("recognizes qualified TypedDict bases and composite field annotations", () => {
     const types = ProgramFactory.fromSource(
       () => `class Settings(typing.TypedDict):
@@ -1005,6 +1023,29 @@ class Admin(User):
       "id",
       "role",
     ]);
+  });
+
+  it("resolves the runtime FuzzTestResult validator annotation", () => {
+    const program = new InspectablePythonProgram(
+      () => `from nanofuzz_runtime import FuzzTestResult
+from typing import Literal
+
+def target(value: int) -> int:
+    return value
+
+def targetValidator(result: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:
+    return "pass"`,
+      path.join(__dirname, "runtime-validator.py")
+    );
+
+    expect(program.functionsExported["targetValidator"])
+      .withContext(
+        JSON.stringify(program.functionsNotSupported["targetValidator"])
+      )
+      .toBeDefined();
+    expect(
+      program.functionsExported["targetValidator"].isValidator()
+    ).toBeTrue();
   });
 
   it("does not export ordinary Python classes as TypedDict objects", () => {

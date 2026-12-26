@@ -3,7 +3,8 @@ import path from "node:path";
 import os from "node:os";
 import * as ChildProcess from "node:child_process";
 import * as Config from "../../Config";
-import { CoverageMeasure, isRecordOfFileCoverageData } from "./CoverageMeasure";
+import { CoverageMeasure } from "./CoverageMeasure";
+import { coverageSummary } from "./CoverageMeasureTestHelper";
 import { JavaRunner } from "../runners/java/JavaRunner";
 import { extractJavaStaticCoverage } from "../runners/java/JavaHarness";
 import { JavaCompiler } from "../compilers/java/JavaCompiler";
@@ -144,6 +145,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (resNegative.results[0].tag === "value") {
       expect(resNegative.results[0].value).toBe(5);
     }
@@ -157,8 +161,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
       createDummyResult()
     );
 
-    const currentSummary1 =
-      measurement1.coverageMeasure.current.getCoverageSummary();
+    const currentSummary1 = coverageSummary(
+      measurement1.coverageMeasure.current
+    );
     expect(currentSummary1.statements.total).toBeGreaterThan(0);
     expect(currentSummary1.statements.covered).toBeGreaterThan(0);
     expect(currentSummary1.functions.covered).toBe(1);
@@ -168,6 +173,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (resPositive.results[0].tag === "value") {
       expect(resPositive.results[0].value).toBe(10);
     }
@@ -181,8 +189,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
       createDummyResult()
     );
 
-    const currentSummary2 =
-      measurement2.coverageMeasure.current.getCoverageSummary();
+    const currentSummary2 = coverageSummary(
+      measurement2.coverageMeasure.current
+    );
     expect(currentSummary2.statements.covered).toBeGreaterThan(0);
     expect(currentSummary2.functions.covered).toBe(1);
     expect(currentSummary2.branches.covered).toBe(1);
@@ -318,6 +327,9 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }
@@ -331,7 +343,7 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
       createDummyResult()
     );
 
-    const summary = measurement.coverageMeasure.current.getCoverageSummary();
+    const summary = coverageSummary(measurement.coverageMeasure.current);
     expect(summary.functions.covered).toBe(2);
     expect(summary.statements.covered).toBeGreaterThanOrEqual(2);
 
@@ -519,17 +531,14 @@ public class MainApp {
         importFiles.some((f) => f.toLowerCase().includes("square.java"))
       ).toBeTrue();
 
-      // Verify dynamic hits recorded for external class
+      // Verify dynamic hits on this execution's result item.
       const extFile = importFiles.find((f) =>
         f.toLowerCase().includes("square.java")
       );
       expect(extFile).toBeDefined();
-      const cov = runnerImports.coverageInfo;
-      expect(cov).toBeDefined();
-      expect(isRecordOfFileCoverageData(cov)).toBeTrue();
-      if (!isRecordOfFileCoverageData(cov)) return;
-      const extCov = cov[extFile!];
+      const extCov = resImports.results[0].coverageData?.[extFile!];
       expect(extCov).toBeDefined();
+      if (!extCov) return;
       expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
       expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
       expect(extCov.b["0"]).toEqual([1, 0]);

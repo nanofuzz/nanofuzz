@@ -2,14 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
   RunnerResultItem,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData, FileCoverageData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { normalizeValidatorsMap } from "../Util";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import { isRecord } from "../../../Util";
@@ -39,18 +38,15 @@ export class JavaRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: JavaHost | undefined = undefined;
-  protected _seq = 0;
   protected _compiler?: JavaCompiler = undefined;
   protected _classesDir?: string = undefined;
   protected _fqClassName?: string = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
+  protected _staticCoverage?: CoverageHitsMap = undefined;
   protected _branchSpecsMap?: Record<string, JavaBranchSpec[]> = undefined;
   protected _directImportClasspath: string[] = [];
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   constructor(
     filename: string,
@@ -79,23 +75,9 @@ export class JavaRunner extends AbstractRunner {
   /**
    * Returns accumulated coverage info, if available.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns the coverage info from the most recent test run execution.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback to receive coverage hits after each test execution.
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Prepares the runner, compiles the target if stale, and launches the JVM daemon host.
@@ -165,132 +147,88 @@ export class JavaRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-
-    try {
-      const host = await this._getHost();
-
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
-
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 1000 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: JavaHostResponse = JSONN.unpack(rawResBuf);
-
-      if (this._coverageEnabled && hostPayload.coverageError) {
-        throw new Error(
-          `JavaRunnerHost coverage collection error: ${hostPayload.coverageError}`
-        );
-      }
-
-      // Ingest dynamic coverage data if present
-      let dynamicCoverage: Record<string, FileCoverageData> | undefined;
-      if (hostPayload.jacocoCoverage && this._staticCoverage) {
-        dynamicCoverage = mapDynamicCoverage(
-          this._staticCoverage,
-          hostPayload.jacocoCoverage,
-          this._branchSpecsMap
-        );
-      } else if (
-        hostPayload.coverageData &&
-        isRecordOfFileCoverageData(hostPayload.coverageData)
-      ) {
-        dynamicCoverage = hostPayload.coverageData;
-      }
-
-      if (this._coverageEnabled && this._coverageInfo && dynamicCoverage) {
-        this._lastRunCoverage = dynamicCoverage;
-        for (const fileKey of Object.keys(dynamicCoverage)) {
-          const fileCov = dynamicCoverage[fileKey];
-          const normKey = normalizePathForKey(fileKey);
-          const target =
-            this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-          if (target) {
-            if (fileCov.s && target.s) {
-              for (const sk of Object.keys(fileCov.s)) {
-                target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-              }
-            }
-            if (fileCov.f && target.f) {
-              for (const fk of Object.keys(fileCov.f)) {
-                target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-              }
-            }
-            if (fileCov.b && target.b) {
-              for (const bk of Object.keys(fileCov.b)) {
-                if (!target.b[bk]) {
-                  target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                } else if (Array.isArray(fileCov.b[bk])) {
-                  for (let i = 0; i < fileCov.b[bk].length; i++) {
-                    target.b[bk][i] =
-                      (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                  }
-                }
-              }
-            }
-          }
-        }
-        this._coverageCallback?.(dynamicCoverage);
-      }
-
-      const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
-      }
-      if (results.length !== expectedCount) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
-        );
-      }
-
-      if (results.some((r) => r.tag === "timeout")) {
-        this.killHost();
-      }
-
-      return {
-        results,
-        seq,
-        env: {},
-      };
-    } catch (e: unknown) {
-      this.killHost();
-      const isTimeout =
-        e instanceof Error &&
-        (e.name === "PutTimeout" || e.message.includes("did not respond"));
-
-      if (isTimeout) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-
-      throw e;
-    }
+    return super.run(inputs, timeout, validators, env, repetitions);
   } // fn: run
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _hostTimeoutPadding(): number {
+    return 1000;
+  } // fn: _hostTimeoutPadding
+
+  protected override async _ingestHostPayload(payload: unknown): Promise<void> {
+    if (
+      this._coverageEnabled &&
+      isRecord(payload) &&
+      typeof payload.coverageError === "string"
+    ) {
+      throw new Error(
+        `JavaRunnerHost coverage collection error: ${payload.coverageError}`
+      );
+    }
+  } // fn: _ingestHostPayload
+
+  protected override _transformRunResult(
+    item: RunnerResultItem
+  ): RunnerResultItem {
+    let runnerItem = item;
+    let jacocoCoverage: unknown;
+    if (hasJacocoCoverage(item)) {
+      const { jacocoCoverage: rawCoverage, ...itemWithoutCoverage } = item;
+      runnerItem = itemWithoutCoverage;
+      jacocoCoverage = rawCoverage;
+    }
+    const itemCoverage =
+      this._staticCoverage && isJacocoCoverageRecord(jacocoCoverage)
+        ? mapDynamicCoverage(
+            this._staticCoverage,
+            jacocoCoverage,
+            this._branchSpecsMap
+          )
+        : undefined;
+    const validators = item.validators
+      ? normalizeValidatorsMap(item.validators)
+      : undefined;
+    return {
+      ...runnerItem,
+      ...(itemCoverage ? { coverageData: itemCoverage } : {}),
+      ...(validators ? { validators } : {}),
+    };
+  } // fn: _transformRunResult
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this.killHost();
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    const isTimeout =
+      error.name === "PutTimeout" || error.message.includes("did not respond");
+    if (isTimeout) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter that returns or spawns the JavaHost daemon process.
@@ -362,6 +300,32 @@ export class JavaRunner extends AbstractRunner {
       instrumentClasspath,
     ];
 
+    if (!this._staticCoverage) {
+      const {
+        staticCov,
+        staticCovMap,
+        branchSpecsMap,
+        directImportClasspath: dcp,
+      } = buildJavaHarness(
+        this._filename,
+        this._fn,
+        this._env,
+        this._compiler.options.extraClasspath
+      );
+      this._branchSpecsMap = branchSpecsMap;
+      this._directImportClasspath = dcp;
+      const allStaticCov = staticCovMap ?? { [this._filename]: staticCov };
+      this._coverageInfo = { ...allStaticCov };
+      for (const [fPath, sCov] of Object.entries(allStaticCov)) {
+        const normKey = normalizePathForKey(fPath);
+        if (normKey !== fPath) {
+          this._coverageInfo[normKey] = sCov;
+        }
+      }
+      this._staticCoverage = structuredClone(this._coverageInfo);
+      this._pgmFiles = Object.keys(allStaticCov);
+    }
+
     const host = new JavaHost(javaBin, args, projectPath, process.env, () => {
       if (this._host === host) {
         this._host = undefined;
@@ -421,14 +385,20 @@ export class JavaRunner extends AbstractRunner {
   } // fn: onRunEnd
 } // class: JavaRunner
 
-// ============================================================================
-// Types
-// ============================================================================
+function hasJacocoCoverage(
+  item: RunnerResultItem
+): item is RunnerResultItem & { jacocoCoverage: unknown } {
+  return isRecord(item) && "jacocoCoverage" in item;
+} // fn: hasJacocoCoverage
 
-type JavaHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: unknown;
-  jacocoCoverage?: Record<string, JacocoClassCoverage>;
-  coverageError?: string;
-};
+/**
+ * Type guard verifying whether an unknown value is a record of Jacoco class coverage data.
+ *
+ * @param val Candidate value to inspect
+ * @returns True if `val` is a non-null object
+ */
+function isJacocoCoverageRecord(
+  val: unknown
+): val is Record<string, JacocoClassCoverage> {
+  return typeof val === "object" && val !== null;
+} // fn: isJacocoCoverageRecord

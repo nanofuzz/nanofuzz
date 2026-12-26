@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import * as Config from "../../Config";
-import { CoverageMeasure } from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageHits } from "./CoverageMeasure";
 import { GoRunner } from "../runners/go/GoRunner";
 import { extractGoStaticCoverage } from "../runners/go/GoHarness";
 import { ArgDef } from "../analysis/ArgDef";
@@ -146,8 +146,13 @@ func Abs(x int) int {
       expect(resNeg.results[0].value).toBe(5);
     }
 
-    const dynCov1 = runner.lastRunCoverage;
-    expect(dynCov1).toBeDefined();
+    const dynCov1 = resNeg.results[0].coverageData;
+    expect(isCoverageHits(dynCov1)).toBeTrue();
+    if (isCoverageHits(dynCov1)) {
+      const fc = Object.values(dynCov1)[0];
+      expect(fc.b["0"]).toEqual([1, 0]);
+      expect(fc.f["0"]).toBe(1);
+    }
 
     // Second execution: x >= 0 -> hits branch 1
     const resPos = await runner.run([10]);
@@ -156,8 +161,13 @@ func Abs(x int) int {
       expect(resPos.results[0].value).toBe(10);
     }
 
-    const dynCov2 = runner.lastRunCoverage;
-    expect(dynCov2).toBeDefined();
+    const dynCov2 = resPos.results[0].coverageData;
+    expect(isCoverageHits(dynCov2)).toBeTrue();
+    if (isCoverageHits(dynCov2)) {
+      const fc = Object.values(dynCov2)[0];
+      expect(fc.b["0"]).toEqual([0, 1]);
+      expect(fc.f["0"]).toBe(1);
+    }
 
     runner.killHost();
   });
@@ -264,10 +274,20 @@ func Helper(n int) int {
       expect(res.results[0].value).toBe(10);
     }
 
-    const lastCov = runner.lastRunCoverage;
-    expect(lastCov).toBeDefined();
-    const dynPaths = Object.keys(lastCov!);
-    expect(dynPaths.some((p) => p.endsWith("helper.go"))).toBeTrue();
+    const lastCov = res.results[0].coverageData;
+    expect(isCoverageHits(lastCov)).toBeTrue();
+    if (isCoverageHits(lastCov)) {
+      const helperKey = Object.keys(lastCov).find((p) =>
+        p.endsWith("helper.go")
+      );
+      expect(helperKey).toBeDefined();
+      if (helperKey) {
+        expect(lastCov[helperKey].f["0"]).toBe(1);
+        expect(
+          Object.values(lastCov[helperKey].s).some((h) => h > 0)
+        ).toBeTrue();
+      }
+    }
 
     runner.killHost();
   });
@@ -356,9 +376,14 @@ func Compute(n int) int {
       // Verify dynamic hits recorded for external module
       const extFile = importFiles.find((f) => f.includes("ext_dep"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
-      expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
-      expect(extCov.b["0"]).toEqual([1, 0]);
+      for (const result of resImports.results) {
+        const extCov = result.coverageData?.[extFile!];
+        expect(extCov).toBeDefined();
+        if (extCov) {
+          expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
+          expect(extCov.b["0"]).toEqual([1, 0]);
+        }
+      }
 
       runnerImports.killHost();
     } finally {

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { FileCoverage } from "../fuzzer/measures/CoverageMeasure";
+import { CoverageHitsMap } from "../fuzzer/runners/Types";
 import { TextSpans } from "./TextSpans";
 
 // The number of different heat levels to visualize
@@ -28,7 +28,7 @@ for (let i = 0; i <= GRANULARITY; i++) {
 const rangeCache: {
   [k: string]: {
     ranges: vscode.Range[][];
-    fileMap: FileCoverage;
+    fileMap: SingleFileCoverageMap;
   };
 } = {};
 
@@ -41,7 +41,7 @@ const rangeCache: {
  */
 export function applyCoverageHeatmapToEditor(
   editor: vscode.TextEditor,
-  fileMap: FileCoverage
+  fileMap: SingleFileCoverageMap
 ): void {
   if (!editor.document.lineCount) {
     clearCoverageHeatmapFromEditor(editor);
@@ -76,7 +76,7 @@ export function applyCoverageHeatmapToEditor(
  * @returns `vscode.Range`s bucketed according to hit count
  */
 export function _calculateDecorationRanges(
-  fileMap: FileCoverage,
+  fileMap: SingleFileCoverageMap,
   doc?: vscode.TextDocument
 ): vscode.Range[][] {
   // We use a text span tree to represent the coverage map hierarchically,
@@ -495,3 +495,5 @@ export function clearCoverageHeatmapFromEditor(
   // Invalidate the range cache for this editor
   delete rangeCache[editor.document.fileName];
 } // fn: clearCoverageHeatmapFromEditor
+
+type SingleFileCoverageMap = CoverageHitsMap[string];

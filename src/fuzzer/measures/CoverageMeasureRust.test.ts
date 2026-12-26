@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import * as Config from "../../Config";
 import { CoverageMeasure } from "./CoverageMeasure";
+import { coverageSummary } from "./CoverageMeasureTestHelper";
 import { RustRunner } from "../runners/rust/RustRunner";
 import { instrumentRustSource } from "../runners/rust/RustHarness";
 import { ArgDef } from "../analysis/ArgDef";
@@ -62,9 +63,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     expect(Object.keys(staticCov.branchMap).length).toBe(1);
     expect(staticCov.branchMap["0"].locations.length).toBe(2);
 
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_stmt");
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_fn");
-    expect(instrumentedSrc).toContain("nanofuzz_runtime::coverage::hit_branch");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_stmt");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_fn");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch");
   });
 
   it("extracts branches with bypass exits for if without else", () => {
@@ -84,7 +85,7 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     const branch = staticCov.branchMap["0"];
     expect(branch.locations.length).toBe(2);
     expect(instrumentedSrc).toContain(
-      "else { nanofuzz_runtime::coverage::hit_branch(0, 0, 1); }"
+      "else { unsafe { __nanofuzz_hit_branch(0, 0, 1); }; } "
     );
   });
 
@@ -120,18 +121,10 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
       "/test/helper.rs",
       42
     );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_fn(42, 0);"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_stmt(42,"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_branch(42, 0, 0);"
-    );
-    expect(instrumentedSrc).toContain(
-      "nanofuzz_runtime::coverage::hit_branch(42, 0, 1);"
-    );
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_fn(42, 0);");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_stmt(42,");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch(42, 0, 0);");
+    expect(instrumentedSrc).toContain("__nanofuzz_hit_branch(42, 0, 1);");
   });
 
   it("tracks dynamic line, function, and branch coverage during RustRunner execution", async () => {
@@ -165,6 +158,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     measure.onBeforeNextTestExecution();
     const resNegative = await runner.run([-5], 5000);
     expect(resNegative.results[0].tag).toBe("value");
+    for (const result of resNegative.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement1 = measure.measure(
       {
@@ -175,8 +171,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
       createDummyResult()
     );
 
-    const currentSummary1 =
-      measurement1.coverageMeasure.current.getCoverageSummary();
+    const currentSummary1 = coverageSummary(
+      measurement1.coverageMeasure.current
+    );
     expect(currentSummary1.statements.total).toBeGreaterThan(0);
     expect(currentSummary1.statements.covered).toBeGreaterThan(0);
     expect(currentSummary1.functions.covered).toBe(1);
@@ -186,6 +183,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     measure.onBeforeNextTestExecution();
     const resPositive = await runner.run([10], 5000);
     expect(resPositive.results[0].tag).toBe("value");
+    for (const result of resPositive.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
 
     const measurement2 = measure.measure(
       {
@@ -196,8 +196,9 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
       createDummyResult()
     );
 
-    const currentSummary2 =
-      measurement2.coverageMeasure.current.getCoverageSummary();
+    const currentSummary2 = coverageSummary(
+      measurement2.coverageMeasure.current
+    );
     expect(currentSummary2.branches.covered).toBe(1);
     expect(measurement2.coverageMeasure.globalDelta).toBeGreaterThan(0);
 
@@ -328,6 +329,9 @@ pub fn calculate(x: i32) -> i32 {
     measure.onBeforeNextTestExecution();
     const res = await runner.run([15], 5000);
     expect(res.results[0].tag).toBe("value");
+    for (const result of res.results) {
+      if (result.coverageData) measure.recordHits(result.coverageData);
+    }
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(30);
     }
@@ -341,7 +345,7 @@ pub fn calculate(x: i32) -> i32 {
       createDummyResult()
     );
 
-    const summary = measurement.coverageMeasure.current.getCoverageSummary();
+    const summary = coverageSummary(measurement.coverageMeasure.current);
     expect(summary.functions.covered).toBe(2);
     expect(summary.statements.covered).toBeGreaterThanOrEqual(2);
 
@@ -494,7 +498,9 @@ pub fn calculate(x: i32) -> i32 {
       // Verify dynamic hits recorded for external crate
       const extFile = importFiles.find((f) => f.includes("ext_dep"));
       expect(extFile).toBeDefined();
-      const extCov = runnerImports.coverageInfo![extFile!];
+      const extCov = resImports.results[0].coverageData?.[extFile!];
+      expect(extCov).toBeDefined();
+      if (!extCov) return;
       expect(Object.values(extCov.f).some((h) => h > 0)).toBeTrue();
       expect(Object.values(extCov.s).some((h) => h > 0)).toBeTrue();
       expect(extCov.b["0"]).toEqual([1, 0]);

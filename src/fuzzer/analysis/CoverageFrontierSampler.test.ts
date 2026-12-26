@@ -11,7 +11,6 @@ import {
   CoverageMeasure,
   CoverageMeasurement,
 } from "../measures/CoverageMeasure";
-import { createCoverageMap } from "istanbul-lib-coverage";
 import { FunctionDef } from "./FunctionDef";
 import { InputAndSource } from "../Types";
 import { prompt } from "../generators/AiInputGenerator";
@@ -863,16 +862,25 @@ def root_target(n: int) -> int:
     );
 
     const rootProg = ProgramFactory.fromFile(rootPyFile);
-    const childProg = ProgramFactory.fromFile(childPyFile, undefined, undefined, rootProg.root);
+    const childProg = ProgramFactory.fromFile(
+      childPyFile,
+      undefined,
+      undefined,
+      rootProg.root
+    );
     expect(childProg.isRoot()).toBe(false);
 
     // Reading functions on non-root program should not crash on unresolvable IO TypeRef
     const childFunctions = childProg.functions;
     expect(childFunctions["supported_helper"]).toBeDefined();
-    expect(childFunctions["supported_helper"].getArgDefs()[0].getName()).toBe("x");
+    expect(childFunctions["supported_helper"].getArgDefs()[0].getName()).toBe(
+      "x"
+    );
     expect(childFunctions["unsupported_helper"]).toBeUndefined();
     expect(childProg.functionsNotSupported["unsupported_helper"]).toBeDefined();
-    expect(childProg.functionsNotSupported["unsupported_helper"].argument).toBe("stream");
+    expect(childProg.functionsNotSupported["unsupported_helper"].argument).toBe(
+      "stream"
+    );
   });
 
   it("getCallPath resolves call chains and sample() attaches CallChainFrame skeleton", () => {
@@ -1054,7 +1062,7 @@ class MockReachingCoverageMeasure extends CoverageMeasure {
       type: "measure",
       name: "CoverageMeasure",
       coverageMeasure: {
-        current: createCoverageMap({
+        current: {
           [this._filePath]: {
             path: this._filePath,
             statementMap: {
@@ -1069,8 +1077,8 @@ class MockReachingCoverageMeasure extends CoverageMeasure {
             branchMap: {},
             b: {},
           },
-        }),
-        accum: createCoverageMap({}),
+        },
+        accum: {},
         accumDelta: 1,
         globalDelta: 1,
       },

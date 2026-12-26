@@ -1,10 +1,11 @@
 import { createInstrumenter } from "istanbul-lib-instrument";
-import { createFileCoverage, FileCoverageData } from "istanbul-lib-coverage";
+import { createFileCoverage } from "istanbul-lib-coverage";
 import * as vscode from "vscode";
+import { CoverageHitsMap } from "../fuzzer/runners/Types";
 import { _calculateDecorationRanges } from "./CoverageHeatmap";
 
 declare global {
-  var __coverage__: Record<string, FileCoverageData> | undefined;
+  var __coverage__: CoverageHitsMap | undefined;
 }
 
 function createDocMock(lines: string[]): vscode.TextDocument {
@@ -54,7 +55,7 @@ function createDocMock(lines: string[]): vscode.TextDocument {
 
 describe("CoverageHeatmap decoration ranges", () => {
   it("Line 3: const b = 2 inside while(false) should have 0 hits", () => {
-    const data: FileCoverageData = {
+    const data: CoverageHitsMap[string] = {
       path: "/test.ts",
       statementMap: {
         "0": { start: { line: 1, column: 2 }, end: { line: 1, column: 13 } },
@@ -85,7 +86,7 @@ describe("CoverageHeatmap decoration ranges", () => {
   });
 
   it("Line 6: optionB in multi-line object literal should be covered", () => {
-    const data: FileCoverageData = {
+    const data: CoverageHitsMap[string] = {
       path: "/test.ts",
       statementMap: {
         "0": { start: { line: 1, column: 17 }, end: { line: 4, column: 4 } },
@@ -119,7 +120,7 @@ describe("CoverageHeatmap decoration ranges", () => {
   });
 
   it("Line 12: const b=g inside single-line while(true)", () => {
-    const data: FileCoverageData = {
+    const data: CoverageHitsMap[string] = {
       path: "/test.ts",
       statementMap: {
         "0": { start: { line: 1, column: 12 }, end: { line: 1, column: 13 } },
@@ -194,7 +195,7 @@ describe("CoverageHeatmap decoration ranges", () => {
   });
 
   it("Winsorized square-root scaling handles extreme outlier infinite loop hit counts", () => {
-    const data: FileCoverageData = {
+    const data: CoverageHitsMap[string] = {
       path: "/test.ts",
       statementMap: {
         "0": { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } },
@@ -237,7 +238,7 @@ describe("CoverageHeatmap decoration ranges", () => {
   });
 
   it("Line 12 with comment: const g = 2; /*while(true) {const b=g;}*/; const v=w;", () => {
-    const data: FileCoverageData = {
+    const data: CoverageHitsMap[string] = {
       path: "/test.ts",
       statementMap: {
         "0": { start: { line: 1, column: 2 }, end: { line: 1, column: 13 } },
