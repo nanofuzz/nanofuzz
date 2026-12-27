@@ -8,6 +8,7 @@ import {
   mutantAt,
   anyResult,
   coveredKeys,
+  coverageMapWithHits,
   coverageSummary,
   statsOf,
   resultsStub,
@@ -163,19 +164,24 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
 
       const first = runTest(measure, twoPathNegative, inputAt(0))
         .coverageMeasure.current[pyFileName];
+      const staticFile = measure.getCoverageMap()[pyFileName];
       const maps = {
-        statementMap: structuredClone(first.statementMap),
-        fnMap: structuredClone(first.fnMap),
-        branchMap: structuredClone(first.branchMap),
+        statementMap: structuredClone(staticFile.statementMap),
+        fnMap: structuredClone(staticFile.fnMap),
+        branchMap: structuredClone(staticFile.branchMap),
       };
       expect(first.b).toEqual({ 0: [1, 0] });
 
       const second = runTest(measure, twoPathPositive, inputAt(1))
         .coverageMeasure.current[pyFileName];
 
-      expect(second.statementMap).toEqual(maps.statementMap);
-      expect(second.fnMap).toEqual(maps.fnMap);
-      expect(second.branchMap).toEqual(maps.branchMap);
+      expect(measure.getCoverageMap()[pyFileName].statementMap).toEqual(
+        maps.statementMap
+      );
+      expect(measure.getCoverageMap()[pyFileName].fnMap).toEqual(maps.fnMap);
+      expect(measure.getCoverageMap()[pyFileName].branchMap).toEqual(
+        maps.branchMap
+      );
       expect(second.b).toEqual({ 0: [0, 1] });
     });
 
@@ -186,8 +192,9 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const accum = measurement.coverageMeasure.accum;
       const stats = await measure.getCoverageStats();
 
-      expect(isCoverageHitsMap(current)).toBeTrue();
+      expect(isCoverageHitsMap(current)).toBeFalse();
       expect(isCoverageHitsMap(accum)).toBeTrue();
+      expect(isCoverageHitsMap(measure.getCoverageMap())).toBeTrue();
       expect(Object.getPrototypeOf(current)).toBe(Object.prototype);
       expect(Object.getPrototypeOf(current[pyFileName])).toBe(Object.prototype);
       expect(Object.getPrototypeOf(stats.files[0].fileMap)).toBe(
@@ -356,12 +363,12 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       expect(Object.keys(current).sort()).toEqual([fileA, fileB].sort());
 
       const a = current[fileA];
-      expect(a.s).toEqual({ 0: 0, 1: 1, 2: 1, 3: 0 });
+      expect(a.s).toEqual({ 1: 1, 2: 1 });
       expect(a.f).toEqual({ 0: 1 });
       expect(a.b).toEqual({ 0: [1, 0] });
 
       const b = current[fileB];
-      expect(b.s).toEqual({ 0: 0, 1: 1, 2: 1 });
+      expect(b.s).toEqual({ 1: 1, 2: 1 });
       expect(b.f).toEqual({ 0: 1 });
       expect(b.b).toEqual({});
     });
@@ -373,15 +380,18 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const current = measure.measure(inputAt(0), anyResult).coverageMeasure
         .current;
 
-      expect(Object.keys(current).sort()).toEqual([fileA, fileB].sort());
-      const b = current[fileB];
+      expect(Object.keys(current)).toEqual([fileA]);
+      expect(current[fileB]).toBeUndefined();
+      const b = measure.getCoverageMap()[fileB];
       expect(b.s).toEqual({ 0: 0, 1: 0, 2: 0 });
       expect(b.f).toEqual({ 0: 0 });
 
       expect(current[fileA].f).toEqual({ 0: 1 });
       expect(current[fileA].b).toEqual({ 0: [1, 0] });
 
-      const summary = coverageSummary(current);
+      const summary = coverageSummary(
+        coverageMapWithHits(measure.getCoverageMap(), current)
+      );
       expect(summary.statements.total).toEqual(7);
       expect(summary.statements.covered).toEqual(2);
       expect(summary.functions.total).toEqual(2);
@@ -448,14 +458,9 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       const second = measure.measure(inputAt(1), anyResult).coverageMeasure
         .current;
 
-      expect(second[fileB].s).toEqual({ 0: 0, 1: 0, 2: 0 });
-      expect(second[fileB].f).toEqual({ 0: 0 });
-      expect(second[fileA].s).toEqual({
-        0: 0,
-        1: 1,
-        2: 0,
-        3: 1,
-      });
+      expect(Object.keys(second)).toEqual([fileA]);
+      expect(second[fileA].s).toEqual({ 1: 1, 3: 1 });
+      expect(second[fileA].f).toEqual({ 0: 1 });
       expect(second[fileA].b).toEqual({ 0: [0, 1] });
     });
 
@@ -472,16 +477,11 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
         .current;
 
       expect(Object.keys(current).sort()).toEqual([dirCore, dirUtil].sort());
-      expect(current[dirCore].path).toEqual(dirCore);
-      expect(current[dirUtil].path).toEqual(dirUtil);
-      expect(current[dirCore].s).toEqual({
-        0: 0,
-        1: 1,
-        2: 1,
-        3: 0,
-      });
+      expect(measure.getCoverageMap()[dirCore].path).toEqual(dirCore);
+      expect(measure.getCoverageMap()[dirUtil].path).toEqual(dirUtil);
+      expect(current[dirCore].s).toEqual({ 1: 1, 2: 1 });
       expect(current[dirCore].b).toEqual({ 0: [1, 0] });
-      expect(current[dirUtil].s).toEqual({ 0: 0, 1: 1, 2: 1 });
+      expect(current[dirUtil].s).toEqual({ 1: 1, 2: 1 });
       expect(current[dirUtil].b).toEqual({});
     });
 
@@ -496,18 +496,16 @@ describe("fuzzer/measures/CoverageMeasure: core logic", () => {
       measure.record({ [pkgUtil]: twoPathNegative });
       const first = measure.measure(inputAt(0), anyResult).coverageMeasure;
 
-      expect(Object.keys(first.current).sort()).toEqual(
-        [libUtil, pkgUtil].sort()
-      );
+      expect(Object.keys(first.current)).toEqual([pkgUtil]);
       expect(first.current[pkgUtil].b).toEqual({ 0: [1, 0] });
-      expect(first.current[libUtil].b).toEqual({ 0: [0, 0] });
+      expect(first.current[libUtil]).toBeUndefined();
       expect(first.globalDelta).toEqual(4);
 
       measure.record({ [libUtil]: twoPathPositive });
       const second = measure.measure(inputAt(1), anyResult).coverageMeasure;
 
       expect(second.current[libUtil].b).toEqual({ 0: [0, 1] });
-      expect(second.current[pkgUtil].b).toEqual({ 0: [0, 0] });
+      expect(second.current[pkgUtil]).toBeUndefined();
       expect(second.globalDelta).toEqual(4);
     });
   });

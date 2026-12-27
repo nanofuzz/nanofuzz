@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { FuzzTestResult, InputAndSource } from "../Types";
 import { AbstractMeasure, BaseMeasurement } from "./AbstractMeasure";
 import { CoverageMeasure } from "./CoverageMeasure";
@@ -64,12 +65,19 @@ export class FailedTestMeasure extends AbstractMeasure {
     let coverageMapData: string | undefined = undefined;
     const getCoverageMapData = (): string => {
       if (coverageMapData === undefined) {
-        coverageMapData =
-          this._covMeasure && this._covMeasure.hasCoverage(input.tick)
-            ? JSON.stringify(
-                this._covMeasure.getCoverage(input.tick).coverageMeasure.current
+        if (this._covMeasure && this._covMeasure.hasCoverage(input.tick)) {
+          coverageMapData = createHash("sha256")
+            .update(
+              JSON.stringify(
+                Array.from(
+                  this._covMeasure.getCoverageHitSlots(input.tick)
+                ).sort((a, b) => a - b)
               )
-            : "";
+            )
+            .digest("hex");
+        } else {
+          coverageMapData = "";
+        }
       }
       return coverageMapData;
     };

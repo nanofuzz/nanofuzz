@@ -653,6 +653,7 @@ function findReachingInputs(
   const seen = new Set<string>();
   const leaders = leaderboard.getLeaders().sort((a, b) => b.score - a.score);
   const targetNormPath = normalizePathForKey(candidate.filePath);
+  const coverageMap = covMeasure.getCoverageMap();
 
   for (const item of leaders) {
     const tick = item.leader.tick;
@@ -661,19 +662,20 @@ function findReachingInputs(
     }
 
     const meas = covMeasure.getCoverage(tick);
-    const currentCov = meas?.coverageMeasure?.current;
-    if (!currentCov) continue;
+    const currentHits = meas?.coverageMeasure?.current;
+    if (!currentHits) continue;
 
-    const matchingFile = Object.keys(currentCov).find(
+    const matchingFile = Object.keys(currentHits).find(
       (file) => normalizePathForKey(file) === targetNormPath
     );
 
     if (matchingFile) {
-      const fileCov = currentCov[matchingFile];
-      if (fileCov?.s && fileCov?.statementMap) {
-        const hitInTarget = Object.entries(fileCov.s).some(([key, hits]) => {
+      const fileHits = currentHits[matchingFile];
+      const staticFile = coverageMap[matchingFile];
+      if (fileHits?.s && staticFile?.statementMap) {
+        const hitInTarget = Object.entries(fileHits.s).some(([key, hits]) => {
           if (hits <= 0) return false;
-          const stmt = fileCov.statementMap[key];
+          const stmt = staticFile.statementMap[key];
           if (!stmt) return false;
           const line = stmt.start.line;
           return line >= candidate.startLine && line <= candidate.endLine;

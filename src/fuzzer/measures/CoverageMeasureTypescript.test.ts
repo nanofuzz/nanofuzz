@@ -92,9 +92,15 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
     const { measure, absValue } = load(1, src);
     measure.onBeforeNextTestExecution();
     absValue(n);
-    return measure.measure(inputAt(0), anyResult).coverageMeasure.current[
-      jsFileName
-    ];
+    const current = measure.measure(inputAt(0), anyResult).coverageMeasure
+      .current[jsFileName] ?? { s: {}, f: {}, b: {} };
+    const staticFile = measure.getCoverageMap()[jsFileName];
+    return {
+      ...staticFile,
+      s: { ...staticFile.s, ...current.s },
+      f: { ...staticFile.f, ...current.f },
+      b: { ...staticFile.b, ...current.b },
+    };
   }; // fn: coverageOfCall
 
   // ------------------------------------------------------------------

@@ -44,6 +44,7 @@ export class CoverageMeasure extends AbstractMeasure {
   protected _slots: CoverageSlot[] = [];
   protected _globalHitCounts = new Uint32Array(8192);
   protected _currentTestHitSlots: number[] = [];
+  protected _coverageMap?: CoverageHitsMap;
 
   /**
    * Returns the measure's persistent options identifier.
@@ -71,6 +72,7 @@ export class CoverageMeasure extends AbstractMeasure {
     this._slots = [];
     this._globalHitCounts = new Uint32Array(8192);
     this._currentTestHitSlots = [];
+    this._coverageMap = undefined;
 
     const runnerList = Array.isArray(runners) ? runners : [runners];
     this._runners = runnerList;
@@ -207,7 +209,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param input test candidate input and metadata
    * @param result fuzz test result
    * @param telemetry optional runner telemetry bag
-    * @returns coverage measurement with lazy coverage maps
+   * @returns coverage measurement with lazy coverage maps
    */
   public override measure(
     input: InputAndSource,
@@ -293,11 +295,11 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    // Construct measurement with lazy on-demand coverage map synthesis
-    let cachedCurrent: CoverageHitsMap | undefined;
+    // Construct measurement with lazy on-demand hit synthesis
+    let cachedCurrent: CoverageHits | undefined;
     let cachedAccum: CoverageHitsMap | undefined;
-    const synthesizeCurrent = (): CoverageHitsMap =>
-      this._synthesizeMapFromSlots(hitSlots);
+    const synthesizeCurrent = (): CoverageHits =>
+      this._synthesizeHitsFromSlots(hitSlots);
     const synthesizeAccum = (): CoverageHitsMap => {
       const activeLineage = rootNode ? rootNode.lineageHitCounts : nodeLineage;
       return this._synthesizeMapFromLineage(activeLineage, hitSlots);
@@ -309,7 +311,7 @@ export class CoverageMeasure extends AbstractMeasure {
       coverageMeasure: {
         globalDelta,
         accumDelta,
-        get current(): CoverageHitsMap {
+        get current(): CoverageHits {
           if (!cachedCurrent) {
             cachedCurrent = synthesizeCurrent();
           }
@@ -329,6 +331,7 @@ export class CoverageMeasure extends AbstractMeasure {
       input,
       pred,
       meas,
+      hitSlots,
       refCount: 0,
       lineageHitCounts: !pred ? nodeLineage : undefined,
     };
@@ -388,6 +391,32 @@ export class CoverageMeasure extends AbstractMeasure {
     }
     throw new Error(`No coverage data for "${tick}"`);
   } // fn: getCoverage
+
+  /**
+   * Retrieves the deduplicated slot IDs reached by one test.
+   *
+   * @param tick test input tick
+   * @returns immutable view of the measurement's hit slots
+   */
+  public getCoverageHitSlots(tick: number): readonly number[] {
+    const node = this._history.get(tick);
+    if (node) {
+      return node.hitSlots;
+    }
+    throw new Error(`No coverage data for "${tick}"`);
+  } // fn: getCoverageHitSlots
+
+  /**
+   * Retrieves the cached static Istanbul layout for registered files.
+   *
+   * @returns static file and source-location metadata with zeroed counters
+   */
+  public getCoverageMap(): CoverageHitsMap {
+    if (!this._coverageMap) {
+      this._coverageMap = this._snapshotZero();
+    }
+    return this._coverageMap;
+  } // fn: getCoverageMap
 
   /**
    * Builds run-wide coverage statistics from registered slots and hit counts.
@@ -572,7 +601,9 @@ export class CoverageMeasure extends AbstractMeasure {
    * @param data source coverage record
    * @returns copied maps and counters, including independent branch arrays
    */
-  public static file_snapshot(data: CoverageHitsMap[string]): CoverageHitsMap[string] {
+  protected static _fileSnapshot(
+    data: CoverageHitsMap[string]
+  ): CoverageHitsMap[string] {
     const fileData = createFileCoverage(data).data;
     const b: FileCoverageData["b"] = {};
     for (const bKey of Object.keys(fileData.b)) {
@@ -585,7 +616,7 @@ export class CoverageMeasure extends AbstractMeasure {
    * Merges positive hit counters from another map into an accumulated map.
    *
    * @param accum destination coverage map, updated in place
-  * @param new_cov source coverage map
+   * @param new_cov source coverage map
    * @param activeFiles optional subset of source paths to merge
    * @returns number of previously uncovered slots added to the destination
    */
@@ -609,7 +640,9 @@ export class CoverageMeasure extends AbstractMeasure {
       return normPathsHolder.map;
     };
 
-    const filesToMerge = activeFiles ? Array.from(activeFiles) : Object.keys(other);
+    const filesToMerge = activeFiles
+      ? Array.from(activeFiles)
+      : Object.keys(other);
     const availableFiles = Object.keys(other);
 
     for (const filePath of filesToMerge) {
@@ -674,7 +707,7 @@ export class CoverageMeasure extends AbstractMeasure {
           }
         }
       } else {
-        const snapshot = CoverageMeasure.file_snapshot(fc);
+        const snapshot = CoverageMeasure._fileSnapshot(fc);
         accum[snapshot.path] = snapshot;
         if (normPathsHolder.map !== null) {
           const normPath = normalizePathForKey(fc.path);
@@ -803,6 +836,7 @@ export class CoverageMeasure extends AbstractMeasure {
     const normKey = normalizePathForKey(fileKey);
     let entry = this._files.get(normKey);
     if (!entry) {
+      this._coverageMap = undefined;
       entry = {
         path: fileCov.path ?? fileKey,
         template: {
@@ -942,6 +976,44 @@ export class CoverageMeasure extends AbstractMeasure {
   } // fn: _synthesizeMapFromSlots
 
   /**
+   * Synthesizes sparse Istanbul hit counters from the supplied slots.
+   *
+   * @param hitSlots deduplicated slot indices reached by one test
+   * @returns per-file hit counters without static map metadata
+   */
+  protected _synthesizeHitsFromSlots(hitSlots: number[]): CoverageHits {
+    const data: CoverageHits = {};
+
+    for (const slot of hitSlots) {
+      const info = this._slots[slot];
+      if (!info) continue;
+
+      let fileHits = data[info.entry.path];
+      if (!fileHits) {
+        fileHits = { s: {}, f: {}, b: {} };
+        data[info.entry.path] = fileHits;
+      }
+
+      if (info.type === "s") {
+        fileHits.s[info.id] = 1;
+      } else if (info.type === "f") {
+        fileHits.f[info.id] = 1;
+      } else if (info.type === "b") {
+        const dot = info.id.indexOf(".");
+        const branchId = info.id.substring(0, dot);
+        const arm = Number(info.id.substring(dot + 1));
+        const branch = info.entry.template.branchMap[branchId];
+        if (!fileHits.b[branchId]) {
+          fileHits.b[branchId] = Array(branch.locations.length).fill(0);
+        }
+        fileHits.b[branchId][arm] = 1;
+      }
+    }
+
+    return data;
+  } // fn: _synthesizeHitsFromSlots
+
+  /**
    * Synthesizes coverage from a lineage counter vector, or falls back to one run.
    *
    * @param lineage accumulated lineage hit counts, if available
@@ -1041,7 +1113,7 @@ export class CoverageMeasure extends AbstractMeasure {
     if (this._coverageData) {
       const snapshot: CoverageMapData = {};
       for (const [k, v] of Object.entries(this._coverageData)) {
-        snapshot[k] = CoverageMeasure.file_snapshot(v);
+        snapshot[k] = CoverageMeasure._fileSnapshot(v);
       }
       return snapshot;
     }
@@ -1057,8 +1129,8 @@ export class CoverageMeasure extends AbstractMeasure {
    *
    * @returns zeroed coverage-map data
    */
-  protected _snapshotZero(): CoverageMapData {
-    const snapshot: CoverageMapData = {};
+  protected _snapshotZero(): CoverageHitsMap {
+    const snapshot: CoverageHitsMap = {};
     for (const entry of this._files.values()) {
       snapshot[entry.path] = this._createEmptyFileCoverage(entry);
     }
@@ -1171,7 +1243,7 @@ interface FileSchemaEntry {
 export type CoverageMeasurement = BaseMeasurement & {
   name: string;
   coverageMeasure: {
-    current: CoverageHitsMap;
+    current: CoverageHits;
     accum: CoverageHitsMap;
     accumDelta: number;
     globalDelta: number;
@@ -1182,6 +1254,7 @@ export type CoverageMeasurementNode = {
   input: InputAndSource;
   pred: CoverageMeasurementNode | undefined;
   meas: CoverageMeasurement;
+  hitSlots: readonly number[];
   refCount: number;
   lineageHitCounts?: Uint32Array;
 };
