@@ -1339,6 +1339,63 @@ def loop_timeout(n: int) -> int:
     }
   });
 
+  it("does not let a PUT swallow its timeout with except Exception", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-timeout-catch-");
+    const pyPath = path.join(tmpDir, "timeout_catch_test.py");
+    const pyCode = `
+def catches_timeout(n: int) -> int:
+    if n > 0:
+        try:
+            while True:
+                pass
+        except Exception:
+            return 42
+    return 7
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def catches_timeout(n: int) -> int:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["catches_timeout"];
+      const env = createFuzzEnv(fnDef);
+      const runner = new PythonRunner(pyPath, "catches_timeout", env);
+      await runner.onRunStart();
+
+      try {
+        const timeoutRes = await runner.run([1], 100);
+        expect(timeoutRes.results[0].tag).toBe("timeout");
+
+        const fastRes = await runner.run([0], 0);
+        const fastResult = fastRes.results[0];
+        expect(fastResult.tag).toBe("value");
+        if (fastResult.tag === "value") {
+          expect(fastResult.value).toBe(7);
+        }
+      } finally {
+        await runner.onRunEnd();
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
   (process.platform === "win32" ? xit : it)(
     "kills PythonRunnerHost when memory usage exceeds configured limit",
     async () => {

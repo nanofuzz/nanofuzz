@@ -1,4 +1,5 @@
 import { JestAdapter } from "./JestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzTests, FuzzOptions } from "../../Types";
 import { ArgOptions, ArgTag } from "../../analysis/Types";
 import * as fs from "node:fs";
@@ -142,6 +143,7 @@ describe("fuzzer/adapters/jest/JestAdapter:", () => {
 
     const out = new JestAdapter(tests, "mymodule.ts").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain('it("sampleFn.0.expect"');
     expect(out).toContain('it("sampleFn.0.prop.Validator"');
     expect(out).toContain('it("sampleFn.1.expect"');

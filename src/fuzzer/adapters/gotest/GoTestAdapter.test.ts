@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import * as ChildProcess from "node:child_process";
 import { GoTestAdapter } from "./GoTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import { FuzzTests } from "../../Types";
 import * as Parser from "../ParserAdapter";
@@ -92,6 +93,7 @@ func Add(a, b int) int {
     expect(adapter.filename.endsWith("math_nanofuzz_test.go")).toBeTrue();
 
     const output = adapter.toString();
+    expect(output).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(output).toContain("package mathutil");
     expect(output).toContain('"testing"');
     expect(output).toContain('"reflect"');
