@@ -1393,19 +1393,78 @@ def add_oneValidator(r) -> str:
       const runner = new PythonRunner(pyPath, "add_one", env);
       await runner.onRunStart();
 
-      const initialPid = runner.pid;
-      const res = await runner.run([5], 100, ["add_oneValidator"]);
-      expect(res.results[0].tag).toBe("value");
-      if (res.results[0].tag === "value") {
-        expect(res.results[0].value).toBe(6);
+      try {
+        const initialPid = runner.pid;
+        const res = await runner.run([5], 100, ["add_oneValidator"]);
+        expect(res.results[0].tag).toBe("value");
+        if (res.results[0].tag === "value") {
+          expect(res.results[0].value).toBe(6);
+        }
+        expect(res.results[0].validators?.["add_oneValidator"]).toEqual({
+          tag: "timeout",
+        });
+        expect(runner.restarts.length).toBe(0);
+        expect(runner.pid).toBe(initialPid);
+      } finally {
+        await runner.onRunEnd();
       }
-      expect(res.results[0].validators?.["add_oneValidator"]).toEqual({
-        tag: "timeout",
-      });
-      expect(runner.restarts.length).toBe(0);
-      expect(runner.pid).toBe(initialPid);
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
 
-      await runner.onRunEnd();
+  it("does not let a PUT swallow its timeout with except Exception", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-timeout-catch-");
+    const pyPath = path.join(tmpDir, "timeout_catch_test.py");
+    const pyCode = `
+def catches_timeout(n: int) -> int:
+    if n > 0:
+        try:
+            while True:
+                pass
+        except Exception:
+            return 42
+    return 7
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def catches_timeout(n: int) -> int:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["catches_timeout"];
+      const env = createFuzzEnv(fnDef);
+      const runner = new PythonRunner(pyPath, "catches_timeout", env);
+      await runner.onRunStart();
+
+      try {
+        const timeoutRes = await runner.run([1], 100);
+        expect(timeoutRes.results[0].tag).toBe("timeout");
+
+        const fastRes = await runner.run([0], 0);
+        const fastResult = fastRes.results[0];
+        expect(fastResult.tag).toBe("value");
+        if (fastResult.tag === "value") {
+          expect(fastResult.value).toBe(7);
+        }
+      } finally {
+        await runner.onRunEnd();
+      }
     } finally {
       try {
         fs.rmSync(tmpDir, {
@@ -1451,20 +1510,22 @@ def slow_or_fast(hang: bool, a: int) -> int:
       const runner = new PythonRunner(pyPath, "slow_or_fast", env);
       await runner.onRunStart();
 
-      const initialPid = runner.pid;
-      // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
-      const res = await runner.run([false, 10], 500, [], undefined, 3);
-      expect(res.results.length).toBe(3);
-      for (const item of res.results) {
-        expect(item.tag).toBe("value");
-        if (item.tag === "value") {
-          expect(item.value).toBe(11);
+      try {
+        const initialPid = runner.pid;
+        // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+        const res = await runner.run([false, 10], 500, [], undefined, 3);
+        expect(res.results.length).toBe(3);
+        for (const item of res.results) {
+          expect(item.tag).toBe("value");
+          if (item.tag === "value") {
+            expect(item.value).toBe(11);
+          }
         }
+        expect(runner.restarts.length).toBe(0);
+        expect(runner.pid).toBe(initialPid);
+      } finally {
+        await runner.onRunEnd();
       }
-      expect(runner.restarts.length).toBe(0);
-      expect(runner.pid).toBe(initialPid);
-
-      await runner.onRunEnd();
     } finally {
       try {
         fs.rmSync(tmpDir, {
