@@ -1,5 +1,5 @@
 import { CoverageMeasure, CodeCoverageMeasureStats } from "./CoverageMeasure";
-import { CoverageHitsMap } from "../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../runners/Types";
 import {
   FuzzEnv,
   FuzzGeneratorStatsBase,
@@ -106,7 +106,7 @@ export function mutantAt(tick: number, from?: number): InputAndSource {
   };
 } // fn: mutantAt
 
-export function coveredKeys(map: CoverageHitsMap): string[] {
+export function coveredKeys(map: CoverageHits | CoverageHitsMap): string[] {
   const keys: string[] = [];
   for (const [file, fileCoverage] of Object.entries(map)) {
     for (const [k, hits] of Object.entries(fileCoverage.s)) {
@@ -124,7 +124,7 @@ export function coveredKeys(map: CoverageHitsMap): string[] {
   return keys.sort();
 } // fn: coveredKeys
 
-export function coveredCounts(map: CoverageHitsMap): {
+export function coveredCounts(map: CoverageHits | CoverageHitsMap): {
   functions: number;
   statements: number;
   branches: number;
@@ -143,6 +143,44 @@ export function coveredCounts(map: CoverageHitsMap): {
   }
   return counts;
 } // fn: coveredCounts
+
+export function coverageMapWithHits(
+  coverageMap: CoverageHitsMap,
+  hits: CoverageHits
+): CoverageHitsMap {
+  const result: CoverageHitsMap = {};
+  for (const [file, fileCoverage] of Object.entries(coverageMap)) {
+    const fileHits = hits[file];
+    result[file] = {
+      ...fileCoverage,
+      s: { ...fileCoverage.s, ...fileHits?.s },
+      f: { ...fileCoverage.f, ...fileHits?.f },
+      b: Object.fromEntries(
+        Object.entries(fileCoverage.b).map(([branch, arms]) => [
+          branch,
+          [...arms],
+        ])
+      ),
+    };
+    for (const [branch, arms] of Object.entries(fileHits?.b ?? {})) {
+      const branchHits = result[file].b[branch];
+      if (!branchHits) {
+        throw new Error(
+          `Coverage map is missing branch "${branch}" in "${file}"`
+        );
+      }
+      for (let arm = 0; arm < arms.length; arm++) {
+        if (arms[arm] > 0) branchHits[arm] = arms[arm];
+      }
+    }
+  }
+  for (const file of Object.keys(hits)) {
+    if (!result[file]) {
+      throw new Error(`Coverage map is missing file "${file}"`);
+    }
+  }
+  return result;
+} // fn: coverageMapWithHits
 
 export function coverageSummary(map: CoverageHitsMap): {
   statements: { total: number; covered: number; pct: number };

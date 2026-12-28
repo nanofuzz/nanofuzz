@@ -1064,17 +1064,8 @@ class MockReachingCoverageMeasure extends CoverageMeasure {
       coverageMeasure: {
         current: {
           [this._filePath]: {
-            path: this._filePath,
-            statementMap: {
-              "0": {
-                start: { line: 2, column: 0 },
-                end: { line: 2, column: 20 },
-              },
-            },
             s: { "0": 1 },
-            fnMap: {},
             f: {},
-            branchMap: {},
             b: {},
           },
         },
@@ -1084,4 +1075,25 @@ class MockReachingCoverageMeasure extends CoverageMeasure {
       },
     };
   } // fn: getCoverage
+
+  public override getCoverageMap(): ReturnType<
+    CoverageMeasure["getCoverageMap"]
+  > {
+    return {
+      [this._filePath]: {
+        path: this._filePath,
+        statementMap: {
+          "0": {
+            start: { line: 2, column: 0 },
+            end: { line: 2, column: 20 },
+          },
+        },
+        s: { "0": 0 },
+        fnMap: {},
+        f: {},
+        branchMap: {},
+        b: {},
+      },
+    };
+  } // fn: getStaticCoverageMap
 } // class: MockReachingCoverageMeasure
