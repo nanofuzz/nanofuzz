@@ -10,6 +10,7 @@ import * as Config from "../../../Config";
 import { CompilerStaleness } from "../Types";
 import { JavaCompilerError, JavaCompilerErrorDetails } from "./Types";
 import { JavaProgram } from "../../analysis/java/JavaProgram";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 /**
  * A Java compiler wrapper for javac and Java projects (Maven, Gradle, and standalone).
@@ -339,15 +340,14 @@ export class JavaCompiler {
    * Compiles the Java file asynchronously.
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new JavaCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new JavaCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**

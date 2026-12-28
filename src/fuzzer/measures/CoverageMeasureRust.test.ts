@@ -3,7 +3,10 @@ import path from "node:path";
 import os from "node:os";
 import * as Config from "../../Config";
 import { CoverageMeasure } from "./CoverageMeasure";
-import { coverageSummary } from "./CoverageMeasureTestHelper";
+import {
+  coverageMapWithHits,
+  coverageSummary,
+} from "./CoverageMeasureTestHelper";
 import { RustRunner } from "../runners/rust/RustRunner";
 import { instrumentRustSource } from "../runners/rust/RustHarness";
 import { ArgDef } from "../analysis/ArgDef";
@@ -168,7 +171,10 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     );
 
     const currentSummary1 = coverageSummary(
-      measurement1.coverageMeasure.current
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement1.coverageMeasure.current
+      )
     );
     expect(currentSummary1.statements.total).toBeGreaterThan(0);
     expect(currentSummary1.statements.covered).toBeGreaterThan(0);
@@ -193,7 +199,10 @@ describe("fuzzer/measures/CoverageMeasure: Rust", () => {
     );
 
     const currentSummary2 = coverageSummary(
-      measurement2.coverageMeasure.current
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement2.coverageMeasure.current
+      )
     );
     expect(currentSummary2.branches.covered).toBe(1);
     expect(measurement2.coverageMeasure.globalDelta).toBeGreaterThan(0);
@@ -282,7 +291,12 @@ pub fn calculate(x: i32) -> i32 {
       createDummyResult()
     );
 
-    const summary = coverageSummary(measurement.coverageMeasure.current);
+    const summary = coverageSummary(
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement.coverageMeasure.current
+      )
+    );
     expect(summary.functions.covered).toBe(2);
     expect(summary.statements.covered).toBeGreaterThanOrEqual(2);
 

@@ -128,6 +128,16 @@ describe("fuzzer/compilers/java/JavaCompiler: ", () => {
     expect(compiler.isStale()).toBeFalse();
   });
 
+  it("compiles a valid Java file asynchronously", async () => {
+    const javaFile = path.join(tempDir, "AsyncSample.java");
+    fs.writeFileSync(
+      javaFile,
+      "public class AsyncSample { public int value() { return 1; } }"
+    );
+
+    await expectAsync(JavaCompiler.compileAsync(javaFile)).toBeResolved();
+  });
+
   it("compiles a Java file importing com.nanofuzz.runtime without errors", () => {
     const sampleJava = path.join(tempDir, "HarnessSample.java");
     fs.writeFileSync(
@@ -271,6 +281,18 @@ public class HarnessSample {
       expect(diag.span?.line).toBe(3);
       expect(diag.span?.col).toBeGreaterThan(0);
     }
+  });
+
+  it("preserves JavaCompilerError from asynchronous compilation", async () => {
+    const brokenFile = path.join(tempDir, "AsyncBroken.java");
+    fs.writeFileSync(
+      brokenFile,
+      "public class AsyncBroken { public int value() { return missing; } }"
+    );
+
+    await expectAsync(
+      JavaCompiler.compileAsync(brokenFile)
+    ).toBeRejectedWithError(JavaCompilerError);
   });
 
   it("integrates with CompilerFactory", () => {

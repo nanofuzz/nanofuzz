@@ -8,6 +8,7 @@ import * as Config from "../../../Config";
 import { findInAncestor } from "../../Util";
 import { CompilerStaleness } from "../Types";
 import { VirgilCompilerError, VirgilCompilerErrorDetails } from "./Types";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 export interface VirgilCompilerOptions {
   tmpDir: string;
@@ -219,15 +220,14 @@ export class VirgilCompiler {
    * @returns Promise resolving when compilation completes
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new VirgilCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new VirgilCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**

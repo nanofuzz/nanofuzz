@@ -12,7 +12,9 @@ import { FuzzTestResult, InputAndSource } from "../Types";
 
 class MockCoverageMeasure extends CoverageMeasure {
   public coverageMapPerTick = new Map<number, CoverageHitsMap>();
+  public coverageSlotsPerTick = new Map<number, readonly number[]>();
   public getCoverageCallCount = 0;
+  public getCoverageHitSlotsCallCount = 0;
   public hasCoverageCallCount = 0;
 
   public hasCoverage(tick: number): boolean {
@@ -35,6 +37,11 @@ class MockCoverageMeasure extends CoverageMeasure {
     };
   } // fn: getCoverage
 
+  public override getCoverageHitSlots(tick: number): readonly number[] {
+    this.getCoverageHitSlotsCallCount++;
+    return this.coverageSlotsPerTick.get(tick) ?? [];
+  } // fn: getCoverageHitSlots
+
   public recordHits(_coverageData: unknown): void {
     return;
   } // fn: recordHits
@@ -43,6 +50,12 @@ class MockCoverageMeasure extends CoverageMeasure {
     return 0;
   } // fn: delta
 } // class: MockCoverageMeasure
+
+class InspectableFailedTestMeasure extends FailedTestMeasure {
+  public pseudoBugKeys(validator: number): string[] {
+    return Object.keys(this._pseudoBugsData[validator] ?? {});
+  } // fn: pseudoBugKeys
+} // class: InspectableFailedTestMeasure
 
 describe("FailedTestMeasure", () => {
   const dummyInput: InputAndSource = {
@@ -108,6 +121,7 @@ describe("FailedTestMeasure", () => {
     expect(result.failedTestMeasure.pseudoBugsDelta).toBe(0);
     expect(mockCov.hasCoverageCallCount).toBe(0);
     expect(mockCov.getCoverageCallCount).toBe(0);
+    expect(mockCov.getCoverageHitSlotsCallCount).toBe(0);
     expect(measure.delta(result)).toBe(0);
   }); // fn: it
 
@@ -131,8 +145,38 @@ describe("FailedTestMeasure", () => {
     expect(result.failedTestMeasure.current).toEqual([0]);
     expect(result.failedTestMeasure.pseudoBugsDelta).toBe(1);
     expect(mockCov.hasCoverageCallCount).toBe(1);
-    expect(mockCov.getCoverageCallCount).toBe(1);
+    expect(mockCov.getCoverageCallCount).toBe(0);
+    expect(mockCov.getCoverageHitSlotsCallCount).toBe(1);
     expect(measure.delta(result)).toBe(1);
+  }); // fn: it
+
+  it("retains a fixed-size coverage fingerprint instead of the coverage map", () => {
+    const coverageMap = {
+      "foo.js": {
+        path: "foo.js",
+        statementMap: {
+          0: {
+            start: { line: 1, column: 0 },
+            end: { line: 1, column: 1 },
+          },
+        },
+        s: { 0: 1 },
+        b: {},
+        f: {},
+        fnMap: {},
+        branchMap: {},
+      },
+    };
+    const mockCov = new MockCoverageMeasure();
+    mockCov.coverageMapPerTick.set(1, coverageMap);
+    mockCov.coverageSlotsPerTick.set(1, [9, 2, 6]);
+    const measure = new InspectableFailedTestMeasure(mockCov);
+
+    measure.measure(dummyInput, createFailingResult());
+
+    const [coverageKey] = measure.pseudoBugKeys(0);
+    expect(coverageKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(coverageKey).not.toContain("statementMap");
   }); // fn: it
 
   it("does not report a new pseudo bug for identical failure and coverage", () => {
@@ -148,6 +192,7 @@ describe("FailedTestMeasure", () => {
         branchMap: {},
       },
     });
+    mockCov.coverageSlotsPerTick.set(1, [2, 1]);
     const measure = new FailedTestMeasure(mockCov);
 
     const first = measure.measure(dummyInput, createFailingResult());
@@ -155,6 +200,24 @@ describe("FailedTestMeasure", () => {
 
     const second = measure.measure(dummyInput, createFailingResult());
     expect(second.failedTestMeasure.current).toEqual([]);
+    expect(second.failedTestMeasure.pseudoBugsDelta).toBe(0);
+  }); // fn: it
+
+  it("treats reordered hit slots as the same coverage fingerprint", () => {
+    const mockCov = new MockCoverageMeasure();
+    mockCov.coverageMapPerTick.set(1, {});
+    mockCov.coverageMapPerTick.set(2, {});
+    mockCov.coverageSlotsPerTick.set(1, [2, 1]);
+    mockCov.coverageSlotsPerTick.set(2, [1, 2]);
+    const measure = new FailedTestMeasure(mockCov);
+
+    const first = measure.measure(dummyInput, createFailingResult());
+    const second = measure.measure(
+      { ...dummyInput, tick: 2 },
+      createFailingResult()
+    );
+
+    expect(first.failedTestMeasure.pseudoBugsDelta).toBe(1);
     expect(second.failedTestMeasure.pseudoBugsDelta).toBe(0);
   }); // fn: it
 
@@ -171,6 +234,7 @@ describe("FailedTestMeasure", () => {
         branchMap: {},
       },
     });
+    mockCov.coverageSlotsPerTick.set(1, [0]);
     mockCov.coverageMapPerTick.set(2, {
       "foo.js": {
         path: "foo.js",
@@ -182,6 +246,7 @@ describe("FailedTestMeasure", () => {
         branchMap: {},
       },
     });
+    mockCov.coverageSlotsPerTick.set(2, [1]);
     const measure = new FailedTestMeasure(mockCov);
 
     const first = measure.measure(dummyInput, createFailingResult());

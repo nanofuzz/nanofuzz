@@ -13,6 +13,7 @@ import {
   GoCompilerDiagnosticSpan,
 } from "./Types";
 import { GoProgram } from "../../analysis/go/GoProgram";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 /**
  * A Go compiler wrapper for the go toolchain.
@@ -211,15 +212,14 @@ export class GoCompiler {
    * @param fqModulePath Path to the Go source file.
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new GoCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new GoCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**

@@ -4,7 +4,10 @@ import os from "node:os";
 import * as ChildProcess from "node:child_process";
 import * as Config from "../../Config";
 import { CoverageMeasure } from "./CoverageMeasure";
-import { coverageSummary } from "./CoverageMeasureTestHelper";
+import {
+  coverageMapWithHits,
+  coverageSummary,
+} from "./CoverageMeasureTestHelper";
 import { JavaRunner } from "../runners/java/JavaRunner";
 import { extractJavaStaticCoverage } from "../runners/java/JavaHarness";
 import { JavaCompiler } from "../compilers/java/JavaCompiler";
@@ -158,7 +161,10 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     );
 
     const currentSummary1 = coverageSummary(
-      measurement1.coverageMeasure.current
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement1.coverageMeasure.current
+      )
     );
     expect(currentSummary1.statements.total).toBeGreaterThan(0);
     expect(currentSummary1.statements.covered).toBeGreaterThan(0);
@@ -186,7 +192,10 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
     );
 
     const currentSummary2 = coverageSummary(
-      measurement2.coverageMeasure.current
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement2.coverageMeasure.current
+      )
     );
     expect(currentSummary2.statements.covered).toBeGreaterThan(0);
     expect(currentSummary2.functions.covered).toBe(1);
@@ -280,7 +289,12 @@ describe("fuzzer/measures/CoverageMeasure: Java", () => {
       createDummyResult()
     );
 
-    const summary = coverageSummary(measurement.coverageMeasure.current);
+    const summary = coverageSummary(
+      coverageMapWithHits(
+        measure.getCoverageMap(),
+        measurement.coverageMeasure.current
+      )
+    );
     expect(summary.functions.covered).toBe(2);
     expect(summary.statements.covered).toBeGreaterThanOrEqual(2);
 
