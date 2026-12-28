@@ -1,4 +1,5 @@
 import { CargoTestAdapter } from "./CargoTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import * as Config from "../../../Config";
 import { FuzzOptions, FuzzTests } from "../../Types";
@@ -191,6 +192,7 @@ describe("fuzzer/adapters/cargo/CargoTestAdapter:", () => {
 
     const out = new CargoTestAdapter(tests, "mymodule.rs").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("fn test_sampleFn_0_expect()");
     expect(out).toContain("fn test_sampleFn_0_prop_Validator()");
     expect(out).toContain("fn test_sampleFn_1_expect()");

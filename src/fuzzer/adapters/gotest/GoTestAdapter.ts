@@ -1,4 +1,5 @@
 import * as Config from "../../../Config";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzTests } from "../../Types";
 import * as GoValueMapper from "../../mappers/go/GoValueMapper";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
@@ -57,6 +58,8 @@ export class GoTestAdapter extends AbstractTestAdapter {
       "//",
       `// This file is auto-generated and maintained by ${nanofuzzName}.`,
       `// ${nanofuzzName} will overwrite changes made to this file.`,
+      "//",
+      `// ${nanofuzzName} test file version: ${getToolVersionNumber()}`,
       "//",
       `package ${pkgName}`,
       "",

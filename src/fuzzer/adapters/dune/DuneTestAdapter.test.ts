@@ -1,4 +1,5 @@
 import { DuneTestAdapter } from "./DuneTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import { FuzzOptions, FuzzTests } from "../../Types";
 import { ArgOptions, ArgTag } from "../../analysis/Types";
@@ -185,6 +186,7 @@ describe("fuzzer/adapters/dune/DuneTestAdapter:", () => {
 
     const out = new DuneTestAdapter(tests, "mymodule.ml").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("let test_sampleFn_0_expect () =");
     expect(out).toContain("let test_sampleFn_0_prop_Validator () =");
     expect(out).toContain("let test_sampleFn_1_expect () =");

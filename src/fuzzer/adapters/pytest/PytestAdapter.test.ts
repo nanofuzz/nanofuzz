@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
+import { getToolVersionNumber } from "../../../ToolVersion";
 
 const argDefaults: ArgOptions = {
   strCharset: "abc",
@@ -142,6 +143,7 @@ describe("fuzzer/adapters/pytest/PytestAdapter:", () => {
 
     const out = new PytestAdapter(tests, "mymodule.ts").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("def test_sampleFn_0_expect(");
     expect(out).toContain("def test_sampleFn_0_prop_Validator(");
     expect(out).toContain("def test_sampleFn_1_expect(");
@@ -622,9 +624,21 @@ def passProp(r):
     assert r["out"] > 0, "must be positive"
     return "pass"
 
+def unknownProp(r):
+  return "unknown"
+
 def assertFailProp(r):
     assert r["out"] > 100, "out must be greater than 100"
     return "pass"
+
+def falseProp(r):
+  return False
+
+def trueProp(r):
+  return True
+
+def noneProp(r):
+  return None
 `
     );
 
@@ -633,7 +647,14 @@ def assertFailProp(r):
       functions: {
         double: {
           options: makeOptions({ useProperty: true }),
-          validators: ["passProp", "assertFailProp"],
+          validators: [
+            "passProp",
+            "unknownProp",
+            "assertFailProp",
+            "falseProp",
+            "trueProp",
+            "noneProp",
+          ],
           tests: {
             "0": {
               input: [
@@ -671,11 +692,14 @@ def assertFailProp(r):
         ],
         { cwd: tmpDir, env: pyEnv.env, encoding: "utf8" }
       );
-      // 1 should pass (passProp), 1 should fail (assertFailProp)
+      // Supported pass/unknown verdicts pass; fail and unsupported return types fail.
       const out = res.stdout + res.stderr;
-      expect(out).toContain("1 passed");
-      expect(out).toContain("1 failed");
+      expect(out).toContain("2 passed");
+      expect(out).toContain("4 failed");
       expect(out).toContain("out must be greater than 100");
+      expect(out).toContain("unsupported value: False");
+      expect(out).toContain("unsupported value: True");
+      expect(out).toContain("unsupported value: None");
     } finally {
       try {
         fs.rmSync(tmpDir, {

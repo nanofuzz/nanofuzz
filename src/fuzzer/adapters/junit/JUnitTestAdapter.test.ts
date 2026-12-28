@@ -1,4 +1,5 @@
 import { JUnitTestAdapter } from "./JUnitTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import { FuzzOptions, FuzzTests } from "../../Types";
 import { ArgOptions, ArgTag } from "../../analysis/Types";
@@ -216,6 +217,7 @@ public class Sample {
 
     const out = new JUnitTestAdapter(tests, javaPath).toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("package com.example;");
     expect(out).toContain("public class SampleNanoTest {");
     expect(out).toContain("void test_sampleFn_0_expect()");

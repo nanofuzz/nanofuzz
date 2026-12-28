@@ -1,4 +1,5 @@
 import * as Config from "../../../Config";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzIoElement, FuzzPinnedTest, FuzzTests } from "../../Types";
 import * as ValueMapper from "../../mappers/ValueMapper";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
@@ -109,7 +110,7 @@ export class CargoTestAdapter extends AbstractTestAdapter {
       `// This file is auto-generated and maintained by ${nanofuzzName}.`,
       `// ${nanofuzzName} will overwrite changes made to this file.`,
       `//`,
-      `// ${nanofuzzName} test file version: ${this._testSet.version}`,
+      `// ${nanofuzzName} test file version: ${getToolVersionNumber()}`,
       `//`,
       `#![allow(dead_code, unused_imports, unused_variables, unused_mut, non_snake_case)]`,
       ``,
