@@ -910,7 +910,7 @@ public class PackagedIpc {
             while (true) {}
         }
         try {
-            Thread.sleep(15);
+            Thread.sleep(200);
         } catch (InterruptedException e) {}
         return a + 1;
     }
@@ -925,8 +925,8 @@ public class PackagedIpc {
     const runner = new JavaRunner(javaPath, "slowOrFast", env);
     await runner.onRunStart();
 
-    // 3 repetitions, each sleeps 15ms (~45ms total). With timeout=40ms per rep, none should time out because each 15ms < 40ms!
-    const res = await runner.run([false, 10], 40, [], undefined, 3);
+    // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+    const res = await runner.run([false, 10], 500, [], undefined, 3);
     expect(res.results.length).toBe(3);
     for (const item of res.results) {
       expect(item.tag).toBe("value");

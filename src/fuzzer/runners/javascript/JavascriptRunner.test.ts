@@ -1860,7 +1860,7 @@ function slowOrFast(hang, a) {
     while (true) {}
   }
   const start = Date.now();
-  while (Date.now() - start < 15) {}
+  while (Date.now() - start < 200) {}
   return a + 1;
 }
 module.exports = { slowOrFast };
@@ -1872,8 +1872,8 @@ module.exports = { slowOrFast };
       await runner.onRunStart();
       const initialPid = runner.pid;
 
-      // 3 repetitions, each sleeps 15ms (~45ms total). With timeout=40ms per rep, none should time out because each 15ms < 40ms!
-      const res = await runner.run([false, 10], 40, [], undefined, 3);
+      // Each repetition runs for 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+      const res = await runner.run([false, 10], 500, [], undefined, 3);
       expect(res.results.length).toBe(3);
       for (const item of res.results) {
         expect(item.tag).toBe("value");

@@ -170,7 +170,7 @@ func SlowOrFast(hang bool, a int) int {
     if hang {
         for {}
     }
-    time.Sleep(15 * time.Millisecond)
+    time.Sleep(200 * time.Millisecond)
     return a + 1
 }
 `
@@ -181,8 +181,8 @@ func SlowOrFast(hang bool, a int) int {
     await runner.onRunStart();
 
     const initialPid = runner.pid;
-    // 3 repetitions, each sleeps 15ms (~45ms total). With timeout=40ms per rep, none should time out because each 15ms < 40ms!
-    const res = await runner.run([false, 10], 40, [], undefined, 3);
+    // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+    const res = await runner.run([false, 10], 500, [], undefined, 3);
     expect(res.results.length).toBe(3);
     for (const item of res.results) {
       expect(item.tag).toBe("value");

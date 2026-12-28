@@ -418,7 +418,7 @@ let hanging_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime
       const runner = new OxcamlRunner(mlPath, "hanging_fn", env);
       await runner.onRunStart();
 
-      const res = await runner.run([1], 200, ["hanging_validator"]);
+      const res = await runner.run([1], 1000, ["hanging_validator"]);
       expect(res.results[0].tag).toBe("timeout");
       expect(res.results[0].validators).toBeDefined();
       const valRes = res.results[0].validators!["hanging_validator"];
