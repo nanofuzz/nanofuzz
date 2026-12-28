@@ -259,7 +259,7 @@ export class CoverageMeasure extends AbstractMeasure {
         : Array.from(new Set(this._currentTestHitSlots));
     this._currentTestHitSlots = [];
 
-    // 1. Calculate globalDelta & update run-wide cumulative hit counts
+    // Calculate globalDelta & update run-wide cumulative hit counts
     let globalDelta = 0;
     for (let i = 0; i < hitSlots.length; i++) {
       const slot = hitSlots[i];
@@ -269,7 +269,7 @@ export class CoverageMeasure extends AbstractMeasure {
       this._globalHitCounts[slot]++;
     }
 
-    // 2. Lineage resolution for mutation accumDelta
+    // Lineage resolution for mutation accumDelta
     const pred =
       "tick" in input.source && input.source.tick !== undefined
         ? this._history.get(input.source.tick)
@@ -313,7 +313,7 @@ export class CoverageMeasure extends AbstractMeasure {
       }
     }
 
-    // 3. Construct measurement with lazy on-demand CoverageMap synthesis
+    // Construct measurement with lazy on-demand CoverageMap synthesis
     let cachedCurrent: CoverageMap | undefined;
     let cachedAccum: CoverageMap | undefined;
     const synthesizeCurrent = (): CoverageMap =>
@@ -344,7 +344,7 @@ export class CoverageMeasure extends AbstractMeasure {
       },
     };
 
-    // 4. Update history graph & prune dead-end mutation leaves
+    // Update history graph & prune dead-end mutation leaves
     const node: CoverageMeasurementNode = {
       input,
       pred,
@@ -427,7 +427,7 @@ export class CoverageMeasure extends AbstractMeasure {
       };
     }
 
-    // 1. Build cumulative CoverageMap from _globalHitCounts
+    // Build cumulative CoverageMap from _globalHitCounts
     const fullCoverageMapData: CoverageMapData = {};
     for (const fileEntry of this._files.values()) {
       const fileData: FileCoverageData = {
@@ -464,7 +464,7 @@ export class CoverageMeasure extends AbstractMeasure {
 
     const rawGlobalMap = createCoverageMap(fullCoverageMapData);
 
-    // 2. If TypeScript source maps are present on disk or registered, transform back to original TS source
+    // If TypeScript source maps are present on disk or registered, transform back to original TS source
     for (const fileKey of rawGlobalMap.files()) {
       const normKey = normalizePathForKey(fileKey);
       const mapPaths = Array.from(
@@ -493,14 +493,17 @@ export class CoverageMeasure extends AbstractMeasure {
     }
     const finalMap = await this._sourceMapStore.transformCoverage(rawGlobalMap);
 
-    // 3. Format per-file stats and summary totals
+    // Format per-file stats and summary totals
     const coverageSummary = finalMap.getCoverageSummary();
     const files: CodeCoverageFileStats[] = finalMap.files().map((filePath) => {
       const fileCov = finalMap.fileCoverageFor(filePath);
       const fileSummary = fileCov.toSummary();
       const raw = fileCov.data;
       const data: FileCoverageData =
-        typeof raw === "object" && raw !== null && "data" in raw && isFileCoverageData(raw.data)
+        typeof raw === "object" &&
+        raw !== null &&
+        "data" in raw &&
+        isFileCoverageData(raw.data)
           ? raw.data
           : isFileCoverageData(raw)
             ? raw
