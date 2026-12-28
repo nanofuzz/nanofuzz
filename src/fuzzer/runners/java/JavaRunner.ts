@@ -159,10 +159,6 @@ export class JavaRunner extends AbstractRunner {
     return JSONN.unpack<unknown>(buffer);
   } // fn: _decodeRunOutput
 
-  protected override _hostTimeoutPadding(): number {
-    return 1000;
-  } // fn: _hostTimeoutPadding
-
   protected override async _ingestHostPayload(payload: unknown): Promise<void> {
     if (
       this._coverageEnabled &&

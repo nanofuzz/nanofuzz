@@ -205,7 +205,7 @@ export abstract class AbstractRunner {
   } // fn: _getHostTimeout
 
   protected _hostTimeoutPadding(): number {
-    return 500;
+    return 1000;
   } // fn: _hostTimeoutPadding
 
   protected async _beforeRun(): Promise<void> {
