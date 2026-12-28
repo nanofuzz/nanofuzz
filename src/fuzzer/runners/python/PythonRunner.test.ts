@@ -666,6 +666,29 @@ def timeout_validator(r) -> str:
       );
     });
 
+    it("reports a PUT timeout when the PUT catches Exception", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def catches_timeout() -> int:
+    try:
+        while True:
+            pass
+    except Exception:
+        return 1
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "catches_timeout",
+          args: [],
+          timeout: 100,
+        }
+      );
+
+      expect(result.tag).toBe("timeout");
+    });
+
     it("captures unhandled exception and timeout in Python property validator", async () => {
       const result = await runInProject(
         {
