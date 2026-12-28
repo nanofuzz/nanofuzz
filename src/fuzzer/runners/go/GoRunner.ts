@@ -121,10 +121,6 @@ export class GoRunner extends AbstractRunner {
     return JSONN.parse(buffer.toString("utf-8"));
   } // fn: _decodeRunOutput
 
-  protected override _hostTimeoutPadding(): number {
-    return 1000;
-  } // fn: _hostTimeoutPadding
-
   protected override async _handleRunError(
     error: unknown,
     seq: number
