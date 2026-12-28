@@ -1,5 +1,7 @@
 open Nanofuzz_runtime
 
+exception Put_timeout
+
 let read_exact ic len =
   let buf = Bytes.create len in
   really_input ic buf 0 len;
@@ -220,6 +222,34 @@ let () =
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ]]
             | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
+              let run_with_timeout fn =
+                if timeout_ms > 0 && not Sys.win32 then begin
+                  Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Put_timeout));
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = (float_of_int timeout_ms) /. 1000.0 })
+                end;
+                let res =
+                  try
+                    let r = fn () in
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    r
+                  with
+                  | Put_timeout ->
+                    if not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    Error `Timeout
+                  | Unsatisfied_assumption skip_msg ->
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    Error (`Skip skip_msg)
+                  | exn ->
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    let bt = Printexc.get_backtrace () in
+                    Error (`Exn (Printexc.to_string exn, bt))
+                in
+                res
+              in
               let is_timeout = ref false in
               let call_res =
                 let use_alarm = timeout_ms > 0 && not Sys.win32 in

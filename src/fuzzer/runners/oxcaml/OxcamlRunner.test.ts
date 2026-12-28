@@ -359,6 +359,43 @@ let buggy_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.valida
   });
 
   (process.platform === "win32" ? xit : it)(
+    "times out a hanging validator without timing out a successful PUT",
+    async () => {
+      const mlPath = path.join(tempDir, "successful_put_hanging_validator.ml");
+      fs.writeFileSync(
+        mlPath,
+        `let target (x : int) : int =
+  x
+
+let hanging_validator (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  let rec loop () = loop () in
+  loop ()
+`
+      );
+
+      const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+      const fnDef = program.functionsExported["target"];
+      const validatorDef = program.functionsExported["hanging_validator"];
+      const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new OxcamlRunner(mlPath, "target", env);
+      await runner.onRunStart();
+      try {
+        const res = await runner.run([41], 200, ["hanging_validator"]);
+        expect(res.results[0].tag).toBe("value");
+        if (res.results[0].tag === "value") {
+          expect(res.results[0].value).toBe(41);
+          expect(res.results[0].validators?.["hanging_validator"]).toEqual({
+            tag: "timeout",
+          });
+        }
+      } finally {
+        await runner.onRunEnd();
+      }
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
     "executes OCaml property validators when the PUT times out",
     async () => {
       const mlPath = path.join(tempDir, "validator_timeout_test.ml");
