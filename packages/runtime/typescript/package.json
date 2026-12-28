@@ -17,7 +17,7 @@
   "scripts": {
     "checkver": "node checkVer.cjs",
     "prebuild": "node checkVer.cjs && node prebuild.cjs",
-    "build": "npx tsc --project tsconfig.cjs.json && npx tsc --project tsconfig.esm.json",
+    "build": "node ../../../node_modules/ts7/bin/tsc --project tsconfig.cjs.json --module Node16 --moduleResolution Node16 && node ../../../node_modules/ts7/bin/tsc --project tsconfig.esm.json --module ESNext --moduleResolution bundler",
     "package": "npm pack --dry-run",
     "lint": "npx eslint src",
     "pretest": "yarn lint && yarn build",
