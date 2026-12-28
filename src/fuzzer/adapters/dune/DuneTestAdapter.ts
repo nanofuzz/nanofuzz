@@ -1,4 +1,5 @@
 import * as Config from "../../../Config";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzTests } from "../../Types";
 import * as ValueMapper from "../../mappers/ValueMapper";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
@@ -66,7 +67,7 @@ export class DuneTestAdapter extends AbstractTestAdapter {
       `   This file is auto-generated and maintained by ${nanofuzzName}.`,
       `   ${nanofuzzName} will overwrite changes made to this file.`,
       ``,
-      `   ${nanofuzzName} test file version: ${this._testSet.version}`,
+      `   ${nanofuzzName} test file version: ${getToolVersionNumber()}`,
       `*)`,
       ``,
       `[@@@warning "-33-26-27-32-34-37-39"]`,
@@ -206,18 +207,21 @@ export class DuneTestAdapter extends AbstractTestAdapter {
 
             mlData.push(
               `let ${testFnName} () =`,
-              `  let (out_json, exception_) =`,
+              `  let (out_json, exception_, exc_details) =`,
               `    try`,
               `      let actual = ${callStr} in`,
-              `      (${serExpr}, false)`,
-              `    with _ -> (\`Null, true)`,
+              `      (${serExpr}, false, None)`,
+              `    with exn ->`,
+              `      let bt = Printexc.get_backtrace () in`,
+              `      (\`Null, true, Some { Nanofuzz_runtime.name = "Exception"; message = Printexc.to_string exn; stack = if bt = "" then None else Some bt; is_panic = None; cause = None })`,
               `  in`,
               `  let args_raw = [ ${inputArgsJson.join("; ")} ] in`,
-              `  let ftr = Nanofuzz_runtime.make_fuzz_test_result`,
+              `  let ftr = Nanofuzz_runtime.make_fuzz_test_result_with_details`,
               `    ~inputs:args_raw`,
               `    ~out:out_json`,
               `    ~exception_`,
               `    ~timeout:false`,
+              `    ~exception_details:exc_details`,
               `  in`,
               `  try`,
               `    let val_res = Target.${validator} ftr in`,

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
 import { RunnerFactory } from "../RunnerFactory";
 import { VirgilRunner } from "./VirgilRunner";
@@ -13,7 +14,10 @@ import * as JSONN from "../../../Jsonn";
 
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 
-function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
+function createRunnerTestEnv(
+  fnDef: FunctionDef,
+  validators: FuzzEnv["validators"] = []
+): FuzzEnv {
   return {
     function: fnDef,
     options: {
@@ -25,7 +29,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       suiteTimeout: 1000,
       useImplicit: true,
       useHuman: false,
-      useProperty: false,
+      useProperty: validators.length > 0,
       useTransformer: false,
       measures: {
         CoverageMeasure: { enabled: true, weight: 1 },
@@ -39,7 +43,7 @@ function createRunnerTestEnv(fnDef: FunctionDef): FuzzEnv {
       },
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };
@@ -244,6 +248,20 @@ def targetGenerator(prng: () -> float) -> (int,) {
       if (batchRes.results[0].tag === "value") {
         expect(Array.isArray(batchRes.results[0].value)).toBeTrue();
       }
+      // Each individual result item must have its own isolated, non-empty coverageData,
+      // and identical deterministic calls must produce matching coverage snapshots.
+      const firstCov = batchRes.results[0].coverageData;
+      expect(firstCov).toBeDefined();
+      expect(Object.keys(firstCov || {}).length).toBeGreaterThan(0);
+      expect(isCoverageHits(firstCov)).toBeTrue();
+      if (isCoverageHits(firstCov)) {
+        const firstFileCov = Object.values(firstCov)[0];
+        expect(firstFileCov.s["0"]).toBe(0);
+        expect(firstFileCov.s["1"]).toBe(1);
+      }
+      for (let i = 0; i < batchRes.results.length; i++) {
+        expect(batchRes.results[i].coverageData).toEqual(firstCov);
+      }
 
       await runner.onRunEnd();
     }
@@ -273,8 +291,7 @@ def targetGenerator(prng: () -> float) -> (int,) {
       }
       public override async getResponseBuffer(): Promise<Buffer> {
         const packed = JSONN.pack({
-          tag: "value",
-          value: "ok",
+          results: [{ tag: "value", value: "ok" }],
           seq: 0,
         });
         return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
@@ -389,4 +406,345 @@ def targetGenerator(prng: () -> float) -> (int,) {
       }
     }
   );
+
+  (process.platform === "win32" ? xit : it)(
+    "does not rerun Virgil validators after a host timeout",
+    async () => {
+      const v3File = path.join(tempDir, "hanging.v3");
+      fs.writeFileSync(
+        v3File,
+        `def hanging() -> void {
+    while (true) {}
+}
+
+def hangingValidator(r: FuzzTestResult) -> bool {
+    return r.is_timeout();
+}
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["hanging"];
+      const validatorDef = program.functionsExported["hangingValidator"];
+      const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new VirgilRunner(v3File, "hanging", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([], 100, ["hangingValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeUndefined();
+
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
+    "executes Virgil property validators in multi-call batch mode",
+    async () => {
+      const v3File = path.join(tempDir, "greeting_val.v3");
+      fs.writeFileSync(
+        v3File,
+        `def greeting(name: string) -> string {
+    var prefix = "Hello ";
+    var res = string.new(prefix.length + name.length);
+    for (i < prefix.length) {
+        res[i] = prefix[i];
+    }
+    for (j < name.length) {
+        res[prefix.length + j] = name[j];
+    }
+    return res;
+}
+
+def greetingValidator(r: FuzzTestResult) -> bool {
+    var inStr = r.get_in_string(0);
+    var outStr = r.get_out_string();
+    if (outStr.length >= inStr.length) {
+        var start = outStr.length - inStr.length;
+        for (k < inStr.length) {
+            if (outStr[start + k] != inStr[k]) return false;
+        }
+        return true;
+    }
+    return false;
+}
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["greeting"];
+      const validatorDef = program.functionsExported["greetingValidator"];
+      const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new VirgilRunner(v3File, "greeting", env);
+      await runner.onRunStart();
+
+      const batchRes = await runner.run(
+        ["Alice"],
+        5000,
+        ["greetingValidator"],
+        {},
+        3
+      );
+      expect(batchRes.results.length).toBe(3);
+      for (let i = 0; i < batchRes.results.length; i++) {
+        expect(batchRes.results[i].validators).toBeDefined();
+        const v = batchRes.results[i].validators;
+        if (v) {
+          expect(v["greetingValidator"]).toEqual({
+            tag: "value",
+            value: ["pass"],
+          });
+        }
+      }
+
+      // Batch run with varying output per repetition: call 1 returns "Hello Alice" (pass), call 2 returns "Wrong" (fail)
+      const v3Varying = path.join(tempDir, "varying_val.v3");
+      fs.writeFileSync(
+        v3Varying,
+        `var counter = 0;
+
+def greeting(name: string) -> string {
+    counter++;
+    if (counter == 1) {
+        var prefix = "Hello ";
+        var res = string.new(prefix.length + name.length);
+        for (i < prefix.length) {
+            res[i] = prefix[i];
+        }
+        for (j < name.length) {
+            res[prefix.length + j] = name[j];
+        }
+        return res;
+    }
+    return "Wrong";
+}
+
+def greetingValidator(r: FuzzTestResult) -> bool {
+    var inStr = r.get_in_string(0);
+    var outStr = r.get_out_string();
+    if (outStr.length >= inStr.length) {
+        var start = outStr.length - inStr.length;
+        for (k < inStr.length) {
+            if (outStr[start + k] != inStr[k]) return false;
+        }
+        return true;
+    }
+    return false;
+}
+`
+      );
+
+      const vProg = ProgramFactory.fromFile(v3Varying, "virgil");
+      const vFnDef = vProg.functionsExported["greeting"];
+      const vValDef = vProg.functionsExported["greetingValidator"];
+      const vEnv = createRunnerTestEnv(vFnDef, [vValDef.getRef()]);
+      const vRunner = new VirgilRunner(v3Varying, "greeting", vEnv);
+      await vRunner.onRunStart();
+      const vBatch = await vRunner.run(
+        ["Alice"],
+        5000,
+        ["greetingValidator"],
+        {},
+        2
+      );
+      expect(vBatch.results.length).toBe(2);
+      expect(vBatch.results[0].validators?.["greetingValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(vBatch.results[1].validators?.["greetingValidator"]).toEqual({
+        tag: "value",
+        value: ["fail"],
+      });
+      await vRunner.onRunEnd();
+
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
+    "subprocess crash recovery: respawns host on subsequent run after fatal process exit",
+    async () => {
+      const v3File = path.join(tempDir, "crash_recovery.v3");
+      fs.writeFileSync(
+        v3File,
+        `def crashOrOk(shouldCrash: bool) -> string {
+    if (shouldCrash) {
+        System.error("FatalError", "fatal process abort\\n");
+    }
+    return "recovered";
+}
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["crashOrOk"];
+      const env = createRunnerTestEnv(fnDef);
+
+      const runner = new VirgilRunner(v3File, "crashOrOk", env);
+      await runner.onRunStart();
+
+      // First call causes fatal process termination
+      const crashRes = await runner.run([true], 5000);
+      expect(crashRes.results[0].tag).toBe("error");
+
+      // Second call should automatically respawn host and succeed
+      const okRes = await runner.run([false], 5000);
+      expect(okRes.results[0].tag).toBe("value");
+      if (okRes.results[0].tag === "value") {
+        expect(okRes.results[0].value).toBe("recovered");
+      }
+
+      await runner.onRunEnd();
+    }
+  );
+
+  xit("handles Virgil validator that hangs by isolating validator failure", async () => {
+    const v3File = path.join(tempDir, "val_hang.v3");
+    fs.writeFileSync(
+      v3File,
+      `def simple(x: int) -> int {
+    return x;
+}
+
+def hangingVal(r: FuzzTestResult) -> bool {
+    while (true) {}
+    return true;
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(v3File, "virgil");
+    const fnDef = program.functionsExported["simple"];
+    const validatorDef = program.functionsExported["hangingVal"];
+    const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new VirgilRunner(v3File, "simple", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 200, ["hangingVal"]);
+    // PUT succeeded, but validator timed out
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    if (res.results[0].validators) {
+      expect(res.results[0].validators["hangingVal"]).toEqual({
+        tag: "timeout",
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  xit("handles Virgil validator that panics by isolating validator error without failing PUT", async () => {
+    const v3File = path.join(tempDir, "val_panic.v3");
+    fs.writeFileSync(
+      v3File,
+      `def compute(x: int) -> int {
+    return x + 1;
+}
+
+def crashingVal(r: FuzzTestResult) -> bool {
+    System.error("ValError", "crashing validator\\n");
+    return true;
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(v3File, "virgil");
+    const fnDef = program.functionsExported["compute"];
+    const validatorDef = program.functionsExported["crashingVal"];
+    const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new VirgilRunner(v3File, "compute", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["crashingVal"]);
+    // PUT succeeded (tag: "value", value: 6), but validator crashed and should be isolated to tag: "error"
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].value).toBe(6);
+    }
+    expect(res.results[0].validators).toBeDefined();
+    if (res.results[0].validators) {
+      expect(res.results[0].validators["crashingVal"]?.tag).toBe("error");
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockVirgilHostPayload extends VirgilHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableVirgilRunner extends VirgilRunner {
+      public setMockHost(host: VirgilHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableVirgilRunner("dummy.v3", "compute");
+
+    // host returns empty results []
+    const mockHost1 = new MockVirgilHostPayload({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "compute" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockVirgilHostPayload({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "compute" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockVirgilHostPayload({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "compute" returned 2 results, expected 4'
+      );
+    }
+  });
 });

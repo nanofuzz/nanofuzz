@@ -1,14 +1,33 @@
 let version = "0.4.3"
 
+type exception_cause = {
+  name : string;
+  message : string;
+  stack : string option;
+  is_panic : bool option;
+}
+
+type exception_details = {
+  name : string;
+  message : string;
+  stack : string option;
+  is_panic : bool option;
+  cause : exception_cause option;
+}
+
 type fuzz_test_result = {
   inputs : Yojson.Safe.t list;
   out : Yojson.Safe.t;
   exception_ : bool;
   timeout : bool;
+  exception_details : exception_details option;
 }
 
 let make_fuzz_test_result ~inputs ~out ~exception_ ~timeout =
-  { inputs; out; exception_; timeout }
+  { inputs; out; exception_; timeout; exception_details = None }
+
+let make_fuzz_test_result_with_details ~inputs ~out ~exception_ ~timeout ~exception_details =
+  { inputs; out; exception_; timeout; exception_details }
 
 let get_in idx res =
   if idx >= 0 && idx < List.length res.inputs then
@@ -18,13 +37,60 @@ let get_in idx res =
 
 let get_out res = res.out
 
+let get_exception_details res = res.exception_details
+
+let exception_cause_to_yojson (c : exception_cause) : Yojson.Safe.t =
+  let fields = [
+    ("name", `String c.name);
+    ("message", `String c.message);
+  ] in
+  let fields = match c.stack with Some s -> ("stack", `String s) :: fields | None -> fields in
+  let fields = match c.is_panic with Some b -> ("isPanic", `Bool b) :: fields | None -> fields in
+  `Assoc (List.rev fields)
+
+let exception_details_to_yojson (d : exception_details) : Yojson.Safe.t =
+  let fields = [
+    ("name", `String d.name);
+    ("message", `String d.message);
+  ] in
+  let fields = match d.stack with Some s -> ("stack", `String s) :: fields | None -> fields in
+  let fields = match d.is_panic with Some b -> ("isPanic", `Bool b) :: fields | None -> fields in
+  let fields = match d.cause with Some c -> ("cause", exception_cause_to_yojson c) :: fields | None -> fields in
+  `Assoc (List.rev fields)
+
 let fuzz_test_result_to_yojson res =
-  `Assoc [
+  let base = [
     ("in", `List res.inputs);
     ("out", res.out);
     ("exception", `Bool res.exception_);
     ("timeout", `Bool res.timeout);
-  ]
+  ] in
+  match res.exception_details with
+  | None -> `Assoc base
+  | Some d -> `Assoc (base @ [("exceptionDetails", exception_details_to_yojson d)])
+
+let exception_cause_of_yojson = function
+  | `Assoc fields ->
+    let name = match List.assoc_opt "name" fields with Some (`String s) -> s | _ -> "Exception" in
+    let message = match List.assoc_opt "message" fields with Some (`String s) -> s | _ -> "" in
+    let stack = match List.assoc_opt "stack" fields with Some (`String s) -> Some s | _ -> None in
+    let is_panic = match List.assoc_opt "isPanic" fields with Some (`Bool b) -> Some b | _ -> None in
+    Ok { name; message; stack; is_panic }
+  | _ -> Error "Expected object for exception_cause"
+
+let exception_details_of_yojson = function
+  | `Assoc fields ->
+    let name = match List.assoc_opt "name" fields with Some (`String s) -> s | _ -> "Exception" in
+    let message = match List.assoc_opt "message" fields with Some (`String s) -> s | _ -> "" in
+    let stack = match List.assoc_opt "stack" fields with Some (`String s) -> Some s | _ -> None in
+    let is_panic = match List.assoc_opt "isPanic" fields with Some (`Bool b) -> Some b | _ -> None in
+    let cause =
+      match List.assoc_opt "cause" fields with
+      | Some y -> (match exception_cause_of_yojson y with Ok c -> Some c | Error _ -> None)
+      | None -> None
+    in
+    Ok { name; message; stack; is_panic; cause }
+  | _ -> Error "Expected object for exception_details"
 
 let fuzz_test_result_of_yojson = function
   | `Assoc fields ->
@@ -51,9 +117,14 @@ let fuzz_test_result_of_yojson = function
       | Some _ -> Error "'timeout' must be a boolean"
       | None -> Ok false
     in
+    let exception_details =
+      match List.assoc_opt "exceptionDetails" fields with
+      | Some y -> (match exception_details_of_yojson y with Ok d -> Some d | Error _ -> None)
+      | None -> None
+    in
     (match (inputs, out, exception_, timeout) with
      | Ok inputs, Ok out, Ok exception_, Ok timeout ->
-       Ok { inputs; out; exception_; timeout }
+       Ok { inputs; out; exception_; timeout; exception_details }
      | Error e, _, _, _
      | _, Error e, _, _
      | _, _, Error e, _

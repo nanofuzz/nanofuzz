@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import { GoRunner } from "./GoRunner";
+import { GoHost } from "./GoHost";
 import { RunnerFactory } from "../RunnerFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
@@ -9,14 +11,18 @@ import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 import { intOptions } from "../../FuzzerTestHelper";
 
-function makeTestEnv(file: string, fn: string): FuzzEnv {
+function makeTestEnv(
+  file: string,
+  fn: string,
+  validators: FuzzEnv["validators"] = []
+): FuzzEnv {
   const pgm = ProgramFactory.fromFile(file, "go");
   const fnDef = pgm.functions[fn];
   return {
     function: fnDef,
     options: intOptions,
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };
@@ -145,7 +151,7 @@ func CheckValid(mode int, expr string) string {
     const runner = new GoRunner(goFile, "CheckValid", env);
     await runner.onRunStart();
 
-    // 1. runtime.Assume (struct value)
+    // runtime.Assume (struct value)
     const res1 = await runner.run([1, "Ub"]);
     expect(res1.results[0].tag).toBe("skip");
     if (res1.results[0].tag === "skip") {
@@ -154,7 +160,7 @@ func CheckValid(mode int, expr string) string {
       );
     }
 
-    // 2. Pointer *runtime.UnsatisfiedAssumptionError
+    // Pointer *runtime.UnsatisfiedAssumptionError
     const res2 = await runner.run([2, "Ub"]);
     expect(res2.results[0].tag).toBe("skip");
     if (res2.results[0].tag === "skip") {
@@ -163,16 +169,16 @@ func CheckValid(mode int, expr string) string {
       );
     }
 
-    // 3. Formatted error with "unsatisfied assumption:"
+    // A formatted error string is not an assumption type.
     const res3 = await runner.run([3, "Ub"]);
-    expect(res3.results[0].tag).toBe("skip");
-    if (res3.results[0].tag === "skip") {
-      expect(res3.results[0].message).toBe(
-        "Expression must be syntactically valid"
+    expect(res3.results[0].tag).toBe("error");
+    if (res3.results[0].tag === "error") {
+      expect(res3.results[0].message).toContain(
+        "unsatisfied assumption: Expression must be syntactically valid"
       );
     }
 
-    // 4. Valid input returns value
+    // Valid input returns a value.
     const resOk = await runner.run([1, "1 + 2"]);
     expect(resOk.results[0].tag).toBe("value");
     if (resOk.results[0].tag === "value") {
@@ -298,6 +304,323 @@ func Sample(prng func() float64) float64 {
     if (batchRes.results[0].tag === "value") {
       expect(typeof batchRes.results[0].value).toBe("number");
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // asserting the EXACT hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+    expect(batchRes.results.length).toBe(4);
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    for (let i = 0; i < batchRes.results.length; i++) {
+      const itemCov = batchRes.results[i].coverageData;
+      expect(itemCov).toBeDefined();
+      expect(itemCov).toEqual(firstCov);
+      expect(isCoverageHits(itemCov)).toBeTrue();
+      if (isCoverageHits(itemCov)) {
+        const fileCov = Object.values(itemCov)[0];
+        expect(fileCov.s["0"]).toBe(1);
+        expect(fileCov.f["0"]).toBe(1);
+      }
+    }
+
+    runner.killHost();
+  });
+
+  it("captures runtime.Assert failures in Go validators and reports failure tuple with message", async () => {
+    const goPath = path.join(tempDir, "validator_assert_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func DoubleVal(x int) int {
+    return x * 2
+}
+
+func DoubleValValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    var inVal int
+    switch v := r.In[0].(type) {
+    case int:
+        inVal = v
+    case float64:
+        inVal = int(v)
+    }
+    runtime.Assert(inVal > 10, "inVal must be greater than 10")
+    return runtime.Pass
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["DoubleValValidator"];
+    const env = makeTestEnv(goPath, "DoubleVal", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "DoubleVal", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["DoubleValValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["DoubleValValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toBe("inVal must be greater than 10");
+        }
+      }
+    }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["DoubleValValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["DoubleValValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["DoubleValValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["DoubleValValidator"]).toEqual(
+        {
+          tag: "value",
+          value: ["pass"],
+        }
+      );
+    }
+
+    runner.killHost();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const goPath = path.join(tempDir, "batch_varying_val.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+var counter int
+
+func NextVal() int {
+    counter++
+    if counter == 1 {
+        return 20
+    }
+    return 5
+}
+
+func IsGreaterThanTen(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    var outVal int
+    switch v := r.Out.(type) {
+    case int:
+        outVal = v
+    case float64:
+        outVal = int(v)
+    }
+    if outVal > 10 {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const valDef = program.functionsExported["IsGreaterThanTen"];
+    const env = makeTestEnv(goPath, "NextVal", [valDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "NextVal", env);
+    await runner.onRunStart();
+
+    const batchRes = await runner.run([], 5000, ["IsGreaterThanTen"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["IsGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
+    expect(batchRes.results[1].validators?.["IsGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["fail"],
+    });
+
+    runner.killHost();
+  });
+
+  it("executes Go property validators when the PUT panics", async () => {
+    const goPath = path.join(tempDir, "validator_panic_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func PanickingFn(x int) int {
+    if x < 0 {
+        panic("negative input rejected")
+    }
+    return x * 2
+}
+
+func PanickingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    if r.Exception {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["PanickingFnValidator"];
+    const env = makeTestEnv(goPath, "PanickingFn", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "PanickingFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["PanickingFnValidator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["PanickingFnValidator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toEqual(["pass"]);
+    }
+
+    runner.killHost();
+  });
+
+  it("handles Go validators with multiple companions, direct returns, custom tuples, and panics", async () => {
+    const goPath = path.join(tempDir, "multi_val_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func TargetFn(x int) int {
+    return x * 3
+}
+
+func PassVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Pass
+}
+
+func FailVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Fail
+}
+
+func UnknownVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Unknown
+}
+
+func PanicVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    panic("unhandled validator panic")
+}
+
+func AssumeVal(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    runtime.Assume(false)
+    return runtime.Pass
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const vPass = program.functionsExported["PassVal"];
+    const vFail = program.functionsExported["FailVal"];
+    const vUnk = program.functionsExported["UnknownVal"];
+    const vPanic = program.functionsExported["PanicVal"];
+    const vAssume = program.functionsExported["AssumeVal"];
+    const env = makeTestEnv(goPath, "TargetFn", [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vPanic.getRef(),
+      vAssume.getRef(),
+    ]);
+
+    const runner = new GoRunner(goPath, "TargetFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([4], 5000, [
+      "PassVal",
+      "FailVal",
+      "UnknownVal",
+      "PanicVal",
+      "AssumeVal",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["PassVal"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals!["FailVal"]).toEqual({ tag: "value", value: ["fail"] });
+    expect(vals!["UnknownVal"]).toEqual({ tag: "value", value: ["unknown"] });
+    expect(vals!["PanicVal"].tag).toBe("error");
+    if (vals!["PanicVal"].tag === "error") {
+      expect(vals!["PanicVal"].message).toContain("unhandled validator panic");
+    }
+    expect(vals!["AssumeVal"]).toEqual({
+      tag: "skip",
+      message: "precondition not met",
+    });
+
+    runner.killHost();
+  });
+
+  it("executes Go property validators when the PUT times out", async () => {
+    const goPath = path.join(tempDir, "validator_timeout_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+func HangingFn(x int) int {
+    for {
+    }
+}
+
+func HangingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    if r.Timeout {
+        return runtime.Pass
+    }
+    return runtime.Fail
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorDef = program.functionsExported["HangingFnValidator"];
+    const env = makeTestEnv(goPath, "HangingFn", [validatorDef.getRef()]);
+
+    const runner = new GoRunner(goPath, "HangingFn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["HangingFnValidator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["HangingFnValidator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toEqual(["pass"]);
+    }
 
     runner.killHost();
   });
@@ -329,6 +652,114 @@ func ReadProvenance() string {
     expect(res.results[0].tag).toBe("value");
     if (res.results[0].tag === "value") {
       expect(res.results[0].value).toBe(expectedProvenance);
+    }
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal exit", async () => {
+    const goPath = path.join(tempDir, "crash_recovery.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "os"
+
+func CrashOrOk(shouldCrash bool) string {
+    if shouldCrash {
+        os.Exit(1)
+    }
+    return "recovered"
+}
+`
+    );
+
+    const env = makeTestEnv(goPath, "CrashOrOk");
+    const runner = new GoRunner(goPath, "CrashOrOk", env);
+    await runner.onRunStart();
+
+    // First call causes fatal process exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    runner.killHost();
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockGoHost extends GoHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        return Buffer.from(JSON.stringify(this._payload), "utf-8");
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableGoRunner extends GoRunner {
+      public setMockHost(host: GoHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableGoRunner("dummy.go", "TargetFn");
+
+    // host returns empty results []
+    const mockHost1 = new MockGoHost({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "TargetFn" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockGoHost({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "TargetFn" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockGoHost({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "TargetFn" returned 2 results, expected 4'
+      );
     }
   });
 });

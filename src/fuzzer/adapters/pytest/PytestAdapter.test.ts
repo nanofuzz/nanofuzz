@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
+import { getToolVersionNumber } from "../../../ToolVersion";
 
 const argDefaults: ArgOptions = {
   strCharset: "abc",
@@ -142,6 +143,7 @@ describe("fuzzer/adapters/pytest/PytestAdapter:", () => {
 
     const out = new PytestAdapter(tests, "mymodule.ts").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("def test_sampleFn_0_expect(");
     expect(out).toContain("def test_sampleFn_0_prop_Validator(");
     expect(out).toContain("def test_sampleFn_1_expect(");
@@ -605,6 +607,110 @@ def asyncPropValidator(result):
 
     const out = new PytestAdapter(tests, "mymodule.py").toString();
     expect(out).toContain("UnsatisfiedAssumption");
-    expect(out).toContain("return 'unknown'");
+    expect(out).toContain("pytest.skip");
+  });
+
+  it("executes pytest tests with property validator asserts", () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-pytest-prop-exec-")
+    );
+    const modPath = path.join(tmpDir, "prop_module.py");
+    fs.writeFileSync(
+      modPath,
+      `def double(x: int) -> int:
+    return x * 2
+
+def passProp(r):
+    assert r["out"] > 0, "must be positive"
+    return "pass"
+
+def unknownProp(r):
+  return "unknown"
+
+def assertFailProp(r):
+    assert r["out"] > 100, "out must be greater than 100"
+    return "pass"
+
+def falseProp(r):
+  return False
+
+def trueProp(r):
+  return True
+
+def noneProp(r):
+  return None
+`
+    );
+
+    const tests: FuzzTests = {
+      version: "0.0.0",
+      functions: {
+        double: {
+          options: makeOptions({ useProperty: true }),
+          validators: [
+            "passProp",
+            "unknownProp",
+            "assertFailProp",
+            "falseProp",
+            "trueProp",
+            "noneProp",
+          ],
+          tests: {
+            "0": {
+              input: [
+                {
+                  name: "x",
+                  offset: 0,
+                  value: 5,
+                  origin: { type: "user" },
+                },
+              ],
+              output: [
+                { name: "0", offset: 0, value: 10, origin: { type: "put" } },
+              ],
+              pinned: true,
+            },
+          },
+          isVoid: false,
+        },
+      },
+    };
+
+    const adapter = new PytestAdapter(tests, modPath);
+    fs.writeFileSync(adapter.filename, adapter.toString());
+    const pyEnv = PythonRunner.envFor(modPath);
+
+    try {
+      const res = spawnSync(
+        pyEnv.interpreter,
+        [
+          "-m",
+          "pytest",
+          path.relative(tmpDir, adapter.filename),
+          "-o",
+          "cache_dir=" + path.join(tmpDir, ".pytest_cache"),
+        ],
+        { cwd: tmpDir, env: pyEnv.env, encoding: "utf8" }
+      );
+      // Supported pass/unknown verdicts pass; fail and unsupported return types fail.
+      const out = res.stdout + res.stderr;
+      expect(out).toContain("2 passed");
+      expect(out).toContain("4 failed");
+      expect(out).toContain("out must be greater than 100");
+      expect(out).toContain("unsupported value: False");
+      expect(out).toContain("unsupported value: True");
+      expect(out).toContain("unsupported value: None");
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
   });
 });

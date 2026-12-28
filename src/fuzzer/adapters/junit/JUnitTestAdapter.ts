@@ -1,4 +1,5 @@
 import * as Config from "../../../Config";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzTests } from "../../Types";
 import * as ValueMapper from "../../mappers/ValueMapper";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
@@ -79,7 +80,7 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
       `// This file is auto-generated and maintained by ${nanofuzzName}.`,
       `// ${nanofuzzName} will overwrite changes made to this file.`,
       `//`,
-      `// ${nanofuzzName} test file version: ${this._testSet.version}`,
+      `// ${nanofuzzName} test file version: ${getToolVersionNumber()}`,
       `//`
     );
 
@@ -91,7 +92,9 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
     javaData.push(
       `import org.junit.jupiter.api.Test;`,
       `import static org.junit.jupiter.api.Assertions.*;`,
+      `import static org.junit.jupiter.api.Assumptions.*;`,
       `import com.nanofuzz.runtime.FuzzTestResult;`,
+      `import com.nanofuzz.runtime.ExceptionDetails;`,
       `import com.nanofuzz.runtime.ValidatorResult;`,
       `import com.nanofuzz.runtime.ImplicitOracle;`,
       `import java.util.Arrays;`,
@@ -239,18 +242,20 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `        List<Object> args = ${argsListExpr};`,
                 `        Object out = null;`,
                 `        boolean exception = false;`,
+                `        ExceptionDetails excDetails = null;`,
                 `        try {`,
                 thisFn.isVoid
                   ? `            ${callStr};`
                   : `            out = ${callStr};`,
                 `        } catch (Throwable t) {`,
                 `            exception = true;`,
+                `            excDetails = new ExceptionDetails(t.getClass().getName(), t.getMessage() != null ? t.getMessage() : t.toString());`,
                 `        }`,
-                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false);`,
+                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false, excDetails);`,
                 `        try {`,
                 `            ${valCallTarget}(ftr);`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``
@@ -262,19 +267,21 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `        List<Object> args = ${argsListExpr};`,
                 `        Object out = null;`,
                 `        boolean exception = false;`,
+                `        ExceptionDetails excDetails = null;`,
                 `        try {`,
                 thisFn.isVoid
                   ? `            ${callStr};`
                   : `            out = ${callStr};`,
                 `        } catch (Throwable t) {`,
                 `            exception = true;`,
+                `            excDetails = new ExceptionDetails(t.getClass().getName(), t.getMessage() != null ? t.getMessage() : t.toString());`,
                 `        }`,
-                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false);`,
+                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false, excDetails);`,
                 `        try {`,
                 `            boolean valRes = ${valCallTarget}(ftr);`,
                 `            assertTrue(valRes);`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``
@@ -286,19 +293,21 @@ export class JUnitTestAdapter extends AbstractTestAdapter {
                 `        List<Object> args = ${argsListExpr};`,
                 `        Object out = null;`,
                 `        boolean exception = false;`,
+                `        ExceptionDetails excDetails = null;`,
                 `        try {`,
                 thisFn.isVoid
                   ? `            ${callStr};`
                   : `            out = ${callStr};`,
                 `        } catch (Throwable t) {`,
                 `            exception = true;`,
+                `            excDetails = new ExceptionDetails(t.getClass().getName(), t.getMessage() != null ? t.getMessage() : t.toString());`,
                 `        }`,
-                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false);`,
+                `        FuzzTestResult ftr = new FuzzTestResult(args, out, exception, false, excDetails);`,
                 `        try {`,
                 `            Object valRes = ${valCallTarget}(ftr);`,
                 `            assertNotEquals(ValidatorResult.FAIL, ValidatorResult.from(valRes));`,
                 `        } catch (com.nanofuzz.runtime.UnsatisfiedAssumptionException ignored) {`,
-                `            // Assumption not satisfied; test skipped`,
+                `            assumeTrue(false, ignored.getMessage() != null ? ignored.getMessage() : "Unsatisfied assumption");`,
                 `        }`,
                 `    }`,
                 ``

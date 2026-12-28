@@ -1,4 +1,5 @@
 import { JUnitTestAdapter } from "./JUnitTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import { FuzzOptions, FuzzTests } from "../../Types";
 import { ArgOptions, ArgTag } from "../../analysis/Types";
@@ -216,6 +217,7 @@ public class Sample {
 
     const out = new JUnitTestAdapter(tests, javaPath).toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("package com.example;");
     expect(out).toContain("public class SampleNanoTest {");
     expect(out).toContain("void test_sampleFn_0_expect()");
@@ -228,6 +230,8 @@ public class Sample {
     expect(out).toContain("assertTrue(ImplicitOracle.check(res));");
     expect(out).toContain("import org.junit.jupiter.api.Test;");
     expect(out).toContain("import static org.junit.jupiter.api.Assertions.*;");
+    expect(out).toContain("import static org.junit.jupiter.api.Assumptions.*;");
+    expect(out).toContain("assumeTrue(false");
     expect(out).toContain("import com.nanofuzz.runtime.FuzzTestResult;");
     expect(out).toContain("import com.nanofuzz.runtime.ValidatorResult;");
   });
@@ -439,6 +443,105 @@ public class Calc {
     const testSrc = adapter.toString();
     const testFilePath = adapter.filename;
     fs.writeFileSync(testFilePath, testSrc, "utf8");
+
+    const runtimeJar = findRuntimeJar();
+    const m2Repo = path.join(os.homedir(), ".m2", "repository");
+    const junitApiJar = path.join(
+      m2Repo,
+      "org",
+      "junit",
+      "jupiter",
+      "junit-jupiter-api",
+      "5.10.2",
+      "junit-jupiter-api-5.10.2.jar"
+    );
+    const opentestJar = path.join(
+      m2Repo,
+      "org",
+      "opentest4j",
+      "opentest4j",
+      "1.3.0",
+      "opentest4j-1.3.0.jar"
+    );
+
+    if (
+      runtimeJar &&
+      fs.existsSync(runtimeJar) &&
+      fs.existsSync(junitApiJar) &&
+      fs.existsSync(opentestJar)
+    ) {
+      const sep = process.platform === "win32" ? ";" : ":";
+      const cp = [tempDir, runtimeJar, junitApiJar, opentestJar].join(sep);
+      const javac = JavaCompiler.resolveJavac() ?? "javac";
+
+      const res = spawnSync(
+        javac,
+        ["-nowarn", "-cp", cp, srcPath, testFilePath],
+        {
+          cwd: tempDir,
+          encoding: "utf8",
+        }
+      );
+
+      expect(res.status).toBe(0);
+    }
+  });
+
+  it("compiles generated JUnit tests with validator assertions and ValidatorResult", () => {
+    const srcPath = path.join(tempDir, "PropTarget.java");
+    fs.writeFileSync(
+      srcPath,
+      `package mypkg;
+
+import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class PropTarget {
+    public static int doubleVal(int x) {
+        return x * 2;
+    }
+
+    public static ValidatorResult assertValidator(FuzzTestResult r) {
+        int inVal = r.getIn(0);
+        assert inVal > 0 : "inVal must be positive";
+        return ValidatorResult.PASS;
+    }
+}
+`
+    );
+
+    const testSet: FuzzTests = {
+      version: "0.4.3",
+      functions: {
+        doubleVal: {
+          options: makeOptions({ useProperty: true }),
+          validators: ["assertValidator"],
+          isVoid: false,
+          tests: {
+            "0": {
+              pinned: true,
+              input: [
+                { name: "x", offset: 0, value: 5, origin: { type: "user" } },
+              ],
+              output: [
+                { name: "0", offset: 0, value: 10, origin: { type: "put" } },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const adapter = new JUnitTestAdapter(testSet, srcPath);
+    const testCode = adapter.toString();
+    const testFilePath = adapter.filename;
+    fs.writeFileSync(testFilePath, testCode);
+
+    expect(testCode).toContain("test_doubleVal_0_prop_assertValidator");
+    expect(testCode).toContain("assertValidator(ftr)");
+    expect(testCode).toContain(
+      "assertNotEquals(ValidatorResult.FAIL, ValidatorResult.from(valRes))"
+    );
 
     const runtimeJar = findRuntimeJar();
     const m2Repo = path.join(os.homedir(), ".m2", "repository");

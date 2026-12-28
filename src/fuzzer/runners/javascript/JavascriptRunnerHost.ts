@@ -13,7 +13,14 @@ import vm from "node:vm";
 import seedrandom from "seedrandom";
 import { Worker } from "node:worker_threads";
 import { serialize, deserialize } from "node:v8";
-import { RunnerInput, TypeHint, ValidatorResult } from "../Types";
+import {
+  CoverageHits,
+  CoverageHitsMap,
+  RunnerInput,
+  TypeHint,
+  ValidatorResult,
+} from "../Types";
+import { normalizeValidatorResult } from "../Util";
 import { isError } from "../../Util";
 import { isRecord } from "../../../Util";
 
@@ -200,8 +207,7 @@ async function main() {
       continue;
     }
 
-    const repetitions =
-      typeof input.repetitions === "number" ? Math.max(1, input.repetitions) : 1;
+    const repetitions = Math.max(1, input.repetitions);
 
     const results: Array<{
       tag: "value" | "timeout" | "skip" | "error";
@@ -214,36 +220,11 @@ async function main() {
       validators?: Record<string, ValidatorResult>;
     }> = [];
 
-    // Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals
-    if (repetitions > 1) {
-      for (let b = 0; b < repetitions; b++) {
-        const exec = await invokeWithTimeout(
-          fnToExec,
-          hydratedArgs,
-          input.timeout
-        );
-        if (exec.tag === "timeout") {
-          results.push({ tag: "timeout", validators: {} });
-        } else if (exec.tag === "skip") {
-          results.push({ tag: "skip", message: exec.errMsg ?? "", validators: {} });
-        } else if (exec.tag === "error") {
-          results.push({
-            tag: "error",
-            name: exec.errName ?? "Error",
-            message: exec.errMsg ?? "",
-            stack: exec.errStack,
-            source: "put",
-            validators: {},
-          });
-        } else {
-          results.push({
-            tag: "value",
-            value: exec.value !== undefined ? sanitizeOutput(exec.value) : undefined,
-            validators: {},
-          });
-        }
+    // Execute target function repetitions times in a unified loop
+    for (let b = 0; b < repetitions; b++) {
+      if (input.collect?.coverageData) {
+        resetCoverageCounters(getGlobalCoverageData() ?? {});
       }
-    } else {
       const exec = await invokeWithTimeout(
         fnToExec,
         hydratedArgs,
@@ -256,15 +237,27 @@ async function main() {
         input.validators &&
         input.validators.length > 0
       ) {
-        const fuzzResultObj = {
-          in: hydratedArgs,
-          out:
-            exec.tag === "value"
-              ? sanitizeOutput(exec.value)
-              : "timeout or exception",
-          exception: exec.tag === "error",
-          timeout: exec.tag === "timeout",
-        };
+        const fuzzResultObj =
+          exec.tag === "error"
+            ? {
+                in: hydratedArgs,
+                out: undefined,
+                exception: true as const,
+                timeout: false,
+                exceptionDetails: {
+                  name: exec.errName ?? "Error",
+                  message: exec.errMsg ?? "",
+                  stack: exec.errStack,
+                  cause: exec.errCause,
+                },
+              }
+            : {
+                in: hydratedArgs,
+                out:
+                  exec.tag === "value" ? sanitizeOutput(exec.value) : undefined,
+                exception: false as const,
+                timeout: exec.tag === "timeout",
+              };
 
         for (const vName of input.validators) {
           try {
@@ -275,16 +268,20 @@ async function main() {
               input.timeout
             );
             if (vExec.tag === "value") {
-              validatorResults[vName] = {
-                tag: "value",
-                value: sanitizeOutput(vExec.value),
-              };
+              const sanitized = sanitizeOutput(vExec.value);
+              const normVal = sanitized === undefined ? "unknown" : sanitized;
+              validatorResults[vName] = normalizeValidatorResult(normVal);
             } else if (vExec.tag === "timeout") {
               validatorResults[vName] = { tag: "timeout" };
             } else if (vExec.tag === "skip") {
               validatorResults[vName] = {
                 tag: "skip",
                 message: vExec.errMsg ?? "",
+              };
+            } else if (vExec.errName === "AssertionError") {
+              validatorResults[vName] = {
+                tag: "value",
+                value: ["fail", vExec.errMsg ?? "assertion failed"],
               };
             } else {
               validatorResults[vName] = {
@@ -305,16 +302,22 @@ async function main() {
         }
       }
 
+      const currentCoverage = input.collect?.coverageData
+        ? extractDynamicCoverage(getGlobalCoverageData() ?? {})
+        : undefined;
+
       if (exec.tag === "timeout") {
         results.push({
           tag: "timeout",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else if (exec.tag === "skip") {
         results.push({
           tag: "skip",
           message: exec.errMsg ?? "",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else if (exec.tag === "error") {
         results.push({
@@ -324,28 +327,21 @@ async function main() {
           stack: exec.errStack,
           source: "put",
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       } else {
         results.push({
           tag: "value",
           value: sanitizeOutput(exec.value),
           validators: validatorResults,
+          coverageData: currentCoverage,
         });
       }
-    }
-
-    const currentCoverage = input.collect?.coverageData
-      ? extractDynamicCoverage(getGlobalCoverageData() ?? {})
-      : undefined;
-
-    if (results.length > 0 && currentCoverage) {
-      results[0].coverageData = currentCoverage;
     }
 
     sendMsg({
       results,
       seq: input.seq,
-      coverageData: currentCoverage,
     });
   }
 } // fn: main
@@ -360,6 +356,7 @@ async function invokeWithTimeout(
   errName?: string;
   errMsg?: string;
   errStack?: string;
+  errCause?: { name: string; message: string; stack?: string };
 }> {
   try {
     const startExecTime = performance.now();
@@ -408,11 +405,28 @@ async function invokeWithTimeout(
     } else if (isError(e) && e.name === "UnsatisfiedAssumption") {
       return { tag: "skip", errMsg: e.message };
     } else if (isError(e)) {
+      let causeObj:
+        | { name: string; message: string; stack?: string }
+        | undefined;
+      const rawCause = Reflect.get(e, "cause");
+      if (isError(rawCause)) {
+        causeObj = {
+          name: rawCause.name,
+          message: rawCause.message,
+          stack: rawCause.stack,
+        };
+      } else if (rawCause !== undefined && rawCause !== null) {
+        causeObj = {
+          name: typeof rawCause === "object" ? "Object" : "Error",
+          message: String(rawCause),
+        };
+      }
       return {
         tag: "error",
         errName: e.name,
         errMsg: e.message,
         errStack: e.stack ?? "",
+        errCause: causeObj,
       };
     } else {
       return {
@@ -801,21 +815,26 @@ function resetCoverageCounters(covData: unknown): void {
  * @param covData The coverage data object to extract from.
  * @returns A record mapping file paths to their coverage data.
  */
-function extractDynamicCoverage(
-  covData: unknown
-): Record<string, FileCoverageData> {
-  const result: Record<string, FileCoverageData> = {};
+function extractDynamicCoverage(covData: unknown): CoverageHits {
+  const result: CoverageHits = {};
 
   if (isCoverageMap(covData)) {
     for (const fileKey of Object.keys(covData)) {
       const fileCoverage = covData[fileKey];
       if (fileCoverage) {
-        result[fileKey] = {
+        const clonedB: Record<string, number[]> = {};
+        if (fileCoverage.b) {
+          for (const [bk, bv] of Object.entries(fileCoverage.b)) {
+            clonedB[bk] = Array.isArray(bv) ? [...bv] : [];
+          }
+        }
+        const hits = {
           path: fileCoverage.path || fileKey,
-          s: fileCoverage.s,
-          f: fileCoverage.f,
-          b: fileCoverage.b,
+          s: { ...fileCoverage.s },
+          f: { ...fileCoverage.f },
+          b: clonedB,
         };
+        result[fileKey] = hits;
       }
     }
   }
@@ -887,7 +906,7 @@ function isEntryPair(val: unknown): val is [unknown, unknown] {
 
 function isCoverageMap(
   val: unknown
-): val is Record<string, FileCoverageData | undefined> {
+): val is Record<string, CoverageHitsMap[string] | undefined> {
   return typeof val === "object" && val !== null;
 }
 
@@ -951,13 +970,3 @@ function setupDirectImportsHook(directPkgs: string[]): void {
     { extensions: [".js", ".cjs"] }
   );
 } // fn: setupDirectImportsHook
-
-type FileCoverageData = {
-  path?: string;
-  statementMap?: Record<string, unknown>;
-  fnMap?: Record<string, unknown>;
-  branchMap?: Record<string, unknown>;
-  s?: Record<string, number>;
-  f?: Record<string, number>;
-  b?: Record<string, number[]>;
-};

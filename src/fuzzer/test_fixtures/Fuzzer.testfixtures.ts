@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import {
   importedLiteralDim2Type,
   testCoverageMultiFile2,
@@ -361,6 +362,17 @@ export function testAlwaysFailValidatorValidator(
 ): "pass" | "fail" | "unknown" {
   return "fail";
 } // fn: testAlwaysFailValidatorValidator
+
+export function testAssertionFailureTarget(x: number): number {
+  return x;
+} // fn: testAssertionFailureTarget
+
+export function testAssertionFailureTargetValidator(
+  r: FuzzTestResult
+): "pass" | "fail" | "unknown" {
+  assert(typeof r.out === "number" && r.out < 10, "out must be less than 10");
+  return "pass";
+} // fn: testAssertionFailureTargetValidator
 
 export function testReturnNaN(_x: number): number {
   return NaN;

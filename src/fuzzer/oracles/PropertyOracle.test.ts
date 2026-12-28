@@ -1,7 +1,8 @@
 import { PropertyOracle } from "./PropertyOracle";
 import { Judgment } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { RunnerResult } from "../runners/Types";
+import { RunnerResult, ValidatorResult } from "../runners/Types";
+import { normalizeValidatorsMap } from "../runners/Util";
 
 describe("fuzzer.oracles.PropertyOracle", () => {
   it("Property Oracle - summary - empty", () => {
@@ -124,11 +125,21 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       env: {},
     }));
 
+    const mockRunnerTupleFail = new MockPropRunner(
+      "tupleFailVal",
+      async () => ({
+        results: [{ tag: "value", value: ["fail", "tuple fail explanation"] }],
+        seq: 0,
+        env: {},
+      })
+    );
+
     const oracle = new PropertyOracle([
       mockRunnerPass,
       mockRunnerFail,
       mockRunnerTimeout,
       mockRunnerError,
+      mockRunnerTupleFail,
     ]);
 
     const res = await oracle.judge(
@@ -136,9 +147,9 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       100
     );
 
-    expect(res.length).toBe(4);
-    expect(res[0]).toBe("pass");
-    expect(res[1]).toBe("fail");
+    expect(res.length).toBe(5);
+    expect(res[0]).toEqual(["pass"]);
+    expect(res[1]).toEqual(["fail"]);
 
     const errTimeout = res[2];
     expect(errTimeout instanceof Error).toBeTrue();
@@ -155,13 +166,13 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       expect(errCustom.name).toBe("CustomError");
       expect(errCustom.message).toBe("crashed");
     }
+
+    expect(res[4]).toEqual(["fail", "tuple fail explanation"]);
   });
 
   it("handle runner semantic failure", async () => {
     const mockRunnerViolation = new MockPropRunner("violationVal", async () => {
-      throw new Error(
-        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
-      );
+      throw new Error('Runner "violationVal" returned 0 results, expected 1');
     });
 
     const oracle = new PropertyOracle([mockRunnerViolation]);
@@ -175,7 +186,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(err instanceof Error).toBeTrue();
     if (err instanceof Error) {
       expect(err.message).toContain(
-        'Runner "violationVal" IPC contract violation: requested 1 repetition(s) but host returned 0'
+        'Runner "violationVal" returned 0 results, expected 1'
       );
     }
   });
@@ -189,7 +200,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
             tag: "error",
             name: "Error",
             message:
-              'Runner "violationResultVal" IPC contract violation: requested 1 repetition(s) but host returned 0',
+              'Runner "violationResultVal" returned 0 results, expected 1',
           },
         ],
         seq: 0,
@@ -208,7 +219,7 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(err instanceof Error).toBeTrue();
     if (err instanceof Error) {
       expect(err.name).toBe("Error");
-      expect(err.message).toContain("IPC contract violation");
+      expect(err.message).toContain("returned 0 results, expected 1");
     }
   });
 
@@ -216,8 +227,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     const validators = [
       { name: "vPass", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vFail", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolPass", module: "mod", startOffset: 0, endOffset: 0 },
-      { name: "vBoolFail", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vTimeout", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vSkip", module: "mod", startOffset: 0, endOffset: 0 },
       { name: "vError", module: "mod", startOffset: 0, endOffset: 0 },
@@ -225,20 +234,23 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       { name: "vMissing", module: "mod", startOffset: 0, endOffset: 0 },
     ];
 
-    const validatorResults = {
-      vPass: { tag: "value" as const, value: "pass" },
-      vFail: { tag: "value" as const, value: "fail" },
-      vBoolPass: { tag: "value" as const, value: true },
-      vBoolFail: { tag: "value" as const, value: false },
-      vTimeout: { tag: "timeout" as const },
-      vSkip: { tag: "skip" as const, message: "assumption failed" },
+    const validatorResults: Record<string, ValidatorResult> = {
+      vPass: { tag: "value", value: ["pass"] },
+      vFail: { tag: "value", value: ["fail"] },
+      vTimeout: { tag: "timeout" },
+      vSkip: { tag: "skip", message: "assumption failed" },
       vError: {
-        tag: "error" as const,
+        tag: "error",
         name: "ValidatorException",
         message: "something went wrong",
         stack: "Stack trace line",
       },
-      vBadReturn: { tag: "value" as const, value: 12345 },
+      vBadReturn: {
+        tag: "error",
+        name: "PropertyValidatorReturnValueError",
+        message:
+          'Property validator did not return: "pass" | "fail" | "unknown" (returned 12345)',
+      },
     };
 
     const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
@@ -247,16 +259,14 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       200
     );
 
-    expect(judgments.length).toBe(9);
-    expect(judgments[0]).toBe("pass");
-    expect(judgments[1]).toBe("fail");
-    expect(judgments[2]).toBe("pass");
-    expect(judgments[3]).toBe("fail");
-    expect(judgments[4]).toBe("unknown");
-    expect(judgments[5]).toBe("unknown");
-    expect(judgments[6]).toBe("unknown");
-    expect(judgments[7]).toBe("unknown");
-    expect(judgments[8]).toBe("unknown");
+    expect(judgments.length).toBe(7);
+    expect(judgments[0]).toEqual(["pass"]);
+    expect(judgments[1]).toEqual(["fail"]);
+    expect(judgments[2]).toEqual(["unknown"]);
+    expect(judgments[3]).toEqual(["unknown"]);
+    expect(judgments[4]).toEqual(["unknown"]);
+    expect(judgments[5]).toEqual(["unknown"]);
+    expect(judgments[6]).toEqual(["unknown"]);
 
     expect(harnessErrors.length).toBe(4);
     expect(harnessErrors[0].kind).toBe("timeout");
@@ -268,6 +278,67 @@ describe("fuzzer.oracles.PropertyOracle", () => {
     expect(harnessErrors[2].message).toBe("something went wrong");
     expect(harnessErrors[3].kind).toBe("exception");
     expect(harnessErrors[3].fnName).toBe("vBadReturn");
+  });
+
+  it("mapJudgments supports 2-tuples with failure messages and summarizes them", () => {
+    const validators = [
+      { name: "vFailTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vPassTuple", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vUnknownTuple", module: "mod", startOffset: 0, endOffset: 0 },
+    ];
+
+    const validatorResults: Record<string, ValidatorResult> = {
+      vFailTuple: {
+        tag: "value",
+        value: ["fail", "Round-trip failed"],
+      },
+      vPassTuple: { tag: "value", value: ["pass", "All good"] },
+      vUnknownTuple: {
+        tag: "value",
+        value: ["unknown", "Inconclusive"],
+      },
+    };
+
+    const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+      validatorResults,
+      validators,
+      200
+    );
+
+    expect(judgments.length).toBe(3);
+    expect(judgments[0]).toEqual(["fail", "Round-trip failed"]);
+    expect(judgments[1]).toEqual(["pass", "All good"]);
+    expect(judgments[2]).toEqual(["unknown", "Inconclusive"]);
+    expect(harnessErrors.length).toBe(0);
+
+    expect(PropertyOracle.summarize(judgments)).toBe("fail");
+  });
+
+  it("rejects non-standard return types in PropertyOracle as unknown with HarnessError", () => {
+    const validators = [
+      { name: "vString", module: "mod", startOffset: 0, endOffset: 0 },
+      { name: "vNumber", module: "mod", startOffset: 0, endOffset: 0 },
+    ];
+
+    const rawValidatorResults = {
+      vString: { tag: "value", value: "invalid_verdict" },
+      vNumber: { tag: "value", value: 42 },
+    };
+    const validatorResults = normalizeValidatorsMap(rawValidatorResults)!;
+
+    const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+      validatorResults,
+      validators,
+      200
+    );
+
+    expect(judgments.length).toBe(2);
+    expect(judgments[0]).toEqual(["unknown"]);
+    expect(judgments[1]).toEqual(["unknown"]);
+    expect(harnessErrors.length).toBe(2);
+    expect(harnessErrors[0].message).toContain(
+      'Property validator did not return: "pass" | "fail" | "unknown"'
+    );
   });
 });
 

@@ -168,6 +168,7 @@ let () =
       if msg <> Msgpck.Nil then begin
         let seq = get_int (find_key "seq" msg) in
         let args = get_list (find_key "args" msg) in
+        let timeout_ms = get_int (find_key "timeout" msg) in
         let validators =
           match find_key "validators" msg with
           | Msgpck.List l ->
@@ -187,108 +188,152 @@ let () =
           | _ -> ()
         in
 
-        Coverage.reset ();
-
-        (* Argument Conversions *)
-        let deser_res =
-          try
-            /* __NANOFUZZ_ARG_CONVERSIONS__ */
-            Ok (/* __NANOFUZZ_CALL_ARGS__ */)
-          with
-          | Failure err_msg -> Error ("Argument deserialization error: " ^ err_msg)
-          | exn -> Error ("Argument deserialization error: " ^ Printexc.to_string exn)
+        let repetitions =
+          match find_key "repetitions" msg with
+          | Msgpck.Int r -> max 1 r
+          | _ -> 1
         in
+        let results = ref [] in
+        for _rep = 1 to repetitions do
+          Coverage.reset ();
 
-        match deser_res with
-        | Error err_msg ->
-          let resp = Msgpck.Map [
-            (Msgpck.String "tag", Msgpck.String "error");
-            (Msgpck.String "name", Msgpck.String "DeserializationError");
-            (Msgpck.String "message", Msgpck.String err_msg);
-            (Msgpck.String "source", Msgpck.String "put");
-            (Msgpck.String "seq", Msgpck.Int seq);
-            (Msgpck.String "coverageData", cov_to_msgpck ());
-          ] in
-          send_msgpck stdout resp;
-          loop ()
-        | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
-          let call_res =
+          (* Argument conversions are repeated so each run gets fresh values. *)
+          let deser_res =
             try
-              /* __NANOFUZZ_FN_CALL__ */
+              /* __NANOFUZZ_ARG_CONVERSIONS__ */
+              Ok (/* __NANOFUZZ_CALL_ARGS__ */)
             with
-            | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
-            | exn ->
-              let bt = Printexc.get_backtrace () in
-              Error (`Exn (Printexc.to_string exn, bt))
+            | Failure err_msg -> Error ("Argument deserialization error: " ^ err_msg)
+            | exn -> Error ("Argument deserialization error: " ^ Printexc.to_string exn)
           in
 
-          let response =
-            match call_res with
-            | Error (`Skip skip_msg) ->
-              Msgpck.Map [
-                (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
-                    (Msgpck.String "tag", Msgpck.String "skip");
-                    (Msgpck.String "message", Msgpck.String skip_msg);
-                    (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
-                ]);
-                (Msgpck.String "seq", Msgpck.Int seq);
-              ]
-            | Error (`Exn (exn_msg, bt)) ->
-              Msgpck.Map [
-                (Msgpck.String "results", Msgpck.List [
-                  Msgpck.Map [
-                    (Msgpck.String "tag", Msgpck.String "error");
-                    (Msgpck.String "name", Msgpck.String "Exception");
-                    (Msgpck.String "message", Msgpck.String exn_msg);
-                    (Msgpck.String "stack", Msgpck.String bt);
-                    (Msgpck.String "source", Msgpck.String "put");
-                    (Msgpck.String "coverageData", cov_to_msgpck ());
-                  ]
-                ]);
-                (Msgpck.String "seq", Msgpck.Int seq);
-              ]
-            | Ok out_msgpck ->
-              let val_results = ref [] in
-              /* __NANOFUZZ_VALIDATORS__ */
-              let val_assoc =
-                if !val_results = [] then []
-                else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+          let items =
+            match deser_res with
+            | Error err_msg ->
+              [Msgpck.Map [
+                (Msgpck.String "tag", Msgpck.String "error");
+                (Msgpck.String "name", Msgpck.String "DeserializationError");
+                (Msgpck.String "message", Msgpck.String err_msg);
+                (Msgpck.String "source", Msgpck.String "put");
+                (Msgpck.String "coverageData", cov_to_msgpck ());
+              ]]
+            | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
+              let is_timeout = ref false in
+              let call_res =
+                let use_alarm = timeout_ms > 0 && not Sys.win32 in
+                let old_handler =
+                  if use_alarm then
+                    Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise (Failure "Nanofuzz_PUT_Timeout")))
+                  else Sys.Signal_default
+                in
+                let () =
+                  if use_alarm then begin
+                    let sec = float_of_int timeout_ms /. 1000.0 in
+                    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = sec })
+                  end
+                in
+                let res =
+                  try
+                    /* __NANOFUZZ_FN_CALL__ */
+                  with
+                  | Failure msg when msg = "Nanofuzz_PUT_Timeout" ->
+                    is_timeout := true;
+                    Error (`Timeout)
+                  | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
+                  | exn ->
+                    let bt = Printexc.get_backtrace () in
+                    Error (`Exn (Printexc.to_string exn, bt))
+                in
+                if use_alarm then begin
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                  Sys.set_signal Sys.sigalrm old_handler
+                end;
+                res
               in
-              let items =
-                match out_msgpck with
-                | Msgpck.List l ->
-                  List.map (fun v ->
-                    Msgpck.Map ([
-                      (Msgpck.String "tag", Msgpck.String "value");
-                      (Msgpck.String "value", v);
-                    ] @ val_assoc)
-                  ) l
-                | single ->
-                  [
-                    Msgpck.Map ([
+
+              match call_res with
+              | Error (`Timeout) ->
+                let val_results = ref [] in
+                let cur_out = Msgpck.Nil in
+                let is_exn = false in
+                let is_timeout = true in
+                let exn_msg = "" in
+                let bt = "" in
+                /* __NANOFUZZ_VALIDATORS__ */
+                let val_assoc =
+                  if !val_results = [] then []
+                  else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+                in
+                [Msgpck.Map ([
+                  (Msgpck.String "tag", Msgpck.String "timeout");
+                  (Msgpck.String "coverageData", cov_to_msgpck ());
+                ] @ val_assoc)]
+              | Error (`Skip skip_msg) ->
+                [Msgpck.Map [
+                  (Msgpck.String "tag", Msgpck.String "skip");
+                  (Msgpck.String "message", Msgpck.String skip_msg);
+                  (Msgpck.String "coverageData", cov_to_msgpck ());
+                ]]
+              | Error (`Exn (exn_msg, bt)) ->
+                let val_results = ref [] in
+                let cur_out = Msgpck.Nil in
+                let is_exn = true in
+                let is_timeout = false in
+                /* __NANOFUZZ_VALIDATORS__ */
+                let val_assoc =
+                  if !val_results = [] then []
+                  else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+                in
+                [Msgpck.Map ([
+                  (Msgpck.String "tag", Msgpck.String "error");
+                  (Msgpck.String "name", Msgpck.String "Exception");
+                  (Msgpck.String "message", Msgpck.String exn_msg);
+                  (Msgpck.String "stack", Msgpck.String bt);
+                  (Msgpck.String "source", Msgpck.String "put");
+                  (Msgpck.String "coverageData", cov_to_msgpck ());
+                ] @ val_assoc)]
+              | Ok out_msgpck ->
+                let is_exn = false in
+                let is_timeout = false in
+                let exn_msg = "" in
+                let bt = "" in
+                let eval_item_validators cur_out =
+                  let val_results = ref [] in
+                  /* __NANOFUZZ_VALIDATORS__ */
+                  if !val_results = [] then []
+                  else [ (Msgpck.String "validators", Msgpck.Map !val_results) ]
+                in
+                let items =
+                  match out_msgpck with
+                  | Msgpck.List l ->
+                    List.map (fun v ->
+                      Msgpck.Map ([
+                        (Msgpck.String "tag", Msgpck.String "value");
+                        (Msgpck.String "value", v);
+                      ] @ eval_item_validators v)
+                    ) l
+                  | single ->
+                    [Msgpck.Map ([
                       (Msgpck.String "tag", Msgpck.String "value");
                       (Msgpck.String "value", single);
-                    ] @ val_assoc)
-                  ]
-              in
-              let cov_msg = cov_to_msgpck () in
-              let items_with_cov =
-                match items with
-                | (Msgpck.Map m) :: rest ->
-                  (Msgpck.Map ((Msgpck.String "coverageData", cov_msg) :: m)) :: rest
-                | other -> other
-              in
-              Msgpck.Map [
-                (Msgpck.String "results", Msgpck.List items_with_cov);
-                (Msgpck.String "seq", Msgpck.Int seq);
-                (Msgpck.String "coverageData", cov_msg);
-              ]
+                    ] @ eval_item_validators single)]
+                in
+                let cov_msg = cov_to_msgpck () in
+                List.map (function
+                  | Msgpck.Map m ->
+                    Msgpck.Map ((Msgpck.String "coverageData", cov_msg) :: m)
+                  | other -> other
+                ) items
           in
+          results := List.rev_append items !results
+        done;
 
-          send_msgpck stdout response;
-          loop ()
+        let response = Msgpck.Map [
+          (Msgpck.String "results", Msgpck.List (List.rev !results));
+          (Msgpck.String "seq", Msgpck.Int seq);
+        ] in
+        send_msgpck stdout response;
+        loop ()
       end
   in
   loop ()

@@ -1,4 +1,5 @@
 import { CargoTestAdapter } from "./CargoTestAdapter";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import * as TestAdapterFactory from "../TestAdapterFactory";
 import * as Config from "../../../Config";
 import { FuzzOptions, FuzzTests } from "../../Types";
@@ -191,6 +192,7 @@ describe("fuzzer/adapters/cargo/CargoTestAdapter:", () => {
 
     const out = new CargoTestAdapter(tests, "mymodule.rs").toString();
 
+    expect(out).toContain(`test file version: ${getToolVersionNumber()}`);
     expect(out).toContain("fn test_sampleFn_0_expect()");
     expect(out).toContain("fn test_sampleFn_0_prop_Validator()");
     expect(out).toContain("fn test_sampleFn_1_expect()");
@@ -202,6 +204,7 @@ describe("fuzzer/adapters/cargo/CargoTestAdapter:", () => {
     expect(out).toContain(
       "use nanofuzz_runtime::{FuzzTestResult, ValidatorResult};"
     );
+    expect(out).toContain("std::panic::resume_unwind(e);");
     expect(out).toContain("mod target {");
     expect(out).toContain('include!("./mymodule.rs");');
   });
@@ -315,7 +318,8 @@ pub fn addValidator(r: &FuzzTestResult) -> &'static str {
     let a: i32 = r.get_in(0).unwrap();
     let b: i32 = r.get_in(1).unwrap();
     let out: i32 = r.get_out().unwrap();
-    if a + b == out { "pass" } else { "fail" }
+    assert!(a + b == out, "a + b must equal out");
+    "pass"
 }
 
 pub fn add_heuristic(a: i32, b: i32) -> i32 {

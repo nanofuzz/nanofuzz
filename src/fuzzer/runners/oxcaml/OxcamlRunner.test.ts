@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import { OxcamlRunner } from "./OxcamlRunner";
+import { OxcamlHost } from "./OxcamlHost";
 import { RunnerFactory } from "../RunnerFactory";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import { ArgDef } from "../../analysis/ArgDef";
@@ -9,6 +11,7 @@ import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
+import * as JSONN from "../../../Jsonn";
 
 describe("fuzzer/runners/oxcaml/OxcamlRunner: ", () => {
   let tempDir: string;
@@ -165,12 +168,232 @@ let doubleValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runt
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["doubleValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
+      });
+    }
+
+    // Batch run with repetitions > 1 and validators
+    const batchRes = await runner.run([7], 5000, ["doubleValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["doubleValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
       });
     }
 
     await runner.onRunEnd();
   });
+
+  it("captures assert_true failures in OCaml validators and reports failure tuple with message", async () => {
+    const mlPath = path.join(tempDir, "assert_validator_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let identity (x : int) : int =
+  x
+
+let assertValidator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  match Nanofuzz_runtime.get_in 0 result with
+  | Some (\`Int x) ->
+    Nanofuzz_runtime.assert_true ~message:"x must be greater than 10" (x > 10);
+    Nanofuzz_runtime.Pass
+  | _ -> Nanofuzz_runtime.Unknown
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    expect(validatorDef).toBeDefined();
+
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new OxcamlRunner(mlPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["assertValidator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(Array.isArray(valRes.value)).toBeTrue();
+        if (Array.isArray(valRes.value)) {
+          expect(valRes.value[0]).toBe("fail");
+          expect(valRes.value[1]).toBe("x must be greater than 10");
+        }
+      }
+    }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["assertValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "x must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["assertValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("executes OCaml property validators when the PUT raises an exception", async () => {
+    const mlPath = path.join(tempDir, "validator_exn_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `exception Negative_input of string
+
+let panicking_fn (x : int) : int =
+  if x < 0 then raise (Negative_input "negative input rejected")
+  else x * 2
+
+let exn_validator (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  if result.exception_ then Nanofuzz_runtime.Pass
+  else Nanofuzz_runtime.Fail
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["panicking_fn"];
+    const validatorDef = program.functionsExported["exn_validator"];
+    expect(validatorDef).toBeDefined();
+
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new OxcamlRunner(mlPath, "panicking_fn", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, ["exn_validator"]);
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    const valRes = res.results[0].validators!["exn_validator"];
+    expect(valRes).toBeDefined();
+    expect(valRes.tag).toBe("value");
+    if (valRes.tag === "value") {
+      expect(valRes.value).toEqual(["pass"]);
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("handles OCaml validators with multiple companions, direct returns, and unhandled exceptions", async () => {
+    const mlPath = path.join(tempDir, "multi_val_test.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let target (x : int) : int =
+  x * 2
+
+let pass_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Pass
+
+let fail_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Fail
+
+let unknown_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  Nanofuzz_runtime.Unknown
+
+let buggy_val (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  failwith "unhandled ocaml validator failure"
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["target"];
+    const vPass = program.functionsExported["pass_val"];
+    const vFail = program.functionsExported["fail_val"];
+    const vUnk = program.functionsExported["unknown_val"];
+    const vBuggy = program.functionsExported["buggy_val"];
+    const env = createTestEnv(fnDef, [
+      vPass.getRef(),
+      vFail.getRef(),
+      vUnk.getRef(),
+      vBuggy.getRef(),
+    ]);
+
+    const runner = new OxcamlRunner(mlPath, "target", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, [
+      "pass_val",
+      "fail_val",
+      "unknown_val",
+      "buggy_val",
+    ]);
+
+    expect(res.results[0].tag).toBe("value");
+    const vals = res.results[0].validators;
+    expect(vals).toBeDefined();
+    expect(vals!["pass_val"]).toEqual({ tag: "value", value: ["pass"] });
+    expect(vals!["fail_val"]).toEqual({ tag: "value", value: ["fail"] });
+    expect(vals!["unknown_val"]).toEqual({ tag: "value", value: ["unknown"] });
+    expect(vals!["buggy_val"].tag).toBe("error");
+    if (vals!["buggy_val"].tag === "error") {
+      expect(vals!["buggy_val"].message).toContain(
+        "unhandled ocaml validator failure"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
+  (process.platform === "win32" ? xit : it)(
+    "executes OCaml property validators when the PUT times out",
+    async () => {
+      const mlPath = path.join(tempDir, "validator_timeout_test.ml");
+      fs.writeFileSync(
+        mlPath,
+        `let rec hanging_fn (x : int) : int =
+  hanging_fn x
+
+let hanging_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  if r.timeout then Nanofuzz_runtime.Pass
+  else Nanofuzz_runtime.Fail
+`
+      );
+
+      const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+      const fnDef = program.functionsExported["hanging_fn"];
+      const validatorDef = program.functionsExported["hanging_validator"];
+      const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new OxcamlRunner(mlPath, "hanging_fn", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([1], 200, ["hanging_validator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      const valRes = res.results[0].validators!["hanging_validator"];
+      expect(valRes).toBeDefined();
+      expect(valRes.tag).toBe("value");
+      if (valRes.tag === "value") {
+        expect(valRes.value).toEqual(["pass"]);
+      }
+
+      await runner.onRunEnd();
+    }
+  );
 
   it("handles timeouts and recovers cleanly on subsequent calls", async () => {
     const mlPath = path.join(tempDir, "timeout_test.ml");
@@ -928,8 +1151,168 @@ let targetFnGenerator (_prng : unit -> float) : int option =
         expect(typeof firstVal[0]).toBe("number");
       }
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // and identical deterministic calls must produce matching coverage snapshots.
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    expect(Object.keys(firstCov || {}).length).toBeGreaterThan(0);
+    expect(isCoverageHits(firstCov)).toBeTrue();
+    if (isCoverageHits(firstCov)) {
+      const firstFileCov = Object.values(firstCov)[0];
+      expect(firstFileCov.s["1"]).toBe(1);
+    }
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].coverageData).toEqual(firstCov);
+    }
 
     await runner.onRunEnd();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const mlPath = path.join(tempDir, "batch_varying_val.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let counter = ref 0
+let nextVal () : int =
+  incr counter;
+  if !counter = 1 then 20 else 5
+
+let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  match result.out with
+  | \`Int n when n > 10 -> Nanofuzz_runtime.Pass
+  | \`Int _ -> Nanofuzz_runtime.Fail
+  | _ -> Nanofuzz_runtime.Unknown
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["nextVal"];
+    const valDef = program.functionsExported["isGreaterThanTen"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new OxcamlRunner(mlPath, "nextVal", env);
+    await runner.onRunStart();
+
+    // In batch mode of 2 repetitions:
+    // Call 1 returns 20 -> isGreaterThanTen should be "pass"
+    // Call 2 returns 5  -> isGreaterThanTen should be "fail"
+    const batchRes = await runner.run([], 5000, ["isGreaterThanTen"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
+    expect(batchRes.results[1].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["fail"],
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after fatal process exit", async () => {
+    const mlPath = path.join(tempDir, "crash_recovery.ml");
+    fs.writeFileSync(
+      mlPath,
+      `let crash_or_ok (should_crash : bool) : string =
+  if should_crash then exit 1
+  else "recovered"
+`
+    );
+
+    const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+    const fnDef = program.functionsExported["crash_or_ok"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new OxcamlRunner(mlPath, "crash_or_ok", env);
+    await runner.onRunStart();
+
+    // First call causes fatal process exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockOxcamlHost extends OxcamlHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableOxcamlRunner extends OxcamlRunner {
+      public setMockHost(host: OxcamlHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableOxcamlRunner("dummy.ml", "double_fn");
+
+    // host returns empty results []
+    const mockHost1 = new MockOxcamlHost({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "double_fn" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockOxcamlHost({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "double_fn" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockOxcamlHost({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "double_fn" returned 2 results, expected 4'
+      );
+    }
   });
 });
 

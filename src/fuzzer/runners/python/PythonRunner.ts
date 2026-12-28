@@ -1,14 +1,12 @@
 import { AbstractRunner } from "../AbstractRunner";
 import {
-  Arc,
-  PythonCoverageMapData,
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
   TypeHint,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag, ProgramImport } from "../../analysis/Types";
 import { parseCoverageScope } from "../../measures/Util";
@@ -36,13 +34,9 @@ export class PythonRunner extends AbstractRunner {
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _host: PythonHost | undefined = undefined;
-  protected _seq = 0;
-  protected _coverageInfo?: PythonCoverageMapData = undefined;
-  protected _staticCoverage?: PythonCoverageMapData = undefined;
-  protected _lastRunCoverage?: PythonCoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
   protected _overrides: RunnerOverrides;
   protected _pythonEnv: PythonEnv | undefined;
   protected static _envs: Map<string, { env: PythonEnv; expiresAt: number }> =
@@ -85,13 +79,16 @@ export class PythonRunner extends AbstractRunner {
   public async onRunStart(): Promise<void> {
     await super.onRunStart();
     this._killHost();
-    this._staticCoverage = undefined;
+    this._coverageInfo = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
     }
     this._pythonEnv = PythonRunner.envFor(this._filename);
     await this._getHost();
+    if (!this._coverageEnabled) {
+      this._coverageInfo = undefined;
+    }
   } // fn: onRunStart
 
   /**
@@ -109,8 +106,11 @@ export class PythonRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    if (this._runDepth++ > 0) {
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
+
+  protected override async _beforeRun(): Promise<void> {
+    if (this._runDepth > 0) {
       throw new Error(
         "Internal error: PythonRunner.run calls cannot be interleaved."
       );
@@ -118,161 +118,58 @@ export class PythonRunner extends AbstractRunner {
     if (!this._pythonEnv) {
       throw new Error("Internal error: cannot 'run' prior to 'runStart'");
     }
+    this._runDepth++;
+  } // fn: _beforeRun
 
-    try {
-      const host = await this._getHost();
-      const typeHints =
-        this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  protected override async _afterRun(): Promise<void> {
+    this._runDepth--;
+  } // fn: _afterRun
 
-      const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
-      const input: RunnerInput = {
-        args: inputs,
-        seq: thisSeq,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-        typeHints,
-        collect: {
-          coverageData: this._coverageEnabled ? true : undefined,
-          debugData: debugEnabled ? true : undefined,
-        },
-      };
+  protected override _getTypeHints(): TypeHint[] {
+    return this._env?.function?.getArgDefs().map(getTypeHint) ?? [];
+  } // fn: _getTypeHints
 
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
+  protected override _getCollectOptions(): RunnerInput["collect"] {
+    const debugEnabled = Config.get<boolean>("nanofuzz.debug.runners", false);
+    return {
+      coverageData: this._coverageEnabled ? true : undefined,
+      debugData: debugEnabled ? true : undefined,
+    };
+  } // fn: _getCollectOptions
 
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload = JSONN.unpack<unknown>(rawResBuf);
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
 
-      const expectedCount = repetitions ?? 1;
-      let items: RunnerResultItem[] = [];
-      let hostSeq = thisSeq;
-      if (hostPayload && typeof hostPayload === "object") {
-        if ("seq" in hostPayload && typeof hostPayload.seq === "number") {
-          hostSeq = hostPayload.seq;
-        }
-        if ("results" in hostPayload && Array.isArray(hostPayload.results)) {
-          items = hostPayload.results.filter(isRunnerResultItem);
-        }
-      }
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
 
-      if (items.length !== expectedCount) {
-        this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${items.length}`
-        );
-      }
-
-      const result: RunnerResult = {
-        results: items,
-        seq: hostSeq,
-        env: {},
-      };
-
-      if (result.seq >= 0 && result.seq !== thisSeq) {
-        throw new Error(
-          `Internal error: RunnerResult seq# does not match RunnerInput`
-        );
-      }
-
-      // Refresh the dynamic coverage with what this call executed.
-      if (!this._coverageEnabled) {
-        this._coverageInfo = undefined;
-        this._lastRunCoverage = undefined;
-      } else {
-        if (!this._coverageInfo) {
-          this._coverageInfo = {};
-        }
-        const primary = result.results[0];
-        const coverageData = primary?.coverageData;
-        const coverageArcs = primary?.coverageArcs;
-
-        if (isRecord(coverageData)) {
-          // Clear previous call's dynamic lines and arcs
-          for (const filename of Object.keys(this._coverageInfo)) {
-            delete this._coverageInfo[filename].lines;
-            delete this._coverageInfo[filename].arcs;
-          }
-          const lastRunCoverage: PythonCoverageMapData = {};
-          for (const key of Object.keys(coverageData)) {
-            const idx = Number(key);
-            const filename =
-              !isNaN(idx) && this._pgmFiles && this._pgmFiles[idx] !== undefined
-                ? this._pgmFiles[idx]
-                : key;
-            if (!this._coverageInfo[filename]) {
-              this._coverageInfo[filename] = {
-                executable: [],
-                functions: [],
-                branches: [],
-              };
-            }
-            const linesVal = coverageData[key];
-            if (isNumberArray(linesVal)) {
-              this._coverageInfo[filename].lines = linesVal;
-            }
-            const arcsVal = isRecord(coverageArcs)
-              ? coverageArcs[key]
-              : undefined;
-            if (isArcArray(arcsVal)) {
-              this._coverageInfo[filename].arcs = arcsVal;
-            }
-
-            lastRunCoverage[filename] = {
-              ...this._coverageInfo[filename],
-              lines: this._coverageInfo[filename].lines
-                ? [...this._coverageInfo[filename].lines]
-                : undefined,
-              arcs: this._coverageInfo[filename].arcs
-                ? [...this._coverageInfo[filename].arcs]
-                : undefined,
-            };
-          }
-          this._lastRunCoverage = lastRunCoverage;
-        } else {
-          this._lastRunCoverage = undefined;
-        }
-        this._coverageCallback?.(this._coverageInfo);
-      }
-
-      return result;
-    } catch (e: unknown) {
-      this._killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (this._staticCoverage) {
-        this._coverageInfo = structuredClone(this._staticCoverage);
-      } else {
-        this._coverageInfo = undefined;
-      }
-      this._lastRunCoverage = undefined;
-      if (e.name === PutTimeoutName) {
-        return { results: [{ tag: "timeout" }], seq: thisSeq, env: {} };
-      } else {
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-    } finally {
-      this._runDepth--;
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    this._killHost();
+    if (!isError(error)) {
+      throw error;
     }
-  } // fn: run
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Tears down the runner host at the end of the test run
@@ -295,25 +192,9 @@ export class PythonRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any
    */
-  public override get coverageInfo(): PythonCoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // fn: coverageInfo
-
-  /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): PythonCoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback to be invoked with coverage data
-   *
-   * @param callback the callback to register
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Returns the python environment for a file
@@ -361,8 +242,7 @@ export class PythonRunner extends AbstractRunner {
     const projectRoot = findInAncestor(currModuleDir, "package.json");
     if (projectRoot) {
       const extDir = path.dirname(projectRoot);
-      pyPaths.push(path.join(extDir, "build", "extension"));
-      pyPaths.push(path.join(extDir, "packages", "runtime", "python", "src"));
+      pyPaths.push(path.join(extDir, "build", "runtime", "python"));
     }
 
     if (pythonEnv.env.PYTHONPATH) {
@@ -632,7 +512,7 @@ export class PythonRunner extends AbstractRunner {
     );
 
     const scopeConfig = parseCoverageScope(coverageScopeRaw);
-    const isRespawn = this._staticCoverage !== undefined;
+    const isRespawn = this._coverageInfo !== undefined;
     const collectStaticCoverage =
       this._coverageEnabled &&
       this._overrides.acceptsStaticCoverage === true &&
@@ -679,31 +559,11 @@ export class PythonRunner extends AbstractRunner {
     if (okcode === "READY") {
       this._host = host;
 
-      // Get the static coverage structure, which the host sends once. The
-      // dynamic `lines`/`arcs` are filled in by each `run`.
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-      if (!isRespawn) {
-        const extracted = extractStartupCoverage(rawCov);
-        if (extracted) {
-          this._coverageInfo = extracted.covInfo;
-          this._pgmFiles = extracted.files;
-        } else if (isPythonCoverageMapData(rawCov)) {
-          this._coverageInfo = rawCov;
-          this._pgmFiles = Object.keys(rawCov);
-        } else {
-          this._coverageInfo = {};
-          this._pgmFiles = [];
-        }
-        this._staticCoverage = structuredClone(this._coverageInfo);
-      } else {
-        const extracted = extractStartupCoverage(rawCov);
-        if (extracted?.files && extracted.files.length > 0) {
-          this._pgmFiles = extracted.files;
-        }
-        if (this._staticCoverage) {
-          this._coverageInfo = structuredClone(this._staticCoverage);
-        }
+      if (!isRespawn && isCoverageHitsMap(rawCov)) {
+        this._coverageInfo = rawCov;
+        this._pgmFiles = Object.keys(rawCov);
       }
       return host;
     } else {
@@ -994,66 +854,3 @@ export type BranchExit = {
   dest: number; // arc target, for matching against `Arc`s
   line: number; // where to display this exit
 };
-
-function isNumberArray(val: unknown): val is number[] {
-  return Array.isArray(val) && val.every((item) => typeof item === "number");
-}
-
-function isArcArray(val: unknown): val is Arc[] {
-  return (
-    Array.isArray(val) &&
-    val.every(
-      (item) =>
-        Array.isArray(item) &&
-        item.length === 2 &&
-        typeof item[0] === "number" &&
-        typeof item[1] === "number"
-    )
-  );
-}
-
-function extractStartupCoverage(val: unknown):
-  | {
-      covInfo: PythonCoverageMapData;
-      files: string[];
-    }
-  | undefined {
-  if (
-    isRecord(val) &&
-    "covInfo" in val &&
-    isRecord(val.covInfo) &&
-    !("executable" in val.covInfo) &&
-    "files" in val &&
-    Array.isArray(val.files)
-  ) {
-    const files = val.files.filter((f): f is string => typeof f === "string");
-    if (isPythonCoverageMapData(val.covInfo)) {
-      return { covInfo: val.covInfo, files };
-    }
-  }
-  return undefined;
-} // fn: extractStartupCoverage
-
-export function isPythonCoverageMapData(
-  val: unknown
-): val is PythonCoverageMapData {
-  if (!isRecord(val)) return false;
-  const values = Object.values(val);
-  if (values.length === 0) return true;
-  return values.every(
-    (item) =>
-      isRecord(item) &&
-      "executable" in item &&
-      "functions" in item &&
-      "branches" in item &&
-      Array.isArray(item.executable)
-  );
-} // fn: isPythonCoverageMapData
-
-export {
-  Arc,
-  PythonFileCoverageData,
-  PythonCoverageMapData,
-  RunnerCoverage,
-} from "../Types";
-export type { PythonEnv } from "./PythonHost";

@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
+import { isCoverageHitsMap } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { isError, normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
@@ -17,6 +15,7 @@ import { PutTimeoutName } from "../AbstractHost";
 import { RustHost } from "./RustHost";
 import { buildRustHarness } from "./RustHarness";
 import { getSanitizerAdapter } from "./sanitizers/Registry";
+import { RustCompiler } from "../../compilers/rust/RustCompiler";
 
 /**
  * Test runner for compiled Rust targets.
@@ -26,30 +25,33 @@ export class RustRunner extends AbstractRunner {
   protected _fn: string;
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
+  protected _runtimeCratePath: string;
   protected _host: RustHost | undefined = undefined;
   protected _sanitizerName: string = "none";
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
-  protected _abortSimulation?: { stderr: string; exitCode: number };
+  protected _abortSimulation?: {
+    stderr: string;
+    exitCode: number;
+    requestsBeforeAbort: number;
+  };
 
   constructor(
     filename: string,
     fn: string,
     env?: FuzzEnv,
-    overrides: RunnerOverrides = {}
+    overrides: RunnerOverrides = {},
+    runtimeCratePath: string = RustCompiler.getRuntimeCratePath()
   ) {
     super(fn);
     this._filename = filename;
     this._fn = fn;
     this._env = env;
     this._overrides = overrides;
+    this._runtimeCratePath = runtimeCratePath;
   } // constructor
 
   /**
@@ -58,7 +60,6 @@ export class RustRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
         this._env.options.measures.CoverageMeasure.enabled;
@@ -68,6 +69,7 @@ export class RustRunner extends AbstractRunner {
       buildRustHarness(
         this._filename,
         this._fn,
+        this._runtimeCratePath,
         this._env,
         undefined,
         this._sanitizerName
@@ -85,20 +87,10 @@ export class RustRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
-
     await this._getHost();
   } // fn: onRunStart
 
-  /**
-   * Runs the function under test with the provided inputs.
-   *
-   * @param inputs Array of argument values
-   * @param timeout Execution timeout in ms
-   * @param validators Optional list of validator function names to run in-host
-   * @returns RunnerResult containing output, panic error, skip, or timeout
-   */
   public async run(
     inputs: unknown[],
     timeout: number | undefined = 0,
@@ -106,152 +98,115 @@ export class RustRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: RustHost | undefined = undefined;
-
-    try {
-      host = await this._getHost();
-
-      if (this._abortSimulation) {
-        const sim = this._abortSimulation;
-        this._abortSimulation = undefined;
-        host.appendStderrForTest(sim.stderr);
-        throw new Error(
-          `Host exited unexpectedly (exit code: ${sim.exitCode}, stderr: ${sim.stderr})`
-        );
-      }
-
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
-
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+    if (repetitions <= 1) {
+      const result = await super.run(
+        inputs,
+        timeout,
+        validators,
+        env,
+        repetitions
       );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: RustHostResponse = JSONN.unpack(rawResBuf);
-
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
-      }
-
-      const expectedCount = repetitions ?? 1;
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      let results: RunnerResultItem[] = [];
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
-      }
-
-      if (results.length !== expectedCount) {
+      if (hasTimedOutResult(result.results)) {
         this.killHost();
-        throw new Error(
-          `Runner "${this.name}" IPC contract violation: requested ${expectedCount} repetition(s) but host returned ${results.length}`
-        );
       }
+      return result;
+    }
 
+    const results: RunnerResult["results"] = [];
+    let seq = -1;
+    for (let repetition = 0; repetition < repetitions; repetition++) {
+      const result = await super.run(inputs, timeout, validators, env, 1);
+      if (repetition === 0) {
+        seq = result.seq;
+      }
+      results.push(...result.results);
+      if (hasTimedOutResult(result.results)) {
+        this.killHost();
+      }
+    }
+    return { results, seq, env: {} };
+  } // fn: run
+
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
+
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
+
+  protected override _getHostTimeout(
+    timeout: number | undefined,
+    validators: string[],
+    repetitions: number
+  ): number {
+    return timeout && timeout > 0
+      ? timeout * (1 + validators.length) * repetitions + 500
+      : Infinity;
+  } // fn: _getHostTimeout
+
+  protected override async _beforeSend(host: RustHost): Promise<void> {
+    if (!this._abortSimulation) {
+      return;
+    }
+    const simulation = this._abortSimulation;
+    if (simulation.requestsBeforeAbort > 0) {
+      simulation.requestsBeforeAbort--;
+      return;
+    }
+    this._abortSimulation = undefined;
+    host.appendStderrForTest(simulation.stderr);
+    throw new Error(
+      `Host exited unexpectedly (exit code: ${simulation.exitCode}, stderr: ${simulation.stderr})`
+    );
+  } // fn: _beforeSend
+
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    const hostStderr = this._host?.stderr ?? "";
+    const hostExitCode = this._host?.exitCode ?? null;
+    this.killHost();
+    if (!isError(error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName) {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    const diag = getSanitizerAdapter(this._sanitizerName).parseAbort(
+      hostStderr,
+      hostExitCode
+    );
+    if (diag) {
       return {
-        results,
+        results: [
+          {
+            tag: "error",
+            name: diag.name,
+            message: diag.summary,
+            stack: diag.stack ?? diag.rawReport,
+            source: "put",
+          },
+        ],
         seq,
         env: {},
       };
-    } catch (e: unknown) {
-      const activeHost = host ?? this._host;
-      const hostStderr = activeHost ? activeHost.stderr : "";
-      const hostExitCode = activeHost ? activeHost.exitCode : null;
-      this.killHost();
-      if (!isError(e)) {
-        throw e;
-      }
-      if (e.name === PutTimeoutName) {
-        return {
-          results: [
-            {
-              tag: "timeout",
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      } else {
-        const sanitizerAdapter = getSanitizerAdapter(this._sanitizerName);
-        const diag = sanitizerAdapter.parseAbort(hostStderr, hostExitCode);
-        if (diag) {
-          return {
-            results: [
-              {
-                tag: "error",
-                name: diag.name,
-                message: diag.summary,
-                stack: diag.stack ?? diag.rawReport,
-                source: "put",
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
     }
-  } // fn: run
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Internal getter for the runner's host process.
@@ -270,6 +225,7 @@ export class RustRunner extends AbstractRunner {
         buildRustHarness(
           this._filename,
           this._fn,
+          this._runtimeCratePath,
           this._env,
           undefined,
           this._sanitizerName
@@ -287,7 +243,6 @@ export class RustRunner extends AbstractRunner {
           this._coverageInfo[normKey] = sCov;
         }
       }
-      this._staticCoverage = structuredClone(this._coverageInfo);
       this._pgmFiles = Object.keys(allStaticCov);
     }
 
@@ -312,12 +267,8 @@ export class RustRunner extends AbstractRunner {
       const rawCovBuf = await host.getResponseBuffer(hostStartupTimeout);
       try {
         const rawCov = JSONN.unpack<unknown>(rawCovBuf);
-        if (
-          isRecordOfFileCoverageData(rawCov) &&
-          Object.keys(rawCov).length > 0
-        ) {
+        if (isCoverageHitsMap(rawCov) && Object.keys(rawCov).length > 0) {
           this._coverageInfo = rawCov;
-          this._staticCoverage = structuredClone(rawCov);
           this._pgmFiles = Object.keys(rawCov);
         }
       } catch {
@@ -340,23 +291,9 @@ export class RustRunner extends AbstractRunner {
   /**
    * Returns the current coverage information, if any.
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns the single most recent execution's coverage information.
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback to be invoked with coverage data.
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Kills the running host process if active.
@@ -393,14 +330,19 @@ export class RustRunner extends AbstractRunner {
    */
   public simulateHostAbortForTest(
     stderr: string,
-    exitCode: number = 134
+    exitCode: number = 134,
+    requestsBeforeAbort: number = 0
   ): void {
-    this._abortSimulation = { stderr, exitCode };
+    this._abortSimulation = { stderr, exitCode, requestsBeforeAbort };
   } // fn: simulateHostAbortForTest
 } // class: RustRunner
 
-type RustHostResponse = {
-  results: RunnerResultItem[];
-  seq: number;
-  coverageData?: CoverageMapData;
-};
+function hasTimedOutResult(results: RunnerResult["results"]): boolean {
+  return results.some(
+    (item) =>
+      item.tag === "timeout" ||
+      Object.values(item.validators ?? {}).some(
+        (validator) => validator.tag === "timeout"
+      )
+  );
+} // fn: hasTimedOutResult

@@ -67,7 +67,7 @@ describe("fuzzer: coverageOneFile benchmark", () => {
         }, 0),
         solved: capturedResults.some((e) => e.input[0].value === needle),
         validatorFailed: capturedResults.some((e) =>
-          e.passedValidators.some((v) => v === "fail")
+          e.passedValidators.some(([v]) => v === "fail")
         ),
       });
     }

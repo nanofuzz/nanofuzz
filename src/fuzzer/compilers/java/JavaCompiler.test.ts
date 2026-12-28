@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { JavaCompiler } from "./JavaCompiler";
+import { findRuntimeJar, JavaCompiler } from "./JavaCompiler";
 import * as CompilerFactory from "../CompilerFactory";
 import { JavaCompilerError } from "./Types";
 
@@ -38,6 +38,28 @@ describe("fuzzer/compilers/java/JavaCompiler: ", () => {
     expect(
       JavaCompiler.canExecute("non_existent_binary_xyz_12345")
     ).toBeFalse();
+  });
+
+  it("finds the bundled runtime JAR in build/runtime/java", () => {
+    const runtimeJar = findRuntimeJar();
+    expect(runtimeJar).toBeDefined();
+    expect(path.dirname(runtimeJar!)).toBe(
+      fs.realpathSync(path.resolve("./build/runtime/java"))
+    );
+  });
+
+  it("prefers a runtime JAR provided by the user's Java project", () => {
+    const projectTargetDir = path.join(tempDir, "java_project", "target");
+    fs.mkdirSync(projectTargetDir, { recursive: true });
+    const projectRuntimeJar = path.join(
+      projectTargetDir,
+      "nanofuzz-runtime-project.jar"
+    );
+    fs.writeFileSync(projectRuntimeJar, "");
+
+    expect(findRuntimeJar(path.dirname(projectTargetDir))).toBe(
+      fs.realpathSync(projectRuntimeJar)
+    );
   });
 
   it("detects pom.xml in ancestor directories for Maven projects", () => {
@@ -104,6 +126,16 @@ describe("fuzzer/compilers/java/JavaCompiler: ", () => {
 
     // After compilation, it should not be stale
     expect(compiler.isStale()).toBeFalse();
+  });
+
+  it("compiles a valid Java file asynchronously", async () => {
+    const javaFile = path.join(tempDir, "AsyncSample.java");
+    fs.writeFileSync(
+      javaFile,
+      "public class AsyncSample { public int value() { return 1; } }"
+    );
+
+    await expectAsync(JavaCompiler.compileAsync(javaFile)).toBeResolved();
   });
 
   it("compiles a Java file importing com.nanofuzz.runtime without errors", () => {
@@ -249,6 +281,18 @@ public class HarnessSample {
       expect(diag.span?.line).toBe(3);
       expect(diag.span?.col).toBeGreaterThan(0);
     }
+  });
+
+  it("preserves JavaCompilerError from asynchronous compilation", async () => {
+    const brokenFile = path.join(tempDir, "AsyncBroken.java");
+    fs.writeFileSync(
+      brokenFile,
+      "public class AsyncBroken { public int value() { return missing; } }"
+    );
+
+    await expectAsync(
+      JavaCompiler.compileAsync(brokenFile)
+    ).toBeRejectedWithError(JavaCompilerError);
   });
 
   it("integrates with CompilerFactory", () => {

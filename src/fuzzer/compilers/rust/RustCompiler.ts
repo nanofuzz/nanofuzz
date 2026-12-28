@@ -14,12 +14,14 @@ import {
   RustCompilerDiagnosticSpan,
 } from "./Types";
 import { RustProgram } from "../../analysis/rust/RustProgram";
+import { compileInWorker } from "../CompilerWorkerClient";
 
 /**
  * A Rust compiler wrapper for cargo and rustc.
  */
 export class RustCompiler {
   protected _moduleFile: string;
+  protected _runtimeCratePath: string;
   protected _projectPath: string;
   protected _cargoTomlPath?: string;
   protected _cargoPath?: string;
@@ -35,9 +37,14 @@ export class RustCompiler {
     string,
     { metadata: CargoMetadata; mtimeMs: number }
   > = new Map();
+  protected static _runtimeCratePath: string | undefined;
 
-  constructor(fqModulePath: string) {
+  constructor(
+    fqModulePath: string,
+    runtimeCratePath: string = RustCompiler.getRuntimeCratePath()
+  ) {
     this._moduleFile = fqModulePath;
+    this._runtimeCratePath = runtimeCratePath;
 
     if (!fs.existsSync(fqModulePath)) {
       throw new Error(`Cannot find module to compile: ${fqModulePath}`);
@@ -250,9 +257,31 @@ export class RustCompiler {
     let cmd: string;
     let args: string[];
     let cwd: string;
-    const rustcVer = this._rustcVersion ?? RustCompiler.getRustcVersion(rustc);
-    const runtimeRlib = findRuntimeRlib(this._projectPath, rustcVer);
-    const spawnEnv: NodeJS.ProcessEnv = { ...process.env };
+    let runtimeRlib: string | undefined;
+    const cargoPackage = this._cargoTomlPath
+      ? getCargoPackage(this._cargoTomlPath)
+      : undefined;
+    const isRuntimeCrate = cargoPackage?.name === "nanofuzz-runtime";
+    const hasRuntimeDependency = cargoPackage?.dependencies?.some(
+      (dependency) => dependency.name.replace(/_/g, "-") === "nanofuzz-runtime"
+    );
+
+    // Supply the runtime only when the package does not declare it; never self-link.
+    if (
+      this._runtimeCratePath &&
+      cargo &&
+      rustc &&
+      !isRuntimeCrate &&
+      !hasRuntimeDependency
+    ) {
+      runtimeRlib = buildRuntimeRlib(
+        cargo,
+        rustc,
+        this._runtimeCratePath,
+        path.join(this._options.tmpDir, "runtime-target"),
+        this._moduleFile
+      );
+    }
 
     if (this._cargoTomlPath && cargo) {
       cmd = cargo;
@@ -262,12 +291,6 @@ export class RustCompiler {
         this._cargoTomlPath,
         "--message-format=json",
       ];
-      if (runtimeRlib) {
-        const extraFlags = `-L ${path.dirname(runtimeRlib)} --extern nanofuzz_runtime=${runtimeRlib}`;
-        spawnEnv.RUSTFLAGS = spawnEnv.RUSTFLAGS
-          ? `${spawnEnv.RUSTFLAGS} ${extraFlags}`
-          : extraFlags;
-      }
       cwd = this._projectPath;
     } else if (rustc) {
       const safeCrateName = path
@@ -285,7 +308,9 @@ export class RustCompiler {
       if (runtimeRlib) {
         args.push(
           "-L",
-          path.dirname(runtimeRlib),
+          `dependency=${path.dirname(runtimeRlib)}`,
+          "-L",
+          `dependency=${path.join(path.dirname(runtimeRlib), "deps")}`,
           "--extern",
           `nanofuzz_runtime=${runtimeRlib}`
         );
@@ -301,6 +326,32 @@ export class RustCompiler {
     }
 
     const cli = `${cmd} ${args.join(" ")}`;
+    const runtimeFlags = runtimeRlib
+      ? [
+          "-L",
+          `dependency=${path.dirname(runtimeRlib)}`,
+          "-L",
+          `dependency=${path.join(path.dirname(runtimeRlib), "deps")}`,
+          "--extern",
+          `nanofuzz_runtime=${runtimeRlib}`,
+        ]
+      : undefined;
+    const existingRustFlags =
+      process.env.CARGO_ENCODED_RUSTFLAGS ??
+      process.env.RUSTFLAGS?.split(/\s+/).filter(Boolean).join("\x1f");
+    const spawnEnv: NodeJS.ProcessEnv =
+      runtimeFlags && this._cargoTomlPath
+        ? {
+            ...process.env,
+            RUSTC: rustc,
+            CARGO_ENCODED_RUSTFLAGS: [
+              existingRustFlags,
+              runtimeFlags.join("\x1f"),
+            ]
+              .filter(Boolean)
+              .join("\x1f"),
+          }
+        : process.env;
     const res = ChildProcess.spawnSync(cmd, args, {
       cwd,
       env: spawnEnv,
@@ -345,15 +396,14 @@ export class RustCompiler {
    * Compiles the Rust file asynchronously.
    */
   public static async compileAsync(fqModulePath: string): Promise<void> {
-    const compiler = new RustCompiler(fqModulePath);
-    await new Promise<void>((resolve, reject) => {
-      try {
-        compiler.compileSync();
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    });
+    return compileInWorker(
+      fqModulePath,
+      (message) =>
+        new RustCompilerError(message.errorMessage, {
+          ...message.details,
+          inputFile: message.details?.inputFile ?? fqModulePath,
+        })
+    );
   } // fn: compileAsync
 
   /**
@@ -369,15 +419,39 @@ export class RustCompiler {
         // ignore parallel worker cleanup collisions
       }
     }
-
-    const runtimeCrate = findRuntimeCrate();
-    if (runtimeCrate) {
-      const stamp = path.join(runtimeCrate, "target", ".nanofuzz_rustc_stamp");
-      if (fs.existsSync(stamp)) {
-        fs.rmSync(stamp, { force: true });
-      }
-    }
   } // fn: clean
+
+  /**
+   * Resolves the packaged Rust runtime relative to the extension package.
+   */
+  public static getRuntimeCratePath(): string {
+    if (RustCompiler._runtimeCratePath) {
+      return RustCompiler._runtimeCratePath;
+    }
+
+    const packageJson = findInAncestor(
+      path.dirname(path.resolve(module.filename)),
+      "package.json"
+    );
+    if (!packageJson) {
+      throw new Error("Could not locate the NaNofuzz extension package");
+    }
+
+    const runtimeCratePath = path.join(
+      path.dirname(packageJson),
+      "build",
+      "runtime",
+      "rust"
+    );
+    if (!fs.existsSync(path.join(runtimeCratePath, "Cargo.toml"))) {
+      throw new Error(
+        `Could not find the packaged nanofuzz-runtime crate at ${runtimeCratePath}`
+      );
+    }
+
+    RustCompiler._runtimeCratePath = runtimeCratePath;
+    return runtimeCratePath;
+  } // fn: getRuntimeCratePath
 
   /**
    * Resolves the cargo executable location.
@@ -679,6 +753,12 @@ type RustCompilationRecord = {
   compiledAt: string;
 };
 
+/**
+ * Type guard that verifies an unknown object matches the RustCompilationRecord schema.
+ *
+ * @param obj Value to inspect
+ * @returns True if obj is a valid RustCompilationRecord
+ */
 function isRustCompilationRecord(obj: unknown): obj is RustCompilationRecord {
   return (
     typeof obj === "object" &&
@@ -693,6 +773,16 @@ function isRustCompilationRecord(obj: unknown): obj is RustCompilationRecord {
   );
 } // fn: isRustCompilationRecord
 
+/**
+ * Parses JSON diagnostics and plaintext messages from rustc / cargo compiler output.
+ *
+ * @param stdout Standard output from compiler execution
+ * @param stderr Standard error from compiler execution
+ * @param inputFile Source file path being compiled
+ * @param commandCli Command line string used for compilation
+ * @param cargoTomlPath Optional path to ancestor Cargo.toml manifest
+ * @returns Structured error details with parsed diagnostics and rendered lines
+ */
 function parseRustCompilerOutput(
   stdout: string,
   stderr: string,
@@ -776,124 +866,88 @@ function parseRustCompilerOutput(
   };
 } // fn: parseRustCompilerOutput
 
-function findRuntimeCrate(): string | undefined {
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [];
-
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(path.join(rootDir, "packages", "runtime", "rust"));
-    candidates.push(
-      path.join(rootDir, "build", "extension", "nanofuzz-runtime")
-    );
-  }
-
-  candidates.push(path.resolve("./packages/runtime/rust"));
-  candidates.push(path.resolve("./build/extension/nanofuzz-runtime"));
-
-  for (const c of candidates) {
-    if (fs.existsSync(path.join(c, "Cargo.toml"))) {
-      return c;
-    }
-  }
-
-  return undefined;
-} // fn: findRuntimeCrate
-
-function findRuntimeRlib(
-  userProjectPath?: string,
-  rustcVer?: string
-): string | undefined {
-  const runtimeCrate = findRuntimeCrate();
-  if (runtimeCrate && rustcVer) {
-    const targetDir = path.join(runtimeCrate, "target");
-    const stampFile = path.join(targetDir, ".nanofuzz_rustc_stamp");
-    let needsRebuild = true;
-
-    if (fs.existsSync(stampFile)) {
-      const recordedVer = fs.readFileSync(stampFile, "utf8").trim();
-      if (recordedVer === rustcVer.trim()) {
-        needsRebuild = false;
-      }
-    }
-
-    if (needsRebuild) {
-      const cargo = RustCompiler.resolveCargo();
-      if (cargo) {
-        const res = ChildProcess.spawnSync(
-          cargo,
-          ["build", "--manifest-path", path.join(runtimeCrate, "Cargo.toml")],
-          {
-            cwd: runtimeCrate,
-            stdio: "ignore",
-            windowsHide: true,
-            timeout: 60000,
-          }
-        );
-        if (res.status === 0) {
-          fs.mkdirSync(targetDir, { recursive: true });
-          fs.writeFileSync(stampFile, rustcVer.trim(), "utf8");
-        }
-      }
-    }
-  }
-
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [];
-
-  if (userProjectPath) {
-    candidates.push(path.join(userProjectPath, "target", "debug", "deps"));
-  }
-
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(
-      path.join(
-        rootDir,
-        "packages",
-        "runtime",
-        "rust",
-        "target",
-        "debug",
-        "deps"
-      ),
-      path.join(
-        rootDir,
-        "build",
-        "extension",
-        "nanofuzz-runtime",
-        "target",
-        "debug",
-        "deps"
-      )
-    );
-  }
-
-  candidates.push(
-    path.resolve("./packages/runtime/rust/target/debug/deps"),
-    path.resolve("./build/extension/nanofuzz-runtime/target/debug/deps")
+/**
+ * Returns the target package from Cargo metadata.
+ *
+ * @param manifestPath Path to the target package's Cargo.toml
+ * @returns The target Cargo package, or undefined if metadata is unavailable
+ */
+function getCargoPackage(manifestPath: string): CargoPackage | undefined {
+  const metadata = RustCompiler.getCargoMetadata(manifestPath);
+  return metadata?.packages.find(
+    (pkg) => path.resolve(pkg.manifest_path) === path.resolve(manifestPath)
   );
+} // fn: getCargoPackage
 
-  for (const dir of candidates) {
-    if (fs.existsSync(dir)) {
-      try {
-        const files = fs.readdirSync(dir);
-        const rlib = files.find(
-          (f) => f.startsWith("libnanofuzz_runtime") && f.endsWith(".rlib")
-        );
-        if (rlib) {
-          return path.join(dir, rlib);
-        }
-      } catch {
-        // ignore read error
-      }
-    }
+/**
+ * Builds the runtime with the selected Rust compiler into an isolated target directory.
+ *
+ * @param cargo Path to Cargo
+ * @param rustc Path to the Rust compiler Cargo should use
+ * @param runtimeCrate Directory containing the runtime Cargo.toml
+ * @param targetDir Directory for Cargo build artifacts
+ * @param inputFile Target source file, used in compiler error details
+ * @returns Path to the compiled runtime rlib
+ * @throws RustCompilerError if Cargo fails or does not produce the runtime artifact
+ */
+function buildRuntimeRlib(
+  cargo: string,
+  rustc: string,
+  runtimeCrate: string,
+  targetDir: string,
+  inputFile: string
+): string {
+  const manifestPath = path.join(runtimeCrate, "Cargo.toml");
+  const args = [
+    "build",
+    "--manifest-path",
+    manifestPath,
+    "--target-dir",
+    targetDir,
+  ];
+  const cli = `${cargo} ${args.join(" ")}`;
+  const res = ChildProcess.spawnSync(cargo, args, {
+    cwd: runtimeCrate,
+    env: {
+      ...process.env,
+      RUSTC: rustc,
+      __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: "1",
+    },
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+
+  if (res.status !== 0) {
+    const errorDetails = parseRustCompilerOutput(
+      res.stdout ?? "",
+      res.stderr ?? "",
+      inputFile,
+      cli,
+      manifestPath
+    );
+    throw new RustCompilerError(
+      errorDetails.output?.[0] ?? "Failed to build NaNofuzz Rust runtime",
+      errorDetails
+    );
   }
 
-  return undefined;
-} // fn: findRuntimeRlib
+  const runtimeRlib = path.join(targetDir, "debug", "libnanofuzz_runtime.rlib");
+  if (fs.existsSync(runtimeRlib)) return runtimeRlib;
+
+  throw new RustCompilerError(
+    "Cargo did not produce the NaNofuzz runtime rlib",
+    {
+      inputFile,
+      cargoTomlPath: manifestPath,
+      commandCli: cli,
+      output: [
+        res.stdout ||
+          `Expected runtime artifact at ${runtimeRlib}, but Cargo did not create it.`,
+      ],
+    }
+  );
+} // fn: buildRuntimeRlib
 
 export type CargoPackageTarget = {
   kind: string[];
@@ -921,6 +975,12 @@ export type CargoMetadata = {
   workspace_root: string;
 };
 
+/**
+ * Type guard that validates whether an object matches the CargoMetadata interface.
+ *
+ * @param obj Value to inspect
+ * @returns True if obj has valid packages and workspace_root properties
+ */
 function isCargoMetadata(obj: unknown): obj is CargoMetadata {
   return (
     typeof obj === "object" &&

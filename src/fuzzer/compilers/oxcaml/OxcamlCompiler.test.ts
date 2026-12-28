@@ -42,15 +42,13 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
 
   it("detects dune-project in parent directories for Dune projects", () => {
     const runtimeLib = path.resolve(
-      "./packages/runtime/oxcaml/src/nanofuzz_runtime.ml"
+      "./build/runtime/oxcaml/src/nanofuzz_runtime.ml"
     );
     const compiler = new OxcamlCompiler(runtimeLib);
 
     expect(compiler.duneProjectPath).toBeDefined();
     expect(compiler.duneProjectPath?.endsWith("dune-project")).toBeTrue();
-    expect(compiler.projectPath).toBe(
-      path.resolve("./packages/runtime/oxcaml")
-    );
+    expect(compiler.projectPath).toBe(path.resolve("./build/runtime/oxcaml"));
 
     const deps = compiler.getCompiledDependencies();
     expect(deps).toContain(runtimeLib);
@@ -67,7 +65,7 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
 
   it("compiles a valid Dune project and records compilation metadata", () => {
     const runtimeLib = path.resolve(
-      "./packages/runtime/oxcaml/src/nanofuzz_runtime.ml"
+      "./build/runtime/oxcaml/src/nanofuzz_runtime.ml"
     );
     const compiler = new OxcamlCompiler(runtimeLib);
 
@@ -77,6 +75,14 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
     // After compilation, it should not be stale
     const staleCheck = compiler.isStale();
     expect(staleCheck).toBeFalse();
+  });
+
+  it("compiles a valid Dune project asynchronously", async () => {
+    const runtimeLib = path.resolve(
+      "./build/runtime/oxcaml/src/nanofuzz_runtime.ml"
+    );
+
+    await expectAsync(OxcamlCompiler.compileAsync(runtimeLib)).toBeResolved();
   });
 
   it("detects source file changes and reports staleness", () => {
@@ -109,12 +115,21 @@ describe("fuzzer/compilers/oxcaml/OxcamlCompiler: ", () => {
     }).toThrowError(OxcamlCompilerError);
   });
 
+  it("preserves OxcamlCompilerError from asynchronous compilation", async () => {
+    const brokenMl = path.join(tempDir, "async_broken.ml");
+    fs.writeFileSync(brokenMl, "let x = ;;;; syntax error +++ ???");
+
+    await expectAsync(
+      OxcamlCompiler.compileAsync(brokenMl)
+    ).toBeRejectedWithError(OxcamlCompilerError);
+  });
+
   it("integrates with CompilerFactory", () => {
     expect(CompilerFactory.needsCompilation("foo.ml")).toBeTrue();
     expect(CompilerFactory.needsCompilation("foo.mli")).toBeTrue();
 
     const runtimeLib = path.resolve(
-      "./packages/runtime/oxcaml/src/nanofuzz_runtime.ml"
+      "./build/runtime/oxcaml/src/nanofuzz_runtime.ml"
     );
     const compiler = CompilerFactory.fromSourcefile(runtimeLib);
     expect(compiler).toBeDefined();

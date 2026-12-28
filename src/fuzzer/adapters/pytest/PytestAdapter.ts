@@ -1,4 +1,5 @@
 import * as Config from "../../../Config";
+import { getToolVersionNumber } from "../../../ToolVersion";
 import { FuzzTests } from "../../Types";
 import * as ValueMapper from "../../mappers/ValueMapper";
 import * as fs from "node:fs";
@@ -45,7 +46,7 @@ export class PytestAdapter extends AbstractTestAdapter {
       `# This file is auto-generated and maintained by ${nanofuzzName}.`,
       `# ${nanofuzzName} will overwrite changes made to this file.`,
       `#`,
-      `# ${nanofuzzName} test file version: ${this._testSet.version}`,
+      `# ${nanofuzzName} test file version: ${getToolVersionNumber()}`,
       `#`,
       `import ${moduleName} as themodule`, //  <-- module under test
       `import pytest`,
@@ -53,6 +54,7 @@ export class PytestAdapter extends AbstractTestAdapter {
       `import time`,
       `import asyncio`,
       `import inspect`,
+      `import traceback`,
       `${this.implicitOracle};`,
       ``,
       `def run_property_validator(input, testFn, validFn, timeout):`,
@@ -67,17 +69,26 @@ export class PytestAdapter extends AbstractTestAdapter {
       `    result['out'] = out`,
       `    result['exception'] = False`,
       `  except Exception as e:`,
+      `    if e.__class__.__name__ == 'UnsatisfiedAssumption':`,
+      `      pytest.skip(f"Unsatisfied assumption: {e}")`,
       `    result['exception'] = True`,
+      `    result['exception_details'] = {`,
+      `      'name': e.__class__.__name__,`,
+      `      'message': str(e),`,
+      `      'stack': traceback.format_exc(),`,
+      `    }`,
       `  elapsedTime = time.time() - startElapsedTime # stop timer`,
       `  result['timeout'] = elapsedTime > timeout`,
       `  try:`,
       `    res = validFn(result)`,
       `    if inspect.iscoroutine(res):`,
       `      res = asyncio.run(res)`,
+      `    if not isinstance(res, str) or res not in ("pass", "fail", "unknown"):`,
+      `      raise ValueError(f"Property validator returned unsupported value: {res!r}")`,
       `    return res`,
       `  except Exception as e:`,
       `    if e.__class__.__name__ == 'UnsatisfiedAssumption':`,
-      `      return 'unknown'`,
+      `      pytest.skip(f"Unsatisfied assumption: {e}")`,
       `    raise e`,
       ``
     );
@@ -141,9 +152,9 @@ export class PytestAdapter extends AbstractTestAdapter {
             pytestData.push(
               `@pytest.mark.timeout(${timeout} / 1000)`,
               `def test_${fn}_${i}_prop_${validatorSuffix}():`,
-              `  # Expect property validator to not return "fail"`,
+              `  # Expect property validator to return "pass" or "unknown"`,
               `  input = ${inputArrStr}`,
-              `  assert run_property_validator( input, lambda: themodule.${fn}(*input), themodule.${validator}, ${thisFn.options.fnTimeout}) != "fail"`,
+              `  assert run_property_validator(input, lambda: themodule.${fn}(*input), themodule.${validator}, ${thisFn.options.fnTimeout}) in ("pass", "unknown")`,
               ``
             );
           }

@@ -352,61 +352,35 @@ public class JavaRunnerHost {
     final Method finalMethod = targetMethod;
     final Object[] finalArgs = convertedArgs;
 
-    // Batch invoke generator batchsize times to avoid duplicative IPC bridge traversals
+    // Batch generator invocations to reduce IPC bridge roundtrips
     int repetitions = 1;
     if (req.containsKey("repetitions") && req.get("repetitions") instanceof Number num) {
       repetitions = Math.max(1, num.intValue());
     }
     final int finalReps = repetitions;
 
-    if (runtimeData != null) {
-      runtimeData.reset();
-    }
-
+    boolean collectCoverage = req.get("coverage") == null || Boolean.TRUE.equals(req.get("coverage"));
     List<Map<String, Object>> results = new ArrayList<>();
 
-    if (finalReps > 1) {
-      for (int i = 0; i < finalReps; i++) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("validators", Collections.emptyMap());
-        try {
-          Callable<Object> singleTask = () -> wrapJsonn(finalMethod.invoke(finalInstance, finalArgs));
-          Future<Object> singleFut = executor.submit(singleTask);
-          Object val = timeout > 0 ? singleFut.get(timeout, TimeUnit.MILLISECONDS) : singleFut.get();
-          item.put("tag", "value");
-          item.put("value", val);
-          results.add(item);
-        } catch (TimeoutException te) {
-          item.put("tag", "timeout");
-          results.add(item);
-        } catch (Throwable t) {
-          Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
-          if (cause instanceof InvocationTargetException ite && ite.getCause() != null) {
-            cause = ite.getCause();
-          }
-          if (cause instanceof UnsatisfiedAssumptionException uae) {
-            item.put("tag", "skip");
-            item.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
-          } else {
-            item.put("tag", "error");
-            item.put("name", cause.getClass().getSimpleName());
-            item.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
-            item.put("stack", getStackTrace(cause));
-            item.put("source", "put");
-          }
-          results.add(item);
-        }
+    for (int i = 0; i < finalReps; i++) {
+      if (collectCoverage && runtimeData != null) {
+        runtimeData.reset();
       }
-    } else {
       Map<String, Object> item = new LinkedHashMap<>();
       Object outputValue = null;
       Throwable caughtException = null;
 
+      Future<Object> future = null;
       try {
         Callable<Object> task = () -> wrapJsonn(finalMethod.invoke(finalInstance, finalArgs));
-        Future<Object> future = executor.submit(task);
+        future = executor.submit(task);
         outputValue = timeout > 0 ? future.get(timeout, TimeUnit.MILLISECONDS) : future.get();
       } catch (TimeoutException te) {
+        if (future != null) {
+          future.cancel(true);
+        }
+        executor.shutdownNow();
+        executor = createExecutor();
         item.put("tag", "timeout");
       } catch (Throwable t) {
         Throwable cause = t instanceof ExecutionException ee && ee.getCause() != null ? ee.getCause() : t;
@@ -428,6 +402,14 @@ public class JavaRunnerHost {
             caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString());
         item.put("stack", getStackTrace(caughtException));
         item.put("source", "put");
+        Throwable cause = caughtException.getCause();
+        if (cause != null && cause != caughtException) {
+          Map<String, Object> causeMap = new LinkedHashMap<>();
+          causeMap.put("name", cause.getClass().getSimpleName());
+          causeMap.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+          causeMap.put("stack", getStackTrace(cause));
+          item.put("cause", causeMap);
+        }
       } else {
         item.put("tag", "value");
         item.put("value", outputValue);
@@ -436,77 +418,146 @@ public class JavaRunnerHost {
       Map<String, Object> valMap = new LinkedHashMap<>();
       if (!validators.isEmpty() && !"skip".equals(item.get("tag"))) {
         boolean isException = caughtException != null;
-        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException, "timeout".equals(item.get("tag")));
+        com.nanofuzz.runtime.ExceptionDetails details = null;
+        if (isException) {
+          com.nanofuzz.runtime.ExceptionDetails causeDetails = null;
+          Throwable cause = caughtException.getCause();
+          if (cause != null && cause != caughtException) {
+            causeDetails = new com.nanofuzz.runtime.ExceptionDetails(
+                cause.getClass().getName(),
+                cause.getMessage() != null ? cause.getMessage() : cause.toString(),
+                getStackTrace(cause));
+          }
+          details = new com.nanofuzz.runtime.ExceptionDetails(
+              caughtException.getClass().getName(),
+              caughtException.getMessage() != null ? caughtException.getMessage() : caughtException.toString(),
+              getStackTrace(caughtException),
+              causeDetails);
+        }
+        FuzzTestResult resultObj = new FuzzTestResult(args, outputValue, isException,
+            "timeout".equals(item.get("tag")), details);
         for (String vName : validators) {
-          valMap.put(vName, executeValidator(targetClass, finalInstance, vName, resultObj));
+          valMap.put(vName, executeValidatorWithTimeout(targetClass, finalInstance, vName, resultObj, timeout));
         }
       }
       item.put("validators", valMap);
-      results.add(item);
-    }
 
-    // Collect coverage data if requested
-    boolean collectCoverage = req.get("coverage") == null || Boolean.TRUE.equals(req.get("coverage"));
-    if (collectCoverage && runtimeData != null) {
-      try {
-        ExecutionDataStore execData = new ExecutionDataStore();
-        SessionInfoStore sessionInfos = new SessionInfoStore();
-        runtimeData.collect(execData, sessionInfos, false);
-
-        CoverageBuilder builder = new CoverageBuilder();
-        Analyzer analyzer = new Analyzer(execData, builder);
-        for (Map.Entry<String, byte[]> entry : originalBytecode.entrySet()) {
-          analyzer.analyzeClass(entry.getValue(), entry.getKey());
-        }
-
-        Map<String, Object> jacocoCoverage = new LinkedHashMap<>();
-        for (IClassCoverage cc : builder.getClasses()) {
-          Map<String, Object> classData = new LinkedHashMap<>();
-          classData.put("name", cc.getName());
-          classData.put("sourceFileName", cc.getSourceFileName());
-
-          Map<String, Object> linesMap = new LinkedHashMap<>();
-          for (int l = cc.getFirstLine(); l <= cc.getLastLine(); l++) {
-            ILine line = cc.getLine(l);
-            if (line.getStatus() != ICounter.EMPTY) {
-              Map<String, Object> lineData = new LinkedHashMap<>();
-              lineData.put("status", line.getStatus());
-              lineData.put("coveredInstructions", line.getInstructionCounter().getCoveredCount());
-              lineData.put("totalInstructions", line.getInstructionCounter().getTotalCount());
-              lineData.put("coveredBranches", line.getBranchCounter().getCoveredCount());
-              lineData.put("totalBranches", line.getBranchCounter().getTotalCount());
-              linesMap.put(String.valueOf(l), lineData);
-            }
+      if (collectCoverage && runtimeData != null) {
+        try {
+          item.put("jacocoCoverage", collectCoverageSnapshot());
+        } catch (Exception e) {
+          if (!response.containsKey("coverageError")) {
+            System.err.println("Nanofuzz Coverage Collection Error: " + e.getMessage());
+            e.printStackTrace(System.err);
+            response.put("coverageError",
+                e.getClass().getName() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString()));
           }
-          classData.put("lines", linesMap);
-
-          Map<String, Object> methodsMap = new LinkedHashMap<>();
-          for (IMethodCoverage mc : cc.getMethods()) {
-            Map<String, Object> methodData = new LinkedHashMap<>();
-            methodData.put("name", mc.getName());
-            methodData.put("desc", mc.getDesc());
-            methodData.put("coveredInstructions", mc.getInstructionCounter().getCoveredCount());
-            methodData.put("totalInstructions", mc.getInstructionCounter().getTotalCount());
-            methodsMap.put(mc.getName(), methodData);
-          }
-          classData.put("methods", methodsMap);
-
-          jacocoCoverage.put(cc.getName(), classData);
+        } finally {
+          runtimeData.reset();
         }
-
-        response.put("jacocoCoverage", jacocoCoverage);
-        runtimeData.reset();
-      } catch (Exception e) {
-        System.err.println("Nanofuzz Coverage Collection Error: " + e.getMessage());
-        e.printStackTrace(System.err);
-        response.put("coverageError",
-            e.getClass().getName() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString()));
       }
+      results.add(item);
     }
 
     response.put("results", results);
     return response;
   } // fn: handleRequest
+
+  private Map<String, Object> collectCoverageSnapshot() throws Exception {
+    ExecutionDataStore execData = new ExecutionDataStore();
+    SessionInfoStore sessionInfos = new SessionInfoStore();
+    runtimeData.collect(execData, sessionInfos, false);
+
+    CoverageBuilder builder = new CoverageBuilder();
+    Analyzer analyzer = new Analyzer(execData, builder);
+    for (Map.Entry<String, byte[]> entry : originalBytecode.entrySet()) {
+      analyzer.analyzeClass(entry.getValue(), entry.getKey());
+    }
+
+    Map<String, Object> jacocoCoverage = new LinkedHashMap<>();
+    for (IClassCoverage classCoverage : builder.getClasses()) {
+      Map<String, Object> classData = new LinkedHashMap<>();
+      classData.put("name", classCoverage.getName());
+      classData.put("sourceFileName", classCoverage.getSourceFileName());
+
+      Map<String, Object> linesMap = new LinkedHashMap<>();
+      for (int lineNumber = classCoverage.getFirstLine(); lineNumber <= classCoverage.getLastLine(); lineNumber++) {
+        ILine line = classCoverage.getLine(lineNumber);
+        if (line.getStatus() != ICounter.EMPTY) {
+          Map<String, Object> lineData = new LinkedHashMap<>();
+          lineData.put("status", line.getStatus());
+          lineData.put("coveredInstructions", line.getInstructionCounter().getCoveredCount());
+          lineData.put("totalInstructions", line.getInstructionCounter().getTotalCount());
+          lineData.put("coveredBranches", line.getBranchCounter().getCoveredCount());
+          lineData.put("totalBranches", line.getBranchCounter().getTotalCount());
+          linesMap.put(String.valueOf(lineNumber), lineData);
+        }
+      }
+      classData.put("lines", linesMap);
+
+      Map<String, Object> methodsMap = new LinkedHashMap<>();
+      for (IMethodCoverage methodCoverage : classCoverage.getMethods()) {
+        Map<String, Object> methodData = new LinkedHashMap<>();
+        methodData.put("name", methodCoverage.getName());
+        methodData.put("desc", methodCoverage.getDesc());
+        methodData.put("coveredInstructions", methodCoverage.getInstructionCounter().getCoveredCount());
+        methodData.put("totalInstructions", methodCoverage.getInstructionCounter().getTotalCount());
+        methodsMap.put(methodCoverage.getName(), methodData);
+      }
+      classData.put("methods", methodsMap);
+
+      jacocoCoverage.put(classCoverage.getName(), classData);
+    }
+    return jacocoCoverage;
+  } // fn: collectCoverageSnapshot
+
+  /**
+   * Invokes a companion property validator method under timeout supervision.
+   *
+   * @param targetClass    The class containing the validator method
+   * @param targetInstance Instance of the target class (if non-static)
+   * @param validatorName  Name of the validator method
+   * @param resultObj      The FuzzTestResult object to validate
+   * @param timeout        Timeout in milliseconds (0 for no timeout)
+   * @return Validator result dictionary ({tag: "value"|"error"|"skip"|"timeout",
+   *         value/message})
+   */
+  private Map<String, Object> executeValidatorWithTimeout(
+      Class<?> targetClass,
+      Object targetInstance,
+      String validatorName,
+      FuzzTestResult resultObj,
+      long timeout) {
+    if (timeout <= 0) {
+      return executeValidator(targetClass, targetInstance, validatorName, resultObj);
+    }
+    Future<Map<String, Object>> vFuture = executor.submit(
+        () -> executeValidator(targetClass, targetInstance, validatorName, resultObj));
+    try {
+      return vFuture.get(timeout, TimeUnit.MILLISECONDS);
+    } catch (TimeoutException te) {
+      vFuture.cancel(true);
+      // Recycle the executor pool to dispose of any uncooperative non-terminating
+      // thread
+      executor.shutdownNow();
+      executor = createExecutor();
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "timeout");
+      return vRes;
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", "Validator interrupted");
+      return vRes;
+    } catch (ExecutionException ee) {
+      Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+      Map<String, Object> vRes = new LinkedHashMap<>();
+      vRes.put("tag", "error");
+      vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());
+      return vRes;
+    }
+  } // fn: executeValidatorWithTimeout
 
   /**
    * Invokes a companion property validator method with the execution result.
@@ -553,6 +604,10 @@ public class JavaRunnerHost {
       if (cause instanceof UnsatisfiedAssumptionException uae) {
         vRes.put("tag", "skip");
         vRes.put("message", uae.getMessage() != null ? uae.getMessage() : "Unsatisfied assumption");
+      } else if (cause instanceof AssertionError ae) {
+        vRes.put("tag", "value");
+        String msg = ae.getMessage() != null ? ae.getMessage() : "assertion failed";
+        vRes.put("value", List.of("fail", msg));
       } else {
         vRes.put("tag", "error");
         vRes.put("message", cause.getMessage() != null ? cause.getMessage() : cause.toString());

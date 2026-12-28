@@ -2,34 +2,17 @@ import fs from "node:fs";
 import { AbstractRunner } from "../AbstractRunner";
 import { PutTimeoutName } from "../AbstractHost";
 import {
+  CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
   RunnerResult,
-  RunnerResultItem,
-  ValidatorResult,
 } from "../Types";
-import { isRunnerResultItem } from "../Util";
-import { CoverageMapData } from "istanbul-lib-coverage";
-import { isRecordOfFileCoverageData } from "../../measures/CoverageMeasure";
 import { FuzzEnv } from "../../Types";
 import { normalizePathForKey } from "../../Util";
 import * as Config from "../../../Config";
 import * as JSONN from "../../../Jsonn";
 import { VirgilHost } from "./VirgilHost";
 import { buildVirgilHarness } from "./VirgilHarness";
-
-export type VirgilHostResponse = {
-  results?: RunnerResultItem[];
-  tag?: "value" | "skip" | "error" | "timeout";
-  value?: unknown;
-  message?: string;
-  name?: string;
-  stack?: string;
-  source?: "put" | "host";
-  seq?: number;
-  validators?: Record<string, ValidatorResult>;
-  coverageData?: Record<string, unknown>;
-};
 
 /**
  * Test runner for compiled Virgil targets.
@@ -40,16 +23,12 @@ export class VirgilRunner extends AbstractRunner {
   protected _env: FuzzEnv | undefined;
   protected _overrides: RunnerOverrides;
   protected _host: VirgilHost | undefined = undefined;
-  protected _seq = 0;
   protected _harnessBinary: string | undefined = undefined;
   protected _harnessDir: string | undefined = undefined;
   protected _compileError?: Error;
-  protected _coverageInfo?: CoverageMapData = undefined;
-  protected _staticCoverage?: CoverageMapData = undefined;
-  protected _lastRunCoverage?: CoverageMapData = undefined;
+  protected _coverageInfo?: CoverageHitsMap = undefined;
   protected _pgmFiles: string[] = [];
   protected _coverageEnabled = true;
-  protected _coverageCallback?: (covData: unknown) => void;
 
   /**
    * Constructs a new VirgilRunner for the given module file and target function.
@@ -80,7 +59,6 @@ export class VirgilRunner extends AbstractRunner {
   public override async onRunStart(): Promise<void> {
     await super.onRunStart();
     this.killHost();
-    this._staticCoverage = undefined;
 
     if (this._env?.options?.measures?.CoverageMeasure?.enabled !== undefined) {
       this._coverageEnabled =
@@ -110,7 +88,6 @@ export class VirgilRunner extends AbstractRunner {
         this._coverageInfo[normKey] = sCov;
       }
     }
-    this._staticCoverage = structuredClone(this._coverageInfo);
     this._pgmFiles = Object.keys(allStaticCov);
 
     if (fs.existsSync(this._harnessBinary)) {
@@ -135,169 +112,70 @@ export class VirgilRunner extends AbstractRunner {
     env?: Record<string, string>,
     repetitions: number = 1
   ): Promise<RunnerResult> {
-    const thisSeq = this._seq++;
-    let host: VirgilHost | undefined;
+    return super.run(inputs, timeout, validators, env, repetitions);
+  } // fn: run
 
-    try {
-      host = await this._getHost();
+  protected override _encodeRunInput(input: RunnerInput): Buffer {
+    const encoded = JSONN.pack(input);
+    return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  } // fn: _encodeRunInput
 
-      const input: RunnerInput = {
-        seq: thisSeq,
-        args: inputs,
-        repetitions: repetitions ?? 1,
-        timeout: timeout ?? 0,
-        validators: validators ?? [],
-        env: env ?? {},
-      };
+  protected override _decodeRunOutput(buffer: Buffer): unknown {
+    return JSONN.unpack<unknown>(buffer);
+  } // fn: _decodeRunOutput
 
-      const encoded = JSONN.pack(input);
-      host.sendMessage(
-        Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-      );
-
-      const numFunctions = 1 + (validators?.length ?? 0);
-      const hostTimeout =
-        timeout && timeout > 0 ? timeout * numFunctions + 500 : Infinity;
-      const rawResBuf = await host.getResponseBuffer(hostTimeout);
-      const hostPayload: VirgilHostResponse = JSONN.unpack(rawResBuf);
-
-      // Ingest dynamic coverage data
-      if (this._coverageEnabled && this._coverageInfo) {
-        const rawCovData =
-          hostPayload.coverageData ?? hostPayload.results?.[0]?.coverageData;
-        if (rawCovData && isRecordOfFileCoverageData(rawCovData)) {
-          this._lastRunCoverage = rawCovData;
-          for (const fileKey of Object.keys(rawCovData)) {
-            const fileCov = rawCovData[fileKey];
-            const normKey = normalizePathForKey(fileKey);
-            const target =
-              this._coverageInfo[normKey] ?? this._coverageInfo[fileKey];
-            if (target) {
-              if (fileCov.s && target.s) {
-                for (const sk of Object.keys(fileCov.s)) {
-                  target.s[sk] = (target.s[sk] ?? 0) + (fileCov.s[sk] ?? 0);
-                }
-              }
-              if (fileCov.f && target.f) {
-                for (const fk of Object.keys(fileCov.f)) {
-                  target.f[fk] = (target.f[fk] ?? 0) + (fileCov.f[fk] ?? 0);
-                }
-              }
-              if (fileCov.b && target.b) {
-                for (const bk of Object.keys(fileCov.b)) {
-                  if (!target.b[bk]) {
-                    target.b[bk] = [...(fileCov.b[bk] ?? [])];
-                  } else if (Array.isArray(fileCov.b[bk])) {
-                    for (let i = 0; i < fileCov.b[bk].length; i++) {
-                      target.b[bk][i] =
-                        (target.b[bk][i] ?? 0) + (fileCov.b[bk][i] ?? 0);
-                    }
-                  }
-                }
-              }
-            }
-          }
-          this._coverageCallback?.(rawCovData);
-        }
-      }
-
-      const seq =
-        typeof hostPayload.seq === "number" ? hostPayload.seq : thisSeq;
-      const hostValidators = hostPayload.validators;
-      let results: RunnerResultItem[] = [];
-
-      if (Array.isArray(hostPayload.results)) {
-        results = hostPayload.results.filter(isRunnerResultItem);
-      } else if (isRunnerResultItem(hostPayload)) {
-        results = [
-          {
-            ...hostPayload,
-            ...(hostValidators ? { validators: hostValidators } : {}),
-          },
-        ];
-      }
-
-      if (results.length === 0) {
-        results = [
-          {
-            tag: "error",
-            name: "UnknownVirgilRunnerError",
-            message: "Invalid response from host",
-          },
-        ];
-      }
-
+  protected override async _handleRunError(
+    error: unknown,
+    seq: number
+  ): Promise<RunnerResult> {
+    const hostStderr = this._host?.stderr ?? "";
+    const hostExitCode = this._host?.exitCode ?? null;
+    this.killHost();
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    if (error.name === PutTimeoutName || error.message === "PutTimeout") {
+      return { results: [{ tag: "timeout" }], seq, env: {} };
+    }
+    if (hostStderr.includes("UnsatisfiedAssumption")) {
       return {
-        results,
+        results: [{ tag: "skip", message: hostStderr.trim() }],
         seq,
         env: {},
       };
-    } catch (e: unknown) {
-      const activeHost = host ?? this._host;
-      const hostStderr = activeHost ? activeHost.stderr : "";
-      const hostExitCode = activeHost ? activeHost.exitCode : null;
-      this.killHost();
-
-      if (e instanceof Error) {
-        if (e.name === PutTimeoutName || e.message === "PutTimeout") {
-          return {
-            results: [{ tag: "timeout" }],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        if (hostStderr.includes("UnsatisfiedAssumption")) {
-          return {
-            results: [
-              {
-                tag: "skip",
-                message: hostStderr.trim(),
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        // If the process crashed/aborted with stderr or non-zero exit, capture as PUT panic
-        if (
-          hostStderr.trim().length > 0 ||
-          (hostExitCode !== null && hostExitCode !== 0)
-        ) {
-          return {
-            results: [
-              {
-                tag: "error",
-                name: "Panic",
-                message:
-                  hostStderr.trim() ||
-                  `Process exited with code ${hostExitCode}`,
-                stack: hostStderr.trim(),
-                source: "put",
-              },
-            ],
-            seq: thisSeq,
-            env: {},
-          };
-        }
-
-        return {
-          results: [
-            {
-              tag: "error",
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-            },
-          ],
-          seq: thisSeq,
-          env: {},
-        };
-      }
-      throw e;
     }
-  } // fn: run
+    if (
+      hostStderr.trim().length > 0 ||
+      (hostExitCode !== null && hostExitCode !== 0)
+    ) {
+      return {
+        results: [
+          {
+            tag: "error",
+            name: "Panic",
+            message:
+              hostStderr.trim() || `Process exited with code ${hostExitCode}`,
+            stack: hostStderr.trim(),
+            source: "put",
+          },
+        ],
+        seq,
+        env: {},
+      };
+    }
+    return {
+      results: [
+        {
+          tag: "error",
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+        },
+      ],
+      seq,
+      env: {},
+    };
+  } // fn: _handleRunError
 
   /**
    * Spawns or returns the active Virgil runner host process.
@@ -358,29 +236,11 @@ export class VirgilRunner extends AbstractRunner {
   /**
    * Returns static coverage structural metadata across all monitored files.
    *
-   * @returns CoverageMapData mapping file paths to static branch/stmt metadata
+   * @returns CoverageHitsMap mapping file paths to static branch/stmt metadata
    */
-  public override get coverageInfo(): CoverageMapData | undefined {
+  public override get coverageInfo(): CoverageHitsMap | undefined {
     return this._coverageInfo;
   } // get: coverageInfo
-
-  /**
-   * Returns coverage metrics recorded from the most recent test run.
-   *
-   * @returns CoverageMapData with hit counts
-   */
-  public override get lastRunCoverage(): CoverageMapData | undefined {
-    return this._lastRunCoverage ?? this._coverageInfo;
-  } // get: lastRunCoverage
-
-  /**
-   * Registers a callback invoked whenever dynamic coverage information arrives from the host.
-   *
-   * @param callback Function receiving dynamic coverage payload
-   */
-  public override onCoverage(callback: (covData: unknown) => void): void {
-    this._coverageCallback = callback;
-  } // fn: onCoverage
 
   /**
    * Terminates the active runner host process and releases its process resources.

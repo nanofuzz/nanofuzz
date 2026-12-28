@@ -24,7 +24,7 @@ The `nanofuzz/nanofuzz` repository is already configured for this to work withou
 Be sure you have these tools installed:
 
 - [Git][]
-- [Node.js][] v22+ (if using Linux or Mac, we recommend installing via [nvm][])
+- [Node.js][] v24+ (if using Linux or Mac, we recommend installing via [nvm][])
 - [Yarn][] v1.x
 - [python][] v3.13+
 - [Rust][] v1.80+ (cargo & rustc)

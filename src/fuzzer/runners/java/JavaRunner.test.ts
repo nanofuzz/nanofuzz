@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isCoverageHits } from "../../measures/CoverageMeasure";
 import { JavaRunner } from "./JavaRunner";
+import { JavaHost } from "./JavaHost";
 import { RunnerFactory } from "../RunnerFactory";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import { ArgDef } from "../../analysis/ArgDef";
@@ -9,6 +11,7 @@ import * as ProgramFactory from "../../analysis/ProgramFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
+import * as JSONN from "../../../Jsonn";
 
 describe("fuzzer/runners/java/JavaRunner: ", () => {
   let tempDir: string;
@@ -412,9 +415,326 @@ public class ValidatorTest {
       expect(res.results[0].validators).toBeDefined();
       expect(res.results[0].validators!["doubleValValidator"]).toEqual({
         tag: "value",
-        value: "pass",
+        value: ["pass"],
       });
     }
+
+    // Batch run with repetitions > 1 and validators
+    const batchRes = await runner.run([7], 5000, ["doubleValValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["doubleValValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("captures java assert statements and reports them as fail tuple", async () => {
+    const javaPath = path.join(tempDir, "AssertValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class AssertValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String assertValidator(FuzzTestResult r) {
+        int inVal = r.getIn(0);
+        assert inVal > 10 : "inVal must be greater than 10";
+        return "pass";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const validatorDef = program.functionsExported["assertValidator"];
+    const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([5], 5000, ["assertValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    if (res.results[0].tag === "value") {
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 and validators asserting exact failure tuple
+    const batchRes = await runner.run([5], 5000, ["assertValidator"], {}, 3);
+    expect(batchRes.results.length).toBe(3);
+    for (let i = 0; i < batchRes.results.length; i++) {
+      expect(batchRes.results[i].validators).toBeDefined();
+      expect(batchRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["fail", "inVal must be greater than 10"],
+      });
+    }
+
+    // Batch run with repetitions > 1 where validator passes
+    const batchPassRes = await runner.run(
+      [20],
+      5000,
+      ["assertValidator"],
+      {},
+      3
+    );
+    expect(batchPassRes.results.length).toBe(3);
+    for (let i = 0; i < batchPassRes.results.length; i++) {
+      expect(batchPassRes.results[i].validators).toBeDefined();
+      expect(batchPassRes.results[i].validators!["assertValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("evaluates property validators per-repetition on varying outputs in batch mode", async () => {
+    const javaPath = path.join(tempDir, "BatchVaryingTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class BatchVaryingTest {
+    private static int counter = 0;
+    public static int nextVal() {
+        counter++;
+        if (counter == 1) return 20;
+        return 5;
+    }
+
+    public static String isGreaterThanTen(FuzzTestResult r) {
+        int outVal = r.getOut();
+        if (outVal > 10) return "pass";
+        return "fail";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["nextVal"];
+    const valDef = program.functionsExported["isGreaterThanTen"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "nextVal", env);
+    await runner.onRunStart();
+
+    const batchRes = await runner.run([], 5000, ["isGreaterThanTen"], {}, 2);
+    expect(batchRes.results.length).toBe(2);
+    expect(batchRes.results[0].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
+    expect(batchRes.results[1].validators?.["isGreaterThanTen"]).toEqual({
+      tag: "value",
+      value: ["fail"],
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("handles Java validators validating PUT exceptions and structured exception details", async () => {
+    const javaPath = path.join(tempDir, "ExceptionValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class ExceptionValidatorTest {
+    public static int throwsOnNegative(int x) {
+        if (x < 0) {
+            throw new IllegalArgumentException("negative value rejected");
+        }
+        return x * 2;
+    }
+
+    public static ValidatorResult exnValidator(FuzzTestResult r) {
+        if (r.isException()) {
+            if (r.getExceptionDetails() != null &&
+                "java.lang.IllegalArgumentException".equals(r.getExceptionDetails().getName()) &&
+                r.getExceptionDetails().getMessage().contains("negative value rejected")) {
+                return ValidatorResult.PASS;
+            }
+            return ValidatorResult.FAIL;
+        }
+        int outVal = r.getOut();
+        return ValidatorResult.from(outVal >= 0);
+    }
+
+    public static String failValidator(FuzzTestResult r) {
+        return "fail";
+    }
+
+    public static String unknownValidator(FuzzTestResult r) {
+        return "unknown";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["throwsOnNegative"];
+    const exnVal = program.functionsExported["exnValidator"];
+    const failVal = program.functionsExported["failValidator"];
+    const unkVal = program.functionsExported["unknownValidator"];
+    const env = createTestEnv(fnDef, [
+      exnVal.getRef(),
+      failVal.getRef(),
+      unkVal.getRef(),
+    ]);
+
+    const runner = new JavaRunner(javaPath, "throwsOnNegative", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([-5], 5000, [
+      "exnValidator",
+      "failValidator",
+      "unknownValidator",
+    ]);
+
+    expect(res.results[0].tag).toBe("error");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["exnValidator"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
+    expect(res.results[0].validators!["failValidator"]).toEqual({
+      tag: "value",
+      value: ["fail"],
+    });
+    expect(res.results[0].validators!["unknownValidator"]).toEqual({
+      tag: "value",
+      value: ["unknown"],
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("captures unhandled exception in Java property validator without terminating host", async () => {
+    const javaPath = path.join(tempDir, "BuggyValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class BuggyValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String buggyValidator(FuzzTestResult r) {
+        throw new NullPointerException("unhandled validator bug");
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const buggyVal = program.functionsExported["buggyValidator"];
+    const env = createTestEnv(fnDef, [buggyVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 5000, ["buggyValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["buggyValidator"].tag).toBe("error");
+    if (res.results[0].validators!["buggyValidator"].tag === "error") {
+      expect(res.results[0].validators!["buggyValidator"].message).toContain(
+        "unhandled validator bug"
+      );
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("handles hanging Java validator with timeout without hanging host", async () => {
+    const javaPath = path.join(tempDir, "HangingValidatorTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+
+public class HangingValidatorTest {
+    public static int identity(int x) {
+        return x;
+    }
+
+    public static String hangingValidator(FuzzTestResult r) {
+        while (true) {
+            // infinite loop in validator
+        }
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["identity"];
+    const hangingVal = program.functionsExported["hangingValidator"];
+    const env = createTestEnv(fnDef, [hangingVal.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "identity", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([10], 200, ["hangingValidator"]);
+    expect(res.results[0].tag).toBe("value");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["hangingValidator"]).toEqual({
+      tag: "timeout",
+    });
+
+    await runner.onRunEnd();
+  });
+
+  it("executes Java property validators when the PUT times out", async () => {
+    const javaPath = path.join(tempDir, "PutTimeoutTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `import com.nanofuzz.runtime.FuzzTestResult;
+import com.nanofuzz.runtime.ValidatorResult;
+
+public class PutTimeoutTest {
+    public static int hanging(int x) {
+        while (true) {}
+    }
+
+    public static ValidatorResult timeoutValidator(FuzzTestResult r) {
+        return r.isTimeout() ? ValidatorResult.PASS : ValidatorResult.FAIL;
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["hanging"];
+    const valDef = program.functionsExported["timeoutValidator"];
+    const env = createTestEnv(fnDef, [valDef.getRef()]);
+
+    const runner = new JavaRunner(javaPath, "hanging", env);
+    await runner.onRunStart();
+
+    const res = await runner.run([1], 100, ["timeoutValidator"]);
+    expect(res.results[0].tag).toBe("timeout");
+    expect(res.results[0].validators).toBeDefined();
+    expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+      tag: "value",
+      value: ["pass"],
+    });
 
     await runner.onRunEnd();
   });
@@ -679,6 +999,22 @@ public class PackagedGen {
     if (batchRes.results[0].tag === "value") {
       expect(batchRes.results[0].value).toBeDefined();
     }
+    // Each individual result item must have its own isolated, non-empty coverageData,
+    // asserting the EXACT hit count for single-execution per repetition (s['1'] === 1, not accumulating).
+    expect(batchRes.results.length).toBe(4);
+    const firstCov = batchRes.results[0].coverageData;
+    expect(firstCov).toBeDefined();
+    for (let i = 0; i < batchRes.results.length; i++) {
+      const itemCov = batchRes.results[i].coverageData;
+      expect(itemCov).toBeDefined();
+      expect(itemCov).toEqual(firstCov);
+      expect(isCoverageHits(itemCov)).toBeTrue();
+      if (isCoverageHits(itemCov)) {
+        const fileCov = Object.values(itemCov)[0];
+        expect(fileCov.s["0"]).toBe(0);
+        expect(fileCov.s["1"]).toBe(1);
+      }
+    }
 
     await genRunner.onRunEnd();
   });
@@ -731,6 +1067,116 @@ public class PackagedGen {
       /com\.nonexistent\.NoSuchClass/
     );
     runner.killHost();
+  });
+
+  it("subprocess crash recovery: respawns host on subsequent run after System.exit", async () => {
+    const javaPath = path.join(tempDir, "CrashRecoveryTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `public class CrashRecoveryTest {
+    public static String crashOrOk(boolean shouldCrash) {
+        if (shouldCrash) {
+            System.exit(1);
+        }
+        return "recovered";
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["crashOrOk"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new JavaRunner(javaPath, "crashOrOk", env);
+    await runner.onRunStart();
+
+    // First call causes fatal System.exit
+    const crashRes = await runner.run([true], 5000);
+    expect(crashRes.results[0].tag).toBe("error");
+
+    // Second call should automatically respawn host and succeed
+    const okRes = await runner.run([false], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe("recovered");
+    }
+
+    await runner.onRunEnd();
+  });
+
+  it("error when host returns empty or undefined or mismatched results", async () => {
+    class MockJavaHost extends JavaHost {
+      private _payload: unknown;
+
+      constructor(payload: unknown) {
+        super(process.execPath, []);
+        this._payload = payload;
+      }
+
+      public override get isActive(): boolean {
+        return true;
+      }
+
+      public override sendMessage(_buf: string | Buffer): void {}
+
+      public override async getResponseBuffer(): Promise<Buffer> {
+        const packed = JSONN.pack(this._payload);
+        return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+      }
+
+      public override kill(): void {}
+    }
+
+    class TestableJavaRunner extends JavaRunner {
+      public setMockHost(host: JavaHost): void {
+        this._host = host;
+      }
+    }
+
+    const runner = new TestableJavaRunner("Dummy.java", "compute");
+
+    // host returns empty results []
+    const mockHost1 = new MockJavaHost({ seq: 0, results: [] });
+    runner.setMockHost(mockHost1);
+    const resEmpty = await runner.run([1], 2000);
+    expect(resEmpty.results.length).toBe(1);
+    expect(resEmpty.results[0].tag).toBe("error");
+    if (resEmpty.results[0].tag === "error") {
+      expect(resEmpty.results[0].message).toContain(
+        'Runner "compute" returned 0 results, expected 1'
+      );
+    }
+
+    // host returns results === undefined
+    const mockHost2 = new MockJavaHost({ seq: 1 });
+    runner.setMockHost(mockHost2);
+    const resUndefined = await runner.run([1], 2000);
+    expect(resUndefined.results.length).toBe(1);
+    expect(resUndefined.results[0].tag).toBe("error");
+    if (resUndefined.results[0].tag === "error") {
+      expect(resUndefined.results[0].message).toContain(
+        'Runner "compute" did not return valid results array'
+      );
+    }
+
+    // host returns mismatched repetition count (requested 4, returned 2)
+    const mockHost3 = new MockJavaHost({
+      seq: 2,
+      results: [
+        { tag: "value", value: 1 },
+        { tag: "value", value: 2 },
+      ],
+    });
+    runner.setMockHost(mockHost3);
+    const resMismatched = await runner.run([1], 2000, [], {}, 4);
+    expect(resMismatched.results.length).toBe(1);
+    expect(resMismatched.results[0].tag).toBe("error");
+    if (resMismatched.results[0].tag === "error") {
+      expect(resMismatched.results[0].message).toContain(
+        'Runner "compute" returned 2 results, expected 4'
+      );
+    }
   });
 });
 

@@ -3,8 +3,8 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
-import { GoCompiler } from "../../compilers/go/GoCompiler";
+import { CoverageHitsMap } from "../Types";
+import { GoCompiler, resolveGoRuntimeDir } from "../../compilers/go/GoCompiler";
 import { GoCompilerError } from "../../compilers/go/Types";
 import { GoProgram } from "../../analysis/go/GoProgram";
 import { FuzzEnv } from "../../Types";
@@ -34,8 +34,8 @@ export function buildGoHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
 } {
   const normTarget = fs.existsSync(targetFile)
     ? fs.realpathSync(path.resolve(targetFile))
@@ -63,7 +63,7 @@ export function buildGoHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetExtraction = extractGoStaticCoverage(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetExtraction.staticCov,
   };
 
@@ -403,41 +403,6 @@ ${userModDeps}
 } // fn: setupHarnessGoMod
 
 /**
- * Resolves the filesystem directory containing the nanofuzz Go runtime module.
- *
- * @returns Absolute directory path to packages/runtime/go
- */
-function resolveGoRuntimeDir(): string {
-  const built = path.resolve("./build/extension/nanofuzz-runtime-go");
-  if (fs.existsSync(built) && fs.existsSync(path.join(built, "go.mod"))) {
-    return built;
-  }
-  const source = path.resolve("./packages/runtime/go");
-  if (fs.existsSync(source) && fs.existsSync(path.join(source, "go.mod"))) {
-    return source;
-  }
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const root = findInAncestor(currModuleDir, "package.json");
-  if (root) {
-    const candidate = path.join(
-      path.dirname(root),
-      "packages",
-      "runtime",
-      "go"
-    );
-    if (fs.existsSync(candidate)) return candidate;
-    const builtCand = path.join(
-      path.dirname(root),
-      "build",
-      "extension",
-      "nanofuzz-runtime-go"
-    );
-    if (fs.existsSync(builtCand)) return builtCand;
-  }
-  return path.resolve("./packages/runtime/go");
-} // fn: resolveGoRuntimeDir
-
-/**
  * Loads the Go harness daemon template source file from disk.
  *
  * @returns Template string content of GoRunnerHost.template.go
@@ -487,7 +452,7 @@ function getHarnessTemplate(): string {
  * @param fnDef AST function definition metadata
  * @param env Fuzzing environment with validators and transformers
  * @param manifestEntries Coverage manifest records for all tracked source files
- * @param staticCovMap Static coverage map mapping source file paths to FileCoverageData
+ * @param staticCovMap Static coverage map keyed by source file path
  * @returns Fully generated harness.go source code
  */
 function generateGoHarnessSource(
@@ -495,7 +460,7 @@ function generateGoHarnessSource(
   fnDef: FunctionDef | undefined,
   env: FuzzEnv | undefined,
   manifestEntries: CoverageManifestEntry[],
-  staticCovMap: Record<string, FileCoverageData>
+  staticCovMap: CoverageHitsMap
 ): string {
   const template = getHarnessTemplate();
   const argDefs = fnDef ? fnDef.getArgDefs() : [];
@@ -574,11 +539,34 @@ function generateGoHarnessSource(
   for (const v of validators) {
     validatorBlocks.push(`
 \t\tif containsValidator(input.Validators, "${v.name}") {
+\t\t\tvar details *runtime.ExceptionDetails
+\t\t\tif panicked != nil {
+\t\t\t\tisP := true
+\t\t\t\tvar causeDetails *runtime.ExceptionCause
+\t\t\t\tif errVal, ok := panicked.(error); ok {
+\t\t\t\t\tif unwrap, ok := errVal.(interface{ Unwrap() error }); ok {
+\t\t\t\t\t\tif uErr := unwrap.Unwrap(); uErr != nil {
+\t\t\t\t\t\t\tcauseDetails = &runtime.ExceptionCause{
+\t\t\t\t\t\t\t\tName:    fmt.Sprintf("%T", uErr),
+\t\t\t\t\t\t\t\tMessage: uErr.Error(),
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t\tdetails = &runtime.ExceptionDetails{
+\t\t\t\t\tName:    "Panic",
+\t\t\t\t\tMessage: fmt.Sprint(panicked),
+\t\t\t\t\tStack:   &panicStack,
+\t\t\t\t\tIsPanic: &isP,
+\t\t\t\t\tCause:   causeDetails,
+\t\t\t\t}
+\t\t\t}
 \t\t\tftr := runtime.FuzzTestResult{
 \t\t\t\tIn: input.Args,
-\t\t\t\tOut: func() any { if len(values) > 0 { return values[0] }; return nil }(),
-\t\t\t\tException: false,
-\t\t\t\tTimeout: false,
+\t\t\t\tOut: singleOut,
+\t\t\t\tException: panicked != nil,
+\t\t\t\tTimeout: isTimeout,
+\t\t\t\tExceptionDetails: details,
 \t\t\t}
 \t\t\tfunc() {
 \t\t\t\tdefer func() {
@@ -589,19 +577,28 @@ function generateGoHarnessSource(
 \t\t\t\t\t\t} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
 \t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
 \t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: u.Message}
+\t\t\t\t\t\t} else if a, ok := r.(runtime.AssertionError); ok {
+\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\t\t\t\t\tmsg := a.Message
+\t\t\t\t\t\t\tif msg == "" { msg = "assertion failed" }
+\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
+\t\t\t\t\t\t} else if a, ok := r.(*runtime.AssertionError); ok && a != nil {
+\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+\t\t\t\t\t\t\tmsg := a.Message
+\t\t\t\t\t\t\tif msg == "" { msg = "assertion failed" }
+\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
 \t\t\t\t\t\t} else {
-\t\t\t\t\t\t\trStr := fmt.Sprint(r)
-\t\t\t\t\t\t\tlower := strings.ToLower(rStr)
-\t\t\t\t\t\t\tif strings.HasPrefix(lower, "unsatisfied assumption") {
+							rStr := fmt.Sprint(r)
+							if strings.HasPrefix(strings.ToLower(rStr), "assertion failed") {
 \t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\t\t\t\t\tprefix := "unsatisfied assumption:"
+\t\t\t\t\t\t\t\tprefix := "assertion failed:"
 \t\t\t\t\t\t\t\tvar msg string
-\t\t\t\t\t\t\t\tif strings.HasPrefix(lower, prefix) {
+								if strings.HasPrefix(strings.ToLower(rStr), prefix) {
 \t\t\t\t\t\t\t\t\tmsg = strings.TrimSpace(rStr[len(prefix):])
 \t\t\t\t\t\t\t\t} else {
 \t\t\t\t\t\t\t\t\tmsg = rStr
 \t\t\t\t\t\t\t\t}
-\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "skip", Message: msg}
+\t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: []any{"fail", msg}}
 \t\t\t\t\t\t\t} else {
 \t\t\t\t\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
 \t\t\t\t\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: rStr}
@@ -626,7 +623,7 @@ function generateGoHarnessSource(
   let rendered = template
     .replaceAll(
       "/* __NANOFUZZ_IMPORTS__ */",
-      hasPrng ? '\t"math/rand"\n\t"time"\n' : ""
+      `${hasPrng ? '\t"math/rand"\n' : ""}${validatorBlocks.length > 0 ? '\t"strings"\n' : ""}`
     )
     .replaceAll("/* __NANOFUZZ_ARG_CONVERSIONS__ */", argConversions.join("\n"))
     .replaceAll("/* __NANOFUZZ_FN_CALL__ */", fnCallCode)
@@ -657,7 +654,7 @@ export function extractGoStaticCoverage(
   targetFile: string = "",
   fileId: number = 0
 ): {
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchSpecs: Array<{ branchId: number; armCount: number }>;
   instrumentedSrc: string;
 } {
@@ -666,12 +663,12 @@ export function extractGoStaticCoverage(
     throw new Error("Parser failed to parse Go source for static coverage");
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchSpecs: Array<{ branchId: number; armCount: number }> = [];
 
   let sIdx = 0;
@@ -966,7 +963,7 @@ export function extractGoStaticCoverage(
     );
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,

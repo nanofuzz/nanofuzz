@@ -1,5 +1,5 @@
 import * as ProgramFactory from "../analysis/ProgramFactory";
-import { TypescriptCompiler } from "./TypescriptCompiler";
+import { TypescriptCompiler } from "./typescript/TypescriptCompiler";
 import { RustCompiler } from "./rust/RustCompiler";
 import { OxcamlCompiler } from "./oxcaml/OxcamlCompiler";
 import { JavaCompiler } from "./java/JavaCompiler";
@@ -23,7 +23,7 @@ export function fromSourcefile(fqSrcFile: string): Compiler | undefined {
     case "typescript":
       return new TypescriptCompiler(fqSrcFile);
     case "rust":
-      return new RustCompiler(fqSrcFile);
+      return new RustCompiler(fqSrcFile, RustCompiler.getRuntimeCratePath());
     case "oxcaml":
       return new OxcamlCompiler(fqSrcFile);
     case "java":

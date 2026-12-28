@@ -1,5 +1,5 @@
 import { JavascriptRunner } from "./JavascriptRunner";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import {
   FuzzEnv,
   FuzzGeneratorStatsBase,
@@ -13,7 +13,8 @@ import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import {
   CoverageMeasure,
-  isCoverageMapData,
+  isCoverageHits,
+  isCoverageHitsMap,
 } from "../../measures/CoverageMeasure";
 import * as ts from "typescript";
 import * as fs from "fs";
@@ -159,17 +160,19 @@ export function processTypes(bytes: Uint8Array, mySet: Set<string>, myMap: Map<s
     }
   });
 
-  // TODO: also add oxcaml runner and parity tests once OCaml/OxCaml support is added
   it("executes functions taking a PRNG callable with and without seed", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-jsrunner-"));
-    const jsPath = path.join(tmpDir, "prngModule.js");
+    const realJsPath = fs.realpathSync(tmpDir);
+    const jsPath = path.join(realJsPath, "prngModule.js");
     const jsCode = `
 function sample(prng) {
   return prng();
 }
 module.exports = { sample };
 `;
-    fs.writeFileSync(jsPath, jsCode);
+    const measure = new CoverageMeasure();
+    const instJsCode = measure.onAfterCompile(jsCode, jsPath);
+    fs.writeFileSync(jsPath, instJsCode);
 
     try {
       const runner = new JavascriptRunner(jsPath, "sample");
@@ -222,6 +225,402 @@ module.exports = { sample };
       if (batchRes.results[0].tag === "value") {
         expect(typeof batchRes.results[0].value).toBe("number");
       }
+      // Each individual result item must have its own isolated, non-empty coverageData,
+      // asserting the EXACT hit count for single-execution per repetition (s['0'] === 1, not accumulating).
+      expect(batchRes.results.length).toBe(4);
+      for (let i = 0; i < batchRes.results.length; i++) {
+        const itemCov = batchRes.results[i].coverageData;
+        expect(isCoverageHits(itemCov)).toBeTrue();
+        if (isCoverageHits(itemCov)) {
+          const fileCov = Object.values(itemCov)[0];
+          expect(fileCov.s["0"]).toBe(1);
+          expect(fileCov.s["1"]).toBe(0);
+          expect(fileCov.f["0"]).toBe(1);
+        }
+      }
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles validator assert throws, tuple returns, and v0.3 boolean returns", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-validators-")
+    );
+    const jsPath = path.join(tmpDir, "validatorModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `const assert = require("node:assert");
+
+function target(x) {
+  return x * 2;
+}
+
+function assertVal(r) {
+  assert(r.out > 10, "out must be greater than 10");
+  return "pass";
+}
+
+function tupleFailVal(r) {
+  if (r.out <= 10) {
+    return ["fail", "explicit tuple failure"];
+  }
+  return "pass";
+}
+
+function boolVal(r) {
+  return r.out > 10;
+}
+
+module.exports = { target, assertVal, tupleFailVal, boolVal };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "target");
+      await runner.onRunStart();
+
+      // Case 1: x = 2 -> out = 4 <= 10. assertVal throws AssertionError, tupleFailVal returns ["fail", ...], boolVal returns false
+      const resFail = await runner.run([2], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      expect(resFail.results[0].tag).toBe("value");
+      const vFail = resFail.results[0].validators;
+      expect(vFail).toBeDefined();
+      expect(vFail!["assertVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "out must be greater than 10"],
+      });
+      expect(vFail!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: ["fail", "explicit tuple failure"],
+      });
+      expect(vFail!["boolVal"]).toEqual({
+        tag: "value",
+        value: ["fail"],
+      });
+
+      // Case 2: x = 10 -> out = 20 > 10. All pass
+      const resPass = await runner.run([10], 2000, [
+        "assertVal",
+        "tupleFailVal",
+        "boolVal",
+      ]);
+      const vPass = resPass.results[0].validators;
+      expect(vPass).toBeDefined();
+      expect(vPass!["assertVal"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(vPass!["tupleFailVal"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(vPass!["boolVal"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+
+      // Batch run with repetitions > 1 and validators passing
+      const batchRes = await runner.run(
+        [10],
+        2000,
+        ["assertVal", "boolVal"],
+        {},
+        3
+      );
+      expect(batchRes.results.length).toBe(3);
+      for (let i = 0; i < batchRes.results.length; i++) {
+        expect(batchRes.results[i].validators).toBeDefined();
+        expect(batchRes.results[i].validators!["assertVal"]).toEqual({
+          tag: "value",
+          value: ["pass"],
+        });
+        expect(batchRes.results[i].validators!["boolVal"]).toEqual({
+          tag: "value",
+          value: ["pass"],
+        });
+      }
+
+      // Batch run with repetitions > 1 and validators FAILING (assertion error & tuple failure)
+      const batchFailRes = await runner.run(
+        [2],
+        2000,
+        ["assertVal", "tupleFailVal", "boolVal"],
+        {},
+        3
+      );
+      expect(batchFailRes.results.length).toBe(3);
+      for (let i = 0; i < batchFailRes.results.length; i++) {
+        expect(batchFailRes.results[i].validators).toBeDefined();
+        expect(batchFailRes.results[i].validators!["assertVal"]).toEqual({
+          tag: "value",
+          value: ["fail", "out must be greater than 10"],
+        });
+        expect(batchFailRes.results[i].validators!["tupleFailVal"]).toEqual({
+          tag: "value",
+          value: ["fail", "explicit tuple failure"],
+        });
+        expect(batchFailRes.results[i].validators!["boolVal"]).toEqual({
+          tag: "value",
+          value: ["fail"],
+        });
+      }
+
+      // Batch run with varying output per repetition: call 1 returns 20 (pass), call 2 returns 5 (fail)
+      const jsVaryingPath = path.join(tmpDir, "varyingModule.js");
+      fs.writeFileSync(
+        jsVaryingPath,
+        `let counter = 0;
+function nextVal() {
+  counter++;
+  return counter === 1 ? 20 : 5;
+}
+function isGreaterThanTen(r) {
+  return r.out > 10;
+}
+module.exports = { nextVal, isGreaterThanTen };
+`
+      );
+      const varyingRunner = new JavascriptRunner(jsVaryingPath, "nextVal");
+      await varyingRunner.onRunStart();
+      const batchVaryingRes = await varyingRunner.run(
+        [],
+        2000,
+        ["isGreaterThanTen"],
+        {},
+        2
+      );
+      expect(batchVaryingRes.results.length).toBe(2);
+      expect(
+        batchVaryingRes.results[0].validators?.["isGreaterThanTen"]
+      ).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(
+        batchVaryingRes.results[1].validators?.["isGreaterThanTen"]
+      ).toEqual({
+        tag: "value",
+        value: ["fail"],
+      });
+      await varyingRunner.onRunEnd();
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles validators validating PUT exceptions and structured exceptionDetails", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-val-exn-")
+    );
+    const jsPath = path.join(tmpDir, "validatorExnModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function throwsOnNegative(x) {
+  if (x < 0) {
+    throw new TypeError("negative value rejected");
+  }
+  return x * 2;
+}
+
+function exnValidator(r) {
+  if (r.exception) {
+    if (
+      r.exceptionDetails &&
+      r.exceptionDetails.name === "TypeError" &&
+      r.exceptionDetails.message.includes("negative value rejected")
+    ) {
+      return "pass";
+    }
+    return ["fail", "unexpected exception details"];
+  }
+  return r.out >= 0 ? "pass" : "fail";
+}
+
+function stringFailValidator(r) {
+  return "fail";
+}
+
+function stringUnknownValidator(r) {
+  return "unknown";
+}
+
+module.exports = {
+  throwsOnNegative,
+  exnValidator,
+  stringFailValidator,
+  stringUnknownValidator,
+};
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "throwsOnNegative");
+      await runner.onRunStart();
+
+      // Case 1: Target throws exception on x = -5
+      const resExn = await runner.run([-5], 2000, [
+        "exnValidator",
+        "stringFailValidator",
+        "stringUnknownValidator",
+      ]);
+      expect(resExn.results[0].tag).toBe("error");
+      const vExn = resExn.results[0].validators;
+      expect(vExn).toBeDefined();
+      expect(vExn!["exnValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+      expect(vExn!["stringFailValidator"]).toEqual({
+        tag: "value",
+        value: ["fail"],
+      });
+      expect(vExn!["stringUnknownValidator"]).toEqual({
+        tag: "value",
+        value: ["unknown"],
+      });
+
+      // Case 2: Target succeeds on x = 5
+      const resOk = await runner.run([5], 2000, ["exnValidator"]);
+      expect(resOk.results[0].tag).toBe("value");
+      const vOk = resOk.results[0].validators;
+      expect(vOk).toBeDefined();
+      expect(vOk!["exnValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("executes JavaScript property validators when the PUT times out", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-put-timeout-")
+    );
+    const jsPath = path.join(tmpDir, "putTimeoutModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function hanging(x) {
+  while (true) {}
+}
+
+function timeoutValidator(r) {
+  return r.timeout ? "pass" : "fail";
+}
+
+module.exports = { hanging, timeoutValidator };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "hanging");
+      await runner.onRunStart();
+
+      const res = await runner.run([1], 100, ["timeoutValidator"]);
+      expect(res.results[0].tag).toBe("timeout");
+      expect(res.results[0].validators).toBeDefined();
+      expect(res.results[0].validators!["timeoutValidator"]).toEqual({
+        tag: "value",
+        value: ["pass"],
+      });
+
+      await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  it("handles validator that throws an unhandled error or times out", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "nanofuzz-jsrunner-val-err-")
+    );
+    const jsPath = path.join(tmpDir, "validatorErrModule.js");
+    fs.writeFileSync(
+      jsPath,
+      `function target(x) {
+  return x + 1;
+}
+
+function buggyValidator(r) {
+  throw new Error("validator internal bug");
+}
+
+function hangingValidator(r) {
+  while (true) {}
+}
+
+module.exports = { target, buggyValidator, hangingValidator };
+`
+    );
+
+    try {
+      const runner = new JavascriptRunner(jsPath, "target");
+      await runner.onRunStart();
+
+      // Buggy validator throws unhandled Error
+      const resErr = await runner.run([1], 2000, ["buggyValidator"]);
+      expect(resErr.results[0].tag).toBe("value");
+      const vErr = resErr.results[0].validators;
+      expect(vErr).toBeDefined();
+      expect(vErr!["buggyValidator"].tag).toBe("error");
+      if (vErr!["buggyValidator"].tag === "error") {
+        expect(vErr!["buggyValidator"].message).toContain(
+          "validator internal bug"
+        );
+      }
+
+      // Hanging validator should time out
+      const resTimeout = await runner.run([1], 200, ["hangingValidator"]);
+      expect(resTimeout.results[0].tag).toBe("value");
+      const vTimeout = resTimeout.results[0].validators;
+      expect(vTimeout).toBeDefined();
+      expect(vTimeout!["hangingValidator"]).toEqual({ tag: "timeout" });
 
       await runner.onRunEnd();
     } finally {
@@ -262,7 +661,7 @@ module.exports = { sample };
       expect(resEmpty.results[0].tag).toBe("error");
       if (resEmpty.results[0].tag === "error") {
         expect(resEmpty.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+          'Runner "f" returned 0 results, expected 1'
         );
       }
 
@@ -276,7 +675,7 @@ module.exports = { sample };
       expect(resUndefined.results[0].tag).toBe("error");
       if (resUndefined.results[0].tag === "error") {
         expect(resUndefined.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 1 repetition(s) but host returned 0'
+          'Runner "f" returned 0 results, expected 1'
         );
       }
 
@@ -298,9 +697,18 @@ module.exports = { sample };
       expect(resMismatched.results[0].tag).toBe("error");
       if (resMismatched.results[0].tag === "error") {
         expect(resMismatched.results[0].message).toContain(
-          'Runner "f" IPC contract violation: requested 4 repetition(s) but host returned 2'
+          'Runner "f" returned 2 results, expected 4'
         );
       }
+
+      const host4 = await runner.getHostForTesting();
+      const hostTimeout = new Error("host response timed out");
+      hostTimeout.name = "PutTimeout";
+      spyOn(host4, "getResponseBuffer").and.returnValue(
+        Promise.reject(hostTimeout)
+      );
+      const resHostTimeout = await runner.run([1], 2000, [], {}, 4);
+      expect(resHostTimeout.results).toEqual([{ tag: "timeout" }]);
 
       await runner.onRunEnd();
     } finally {
@@ -655,16 +1063,12 @@ module.exports = { loopTimeout };
     fs.writeFileSync(jsPath, jsCode);
 
     try {
-      let capturedCov: unknown;
       const runner = new JavascriptRunner(jsPath, "loopTimeout");
-      runner.onCoverage((cov) => {
-        capturedCov = cov;
-      });
       await runner.onRunStart();
 
       const timeoutRes = await runner.run([5], 100);
       expect(timeoutRes.results[0].tag).toBe("timeout");
-      expect(capturedCov).toBeDefined();
+      expect(timeoutRes.results[0].coverageData).toBeDefined();
 
       await runner.onRunEnd();
     } finally {
@@ -763,8 +1167,8 @@ module.exports = { absVal, deadCode };
       // 1. Check runner.coverageInfo immediately after onRunStart before running any test inputs.
       // Expect initialCoverage sent on host connect to contain statementMap, fnMap, and branchMap.
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
-      if (isCoverageMapData(initialCov)) {
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
+      if (isCoverageHitsMap(initialCov)) {
         const fileCov = initialCov[Object.keys(initialCov)[0]];
         expect(fileCov).toBeDefined();
         expect(fileCov?.statementMap).toBeDefined();
@@ -785,8 +1189,8 @@ module.exports = { absVal, deadCode };
       expect(res.results[0].tag).toBe("value");
 
       const runCov = runner.coverageInfo;
-      expect(isCoverageMapData(runCov)).toBeTrue();
-      if (isCoverageMapData(runCov)) {
+      expect(isCoverageHitsMap(runCov)).toBeTrue();
+      if (isCoverageHitsMap(runCov)) {
         const runFileCov = runCov[Object.keys(runCov)[0]];
         expect(runFileCov).toBeDefined();
         expect(runFileCov?.statementMap).toBeDefined();
@@ -863,11 +1267,11 @@ export function x(
 
       // 1. Initial static coverage on host connect before test execution
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
-      if (isCoverageMapData(initialCov)) {
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
+      if (isCoverageHitsMap(initialCov)) {
         const fileKey = Object.keys(initialCov)[0];
         const rawCov = structuredClone(initialCov[fileKey]);
-        const fileCov: FileCoverageData = {
+        const fileCov: CoverageHitsMap[string] = {
           path: "<TEMP_JS_PATH>",
           statementMap: rawCov.statementMap,
           fnMap: rawCov.fnMap,
@@ -921,6 +1325,9 @@ export function x(
       // 2. Execute test run calling function x([])
       const res = await runner.run([[]], 2000);
       expect(res.results[0].tag).toBe("value");
+      for (const item of res.results) {
+        if (item.coverageData) measure.recordHits(item.coverageData);
+      }
 
       if (res.results[0].tag === "value") {
         const testResult: FuzzTestResult = {
@@ -1079,7 +1486,7 @@ export function x(
       expect(stats.counters.statementsCovered).toBe(6);
       expect(stats.counters.functionsCovered).toBe(1);
 
-      const fileMapNoPath = structuredClone(stats.files[0].fileMap.data);
+      const fileMapNoPath = structuredClone(stats.files[0].fileMap);
       fileMapNoPath.path = "<TEMP_TS_PATH>";
       expect(fileMapNoPath).toEqual({
         path: "<TEMP_TS_PATH>",
@@ -1141,6 +1548,9 @@ export function x(
       for (let tick = 1; tick <= 2; tick++) {
         measure.onBeforeNextTestExecution();
         const r = await runner.run([[]], 2000);
+        for (const item of r.results) {
+          if (item.coverageData) measure.recordHits(item.coverageData);
+        }
         if (r.results[0]?.tag === "value") {
           measure.measure(
             {
@@ -1305,11 +1715,14 @@ export function x(): number {
 
       // Initial coverage at startup has 0 covered statements when static is not in coverageScope
       const initialCov = runner.coverageInfo;
-      expect(isCoverageMapData(initialCov)).toBeTrue();
+      expect(isCoverageHitsMap(initialCov)).toBeTrue();
 
       // Dynamic coverage is still collected during test execution
       const res = await runner.run([], 2000);
       expect(res.results[0].tag).toBe("value");
+      for (const item of res.results) {
+        if (item.coverageData) measure.recordHits(item.coverageData);
+      }
 
       if (res.results[0].tag === "value") {
         const testResult: FuzzTestResult = {

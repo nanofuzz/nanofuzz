@@ -17,9 +17,9 @@
   "scripts": {
     "checkver": "node checkVer.cjs",
     "prebuild": "node checkVer.cjs && node prebuild.cjs",
-    "build": "node ../../../node_modules/ts7/bin/tsc --project tsconfig.cjs.json --module Node16 --moduleResolution Node16 && node ../../../node_modules/ts7/bin/tsc --project tsconfig.esm.json --module ESNext --moduleResolution bundler",
+    "build": "node build.cjs",
     "package": "npm pack --dry-run",
-    "lint": "npx eslint src",
+    "lint": "node ../../../node_modules/eslint/bin/eslint.js src",
     "pretest": "yarn lint && yarn build",
     "test": "node --no-experimental-strip-types ../../../node_modules/jasmine/bin/jasmine.js --config=jasmine.json"
   },

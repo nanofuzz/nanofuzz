@@ -31,6 +31,7 @@ import {
   CurrentRunStats,
 } from "./Types";
 import { MeasureFactory } from "./measures/MeasureFactory";
+import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { RunnerFactory } from "./runners/RunnerFactory";
 import { Leaderboard } from "./generators/Leaderboard";
 import {
@@ -45,10 +46,9 @@ import { CompanionManager } from "./analysis/CompanionManager";
 import { ImplicitOracle } from "./oracles/ImplicitOracle";
 import { ExampleOracle } from "./oracles/ExampleOracle";
 import { PropertyOracle } from "./oracles/PropertyOracle";
-import { Judgment } from "./oracles/Types";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { RunnerResult } from "./runners/Types";
+import { CoverageHits, RunnerResult } from "./runners/Types";
 import { CompilerStaleness } from "./compilers/Types";
 import { getToolVersion } from "../ToolVersion";
 import { GeneratorExhaustedError } from "./generators/Types";
@@ -78,7 +78,10 @@ export class Tester {
 
   protected _results: FuzzTestResults; // test results
 
-  protected _interruptedQueue: TransformedInputAndSource[] = [];
+  protected _interruptedQueue: {
+    input: TransformedInputAndSource;
+    coverageData?: CoverageHits;
+  }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
@@ -674,22 +677,11 @@ export class Tester {
       process.env.NANOFUZZ_DYNAMIC_BUG_ELICITATION
     );
 
-    // Build runners for the property validators
-    // Assumed: property validators are in the same module
-    const propRunners = this._validators.map((vFnRef) =>
-      RunnerFactory(this.env, targetMod, vFnRef.name)
-    );
-    await Promise.all(propRunners.map((p) => p.onRunStart()));
-    const propertyOracle = new PropertyOracle(propRunners);
-
     // Connect the measures to the runners. Measures that source their data
     // from runners (e.g., Python or TypeScript coverage) need them before the first test.
-    const runners = [
-      runner,
-      transformRunner,
-      userGenRunner,
-      ...propRunners,
-    ].filter((r): r is AbstractRunner => r !== undefined);
+    const runners = [runner, transformRunner, userGenRunner].filter(
+      (r): r is AbstractRunner => r !== undefined
+    );
     this._measures.forEach((m) => {
       m.onRunStart(runners, this.env);
     });
@@ -831,7 +823,6 @@ export class Tester {
               runner.onRunEnd(),
               transformRunner?.onRunEnd(),
               userGenRunner?.onRunEnd(),
-              ...propRunners.map((p) => p.onRunEnd()),
             ].filter((e) => e !== undefined)
           );
 
@@ -955,8 +946,16 @@ export class Tester {
             : Infinity;
         };
 
+        const coverageHits: CoverageHits[] = [];
+        let generationCoverageData: CoverageHits | undefined;
+        let transformerResultForCoverage: RunnerResult | undefined;
+
         if (this._interruptedQueue.length > 0) {
-          result.inputGenerated = this._interruptedQueue.shift()!;
+          const interruptedInput = this._interruptedQueue.shift()!;
+          result.inputGenerated = interruptedInput.input;
+          generationCoverageData = interruptedInput.coverageData;
+          transformerResultForCoverage =
+            interruptedInput.input.transformerResult;
           if (runStats.counters.inputsInterrupted > 0) {
             runStats.counters.inputsInterrupted--;
           } else if (this._results.stats.counters.inputsInterrupted > 0) {
@@ -965,8 +964,10 @@ export class Tester {
         } else if (transformRunner) {
           let transformedInput: TransformedInputAndSource;
           try {
-            transformedInput =
-              await this._compositeInputGenerator.nextTransformed();
+            const generated =
+              await this._compositeInputGenerator.nextTransformedWithCoverage();
+            transformedInput = generated.input;
+            generationCoverageData = generated.coverageData;
           } catch (e: unknown) {
             if (e instanceof GeneratorExhaustedError) {
               continue; // stopReason checked at top of loop
@@ -976,6 +977,7 @@ export class Tester {
             throw e;
           }
           result.inputGenerated = transformedInput;
+          transformerResultForCoverage = transformedInput.transformerResult;
 
           // Process transformer result if candidate was skipped/errored by transformer
           if (transformedInput.transformerResult) {
@@ -1016,7 +1018,9 @@ export class Tester {
           }
         } else {
           try {
-            result.inputGenerated = this._compositeInputGenerator.next();
+            const generated = this._compositeInputGenerator.nextWithCoverage();
+            result.inputGenerated = generated.input;
+            generationCoverageData = generated.coverageData;
           } catch (e: unknown) {
             if (e instanceof GeneratorExhaustedError) {
               continue; // stopReason checked at top of loop
@@ -1024,6 +1028,14 @@ export class Tester {
             this._state = "crashed";
             this._results.stopReason = FuzzStopReason.CRASH;
             throw e;
+          }
+        }
+        if (generationCoverageData) {
+          coverageHits.push(generationCoverageData);
+        }
+        if (transformerResultForCoverage) {
+          for (const item of transformerResultForCoverage.results) {
+            if (item.coverageData) coverageHits.push(item.coverageData);
           }
         }
         result.timers.gen = performance.now() - startGenTime; // total time: input generation
@@ -1098,12 +1110,16 @@ export class Tester {
           const startRunTime = performance.now(); // start timer
           let exeOutput: RunnerResult;
           try {
+            const valNames =
+              this._options.useProperty && this._validators.length > 0
+                ? this._validators.map((v) => v.name)
+                : undefined;
             exeOutput = await runner.runWithInterrupt(
               () =>
                 runner.run(
                   result.input.map((e) => e.value),
                   Math.max(this._options.fnTimeout, 0),
-                  undefined,
+                  valNames,
                   provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
                 ),
               getRemainingSuiteTime(),
@@ -1112,7 +1128,10 @@ export class Tester {
           } catch (e: unknown) {
             if (isError(e) && e.message === "runnerInterrupted") {
               runStats.counters.inputsInterrupted++;
-              this._interruptedQueue.push(result.inputGenerated);
+              this._interruptedQueue.push({
+                input: result.inputGenerated,
+                coverageData: generationCoverageData,
+              });
               continue;
             }
 
@@ -1145,6 +1164,9 @@ export class Tester {
             }
           }
           result.timers.run = performance.now() - startRunTime; // stop timer
+          for (const item of exeOutput.results) {
+            if (item.coverageData) coverageHits.push(item.coverageData);
+          }
           const primaryExe = exeOutput.results[0];
           if (primaryExe) {
             switch (primaryExe.tag) {
@@ -1160,9 +1182,14 @@ export class Tester {
                 break;
               case "error":
                 result.exception = true;
-                result.exceptionMessage = primaryExe.message;
                 result.exceptionDisplay = `(${primaryExe.name}) ${primaryExe.message}`;
-                result.stack = primaryExe.stack;
+                result.exceptionDetails = {
+                  name: primaryExe.name,
+                  message: primaryExe.message,
+                  stack: primaryExe.stack,
+                  isPanic: primaryExe.isPanic,
+                  cause: primaryExe.cause,
+                };
                 break;
               case "timeout":
                 result.timeout = true;
@@ -1203,64 +1230,17 @@ export class Tester {
             }
 
             // PROPERTY ORACLE --------------------------------------------
-            // If a property validator is selected, call it to evaluate the result
-            if (this._options.useProperty) {
-              let validatorJudgments: (Judgment | Error)[] = [];
-              try {
-                validatorJudgments = await propertyOracle.judge(
-                  Object.freeze({
-                    in: result.input.map((i) => i.value), // inputs
-                    out:
-                      result.output.length === 0
-                        ? "timeout or exception"
-                        : result.output[0].value,
-                    exception: result.exception,
-                    timeout: result.timeout,
-                  }),
-                  Math.max(this._options.fnTimeout, 0),
-                  getRemainingSuiteTime(),
-                  getEffectiveCancelFn()
-                );
-              } catch (e: unknown) {
-                if (isError(e) && e.message === "runnerInterrupted") {
-                  runStats.counters.inputsInterrupted++;
-                  this._interruptedQueue.push(result.inputGenerated);
-                  continue;
-                }
-                throw e;
-              }
-
-              validatorJudgments.forEach((j, i) => {
-                if (isError(j)) {
-                  result.passedValidators.push("unknown");
-                  const fnName = this._validators[i].name;
-                  if (j.name === "PropertyValidatorTimeout") {
-                    result.harnessErrors.push({
-                      kind: "timeout",
-                      stage: "validator",
-                      fnName,
-                      message: `Timeout exceeding ${this._options.fnTimeout} ms`,
-                      display: `(${fnName} timeout)`,
-                    });
-                  } else {
-                    result.harnessErrors.push({
-                      kind: "exception",
-                      stage: "validator",
-                      fnName,
-                      message: j.message,
-                      display: `(${fnName} ${j.name}) ${j.message}`,
-                      stack: j.stack ?? "<no stack>",
-                    });
-                  }
-                } else {
-                  result.passedValidators.push(j);
-                }
-              });
-
-              // Summarize propert judgments.
-              result.passedValidator = PropertyOracle.summarize(
-                result.passedValidators
+            // If a property validator is selected, evaluate in-host validator results
+            if (this._options.useProperty && this._validators.length > 0) {
+              const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+                primaryExe?.validators,
+                this._validators,
+                this._options.fnTimeout
               );
+
+              result.passedValidators = judgments;
+              result.harnessErrors.push(...harnessErrors);
+              result.passedValidator = PropertyOracle.summarize(judgments);
             } // if validator
           }
 
@@ -1286,8 +1266,10 @@ export class Tester {
           const sameJudgments = isSameJudgments(result, targetFailure);
           const sameCategory = result.category === targetFailure.category;
           const sameException =
-            !targetFailure.exceptionMessage ||
-            result.exceptionMessage === targetFailure.exceptionMessage;
+            result.exception === targetFailure.exception &&
+            (!result.exception ||
+              result.exceptionDetails?.message ===
+                targetFailure.exceptionDetails?.message);
 
           if (sameJudgments && sameCategory && sameException) {
             // Adopt smaller input as new shrink target
@@ -1403,6 +1385,11 @@ export class Tester {
 
         // Take measurements for this test run
         {
+          for (const hits of coverageHits) {
+            for (const measure of this._measures) {
+              if (measure instanceof CoverageMeasure) measure.recordHits(hits);
+            }
+          }
           const startMeasureTime = performance.now(); // start timer
           const measurements = this._measures.map((e) =>
             e.measure(result.inputGenerated, result)

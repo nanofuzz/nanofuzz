@@ -24,4 +24,36 @@ describe("@nanofuzz/runtime: assume and UnsatisfiedAssumption", () => {
       "n cannot be negative"
     );
   });
+
+  it("discriminates FuzzTestResult on exception boolean", () => {
+    const successResult = {
+      in: [1, 2],
+      out: 3,
+      exception: false as const,
+      timeout: false,
+    };
+    expect(successResult.exception).toBeFalse();
+
+    const exceptionResult = {
+      in: [-1],
+      out: undefined,
+      exception: true as const,
+      timeout: false,
+      exceptionDetails: {
+        name: "IllegalArgumentException",
+        message: "Must be positive",
+        cause: {
+          name: "UnderlyingError",
+          message: "Root cause",
+        },
+      },
+    };
+    expect(exceptionResult.exception).toBeTrue();
+    expect(exceptionResult.exceptionDetails.name).toBe(
+      "IllegalArgumentException"
+    );
+    expect(exceptionResult.exceptionDetails.cause?.name).toBe(
+      "UnderlyingError"
+    );
+  });
 });
