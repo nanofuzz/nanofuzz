@@ -6,21 +6,6 @@ import type {
   CompilerMessageToWorker,
 } from "./Types";
 
-type CompileFailure = Extract<
-  CompilerMessageFromWorker,
-  { command: "prepare.result"; success: false }
->;
-
-type PendingWorkerTask = {
-  resolve: () => void;
-  reject: (reason?: unknown) => void;
-  createError: (message: CompileFailure) => Error;
-};
-
-let compilerWorker: Worker | undefined;
-let requestId = 0;
-const pendingRequests: Record<number, PendingWorkerTask> = {};
-
 /**
  * Compiles a module on the shared worker. TypeScript instrumentation is selected
  * by the worker's instrumenter factory.
@@ -104,3 +89,18 @@ function handleWorkerMessage(message: CompilerMessageFromWorker): void {
     `Background compilation# ${message.id} ${message.success ? "succeeded" : "failed"}`
   );
 } // fn: handleWorkerMessage
+
+type CompileFailure = Extract<
+  CompilerMessageFromWorker,
+  { command: "prepare.result"; success: false }
+>;
+
+type PendingWorkerTask = {
+  resolve: () => void;
+  reject: (reason?: unknown) => void;
+  createError: (message: CompileFailure) => Error;
+};
+
+let compilerWorker: Worker | undefined;
+let requestId = 0;
+const pendingRequests: Record<number, PendingWorkerTask> = {};
