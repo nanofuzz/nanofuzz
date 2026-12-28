@@ -43,7 +43,7 @@ import {
 } from "./Util";
 import { AbstractProgram } from "./analysis/AbstractProgram";
 import { AbstractRunner } from "./runners/AbstractRunner";
-import { RunnerCoverage, RunnerResult } from "./runners/Types";
+import { CoverageHits, RunnerResult } from "./runners/Types";
 import { AbstractMeasure } from "./measures/AbstractMeasure";
 import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { CompilerStaleness } from "./compilers/Types";
@@ -88,7 +88,10 @@ export class FuzzerV3 {
   protected _leaderboardProvenance: Map<number, string> = new Map();
 
   // Cooperative Shrink State
-  protected _interruptedQueue: TransformedInputAndSource[] = [];
+  protected _interruptedQueue: {
+    candidate: TransformedInputAndSource;
+    coverageData?: CoverageHits;
+  }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
@@ -584,7 +587,10 @@ export class FuzzerV3 {
         if (!executedSlot) {
           this._stats.recordInterrupted(slot.candidate);
           if (slot.candidate) {
-            this._interruptedQueue.push(slot.candidate);
+            this._interruptedQueue.push({
+              candidate: slot.candidate,
+              coverageData: slot.generationCoverageData,
+            });
           }
           if (slot.injected) {
             this._injectedInFlight = Math.max(0, this._injectedInFlight - 1);
@@ -715,10 +721,13 @@ export class FuzzerV3 {
     }
 
     let candidate: TransformedInputAndSource;
+    let generationCoverageData: CoverageHits | undefined;
     let genTime = 0;
 
     if (this._interruptedQueue.length > 0) {
-      candidate = this._interruptedQueue.shift()!;
+      const interrupted = this._interruptedQueue.shift()!;
+      candidate = interrupted.candidate;
+      generationCoverageData = interrupted.coverageData;
       this._stats.decrementInterrupted();
     } else {
       // Handle async generator wait (e.g. LLM inputs)
@@ -774,7 +783,10 @@ export class FuzzerV3 {
 
       // Fetch candidate input
       try {
-        candidate = await this._compositeInputGenerator.nextTransformed();
+        const generated =
+          await this._compositeInputGenerator.nextTransformedWithCoverage();
+        candidate = generated.input;
+        generationCoverageData = generated.coverageData;
       } catch (e: unknown) {
         if (e instanceof GeneratorExhaustedError) {
           return undefined;
@@ -817,6 +829,7 @@ export class FuzzerV3 {
       genTime,
       injected: Boolean(candidate.injected),
       transformTime: 0,
+      generationCoverageData,
       runTime: 0,
       valTime: 0,
       measureTime: 0,
@@ -841,7 +854,8 @@ export class FuzzerV3 {
       slot.genTime,
       slot.transformTime,
       cancelFn,
-      slot.provenance ? { NANOFUZZ_PROVENANCE: slot.provenance } : undefined
+      slot.provenance ? { NANOFUZZ_PROVENANCE: slot.provenance } : undefined,
+      slot.generationCoverageData
     );
 
     if (!exec) {
@@ -1096,8 +1110,10 @@ export class FuzzerV3 {
       const sameJudgments = isSameJudgments(result, targetFailure);
       const sameCategory = result.category === targetFailure.category;
       const sameException =
-        !targetFailure.exceptionMessage ||
-        result.exceptionMessage === targetFailure.exceptionMessage;
+        result.exception === targetFailure.exception &&
+        (!result.exception ||
+          result.exceptionDetails?.message ===
+            targetFailure.exceptionDetails?.message);
 
       if (sameJudgments && sameCategory && sameException) {
         this._fuzzerFocus = deepFreeze({
@@ -1252,6 +1268,7 @@ interface PipelineSlot {
   genTime: number;
   injected: boolean;
   transformTime: number;
+  generationCoverageData?: CoverageHits;
 
   // PUT Execution Output
   result?: FuzzTestResult;
@@ -1264,5 +1281,5 @@ interface PipelineSlot {
 
   // Measure & Feedback Output
   measureTime: number;
-  coverageHits?: RunnerCoverage[];
+  coverageHits?: CoverageHits[];
 }

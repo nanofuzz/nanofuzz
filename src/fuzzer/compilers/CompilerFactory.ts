@@ -23,7 +23,7 @@ export function fromSourcefile(fqSrcFile: string): Compiler | undefined {
     case "typescript":
       return new TypescriptCompiler(fqSrcFile);
     case "rust":
-      return new RustCompiler(fqSrcFile);
+      return new RustCompiler(fqSrcFile, RustCompiler.getRuntimeCratePath());
     case "oxcaml":
       return new OxcamlCompiler(fqSrcFile);
     case "java":

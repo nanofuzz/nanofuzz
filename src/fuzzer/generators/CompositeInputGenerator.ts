@@ -21,6 +21,7 @@ import * as JSONN from "../../Jsonn";
 import { AbstractInputScheduler } from "../schedulers/AbstractInputScheduler";
 import { SchedulerFactory } from "../schedulers/SchedulerFactory";
 import { InputSchedulerType } from "../schedulers/Types";
+import { CoverageHits } from "../runners/Types";
 
 /**
  * The Composite Input Generator subsumes multiple types of input generator and biases
@@ -164,12 +165,31 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
   /**
    * Produces the next input (synchronous fast path when no transformer is active).
    *
+   * TODO: Remove the next/nextTransformed sync/async split once v1 is retired.
+   *
    * @returns the next input, including its source metadata
    */
   public override next(): InputAndSource {
     if (this._transformRunner) {
       throw new Error(
         "CompositeInputGenerator.next() cannot be called when an input transformer is configured. Use nextTransformed() instead."
+      );
+    }
+    return this.nextWithCoverage().input;
+  } // fn: next
+
+  /**
+   * Produces the next input with transient coverage from its input generator.
+   *
+   * @returns input and the coverage captured while generating it
+   */
+  public nextWithCoverage(): {
+    input: InputAndSource;
+    coverageData?: CoverageHits;
+  } {
+    if (this._transformRunner) {
+      throw new Error(
+        "CompositeInputGenerator.nextWithCoverage() cannot be called when an input transformer is configured. Use nextTransformedWithCoverage() instead."
       );
     }
 
@@ -187,11 +207,11 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       if (this.nextable() !== "now" && this.nextable() !== "now!") {
         throw new GeneratorExhaustedError();
       }
-      const { candidate, genCost } = this._generateCandidate();
+      const { candidate, genCost, coverageData } = this._generateCandidate();
 
       // Injected inputs from SeedInputGenerator bypass the dupe check
       if (candidate.injected) {
-        return this._acceptCandidate(candidate);
+        return { input: this._acceptCandidate(candidate), coverageData };
       }
 
       // Deduplicate against _allInputs
@@ -205,18 +225,32 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         continue;
       }
 
-      return this._acceptCandidate(candidate, genCost);
+      return { input: this._acceptCandidate(candidate), coverageData };
     }
 
     throw new GeneratorExhaustedError();
-  } // fn: next
+  } // fn: nextWithCoverage
 
   /**
    * Produces the next transformed input (asynchronous path when transformer is active).
    *
+   * TODO: Remove the next/nextTransformed sync/async split once v1 is retired.
+   *
    * @returns the next transformed input, including its source metadata and transformer result
    */
   public async nextTransformed(): Promise<TransformedInputAndSource> {
+    return (await this.nextTransformedWithCoverage()).input;
+  } // fn: nextTransformed
+
+  /**
+   * Produces the next transformed input with transient generator coverage.
+   *
+   * @returns transformed input and the coverage captured while generating it
+   */
+  public async nextTransformedWithCoverage(): Promise<{
+    input: TransformedInputAndSource;
+    coverageData?: CoverageHits;
+  }> {
     // Make sure we are permitted to generate inputs
     if (!this.nextable()) {
       throw new GeneratorExhaustedError();
@@ -243,11 +277,15 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         candidate: untransformedCandidate,
         genCost,
         selectedSubgen,
+        coverageData,
       } = this._generateCandidate();
 
       // Injected inputs from SeedInputGenerator are always processed and never dupe-skipped or transformed
       if (untransformedCandidate.injected) {
-        return this._acceptCandidate(untransformedCandidate);
+        return {
+          input: this._acceptCandidate(untransformedCandidate),
+          coverageData,
+        };
       }
 
       // If generator is not transformable (e.g. UserInputGenerator), bypass transformer
@@ -267,7 +305,10 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           }
           continue;
         }
-        return this._acceptCandidate(untransformedCandidate, genCost);
+        return {
+          input: this._acceptCandidate(untransformedCandidate),
+          coverageData,
+        };
       }
 
       // Pre-transformer duplicate check (only if transformer is active and generator is transformable)
@@ -296,11 +337,14 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
         untransformedCandidate
       );
       if (transformRes.skip) {
-        return this._acceptSkippedCandidate(
-          untransformedCandidate,
-          transformRes.transformerResult,
-          genCost
-        );
+        return {
+          input: this._acceptSkippedCandidate(
+            untransformedCandidate,
+            transformRes.transformerResult,
+            genCost
+          ),
+          coverageData,
+        };
       }
 
       const candidate = transformRes.candidate;
@@ -323,11 +367,11 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
       }
 
       // Accounting & return
-      return this._acceptCandidate(candidate, genCost);
+      return { input: this._acceptCandidate(candidate), coverageData };
     } // while (generate & dupe check inputs)
 
     throw new GeneratorExhaustedError();
-  } // fn: nextTransformed
+  } // fn: nextTransformedWithCoverage
 
   /**
    * Waits asynchronously until at least one input becomes available,
@@ -513,7 +557,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
           }
         });
 
-        const transformedCandidate: InputAndSource = {
+        const transformedCandidate: TransformedInputAndSource = {
           ...untransformedCandidate,
           value: transformedValue,
           source: changed
@@ -526,6 +570,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
                 },
               }
             : untransformedCandidate.source,
+          transformerResult,
         };
         return { candidate: transformedCandidate };
       } else {
@@ -561,6 +606,7 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     candidate: InputAndSource;
     genCost: number;
     selectedSubgen: AbstractInputGenerator;
+    coverageData?: CoverageHits;
   } {
     if (
       this._ticksLeftInChunk <= 0 ||
@@ -579,7 +625,8 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     this._ticksLeftInChunk--;
     const selectedSubgen = this._subgens[this._selectedSubgenIndex];
     const startGenTime = performance.now();
-    const rawCandidate = selectedSubgen.next();
+    const generated = selectedSubgen.nextWithCoverage();
+    const rawCandidate = generated.input;
     const genCost = performance.now() - startGenTime;
     const candidate: InputAndSource = {
       ...rawCandidate,
@@ -587,7 +634,12 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     };
     this._lastInput = candidate;
     this._lastInputSubgenIndex = this._selectedSubgenIndex;
-    return { candidate, genCost, selectedSubgen };
+    return {
+      candidate,
+      genCost,
+      selectedSubgen,
+      coverageData: generated.coverageData,
+    };
   } // fn: _generateCandidate
 
   /**

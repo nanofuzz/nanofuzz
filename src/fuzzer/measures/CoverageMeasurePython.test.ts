@@ -1,16 +1,13 @@
-import { FileCoverageData, createCoverageMap } from "istanbul-lib-coverage";
 import { CoverageMeasure } from "./CoverageMeasure";
 import { PythonRunner } from "../runners/python/PythonRunner";
-import {
-  PythonCoverageMapData,
-  PythonFileCoverageData,
-} from "../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../runners/Types";
 import { InputAndSource } from "../Types";
 import { normalizePathForKey } from "../Util";
 import {
   inputAt,
   anyResult,
   coveredKeys,
+  coverageSummary,
   statsOf,
 } from "./CoverageMeasureTestHelper";
 import {
@@ -43,18 +40,18 @@ import {
  * A `PythonRunner` that reports fixed in-memory coverage.
  */
 class StubPythonRunner extends PythonRunner {
-  public constructor(coverage: PythonCoverageMapData) {
+  public constructor(coverage: CoverageHitsMap) {
     super(Object.keys(coverage)[0] ?? pyFileName, "anyFn");
     this._coverageInfo = coverage;
   }
 } // class: StubPythonRunner
 
 class TestPythonCoverageMeasure extends CoverageMeasure {
-  private readonly _info: PythonFileCoverageData;
-  private readonly _coverage: PythonCoverageMapData;
+  private readonly _info: CoverageHitsMap[string];
+  private readonly _coverage: CoverageHitsMap;
 
   public constructor(
-    staticInfo: PythonFileCoverageData,
+    staticInfo: CoverageHitsMap[string],
     file: string = pyFileName
   ) {
     super();
@@ -67,17 +64,11 @@ class TestPythonCoverageMeasure extends CoverageMeasure {
 
   public record(run: PythonRun): void {
     this.onBeforeNextTestExecution();
-    this._info.lines = run.lines;
-    this._info.arcs = run.arcs;
-    this.recordHits(this._coverage);
+    this.recordHits({ [this._info.path]: run });
   }
 
-  public get info(): PythonFileCoverageData {
+  public get info(): CoverageHitsMap[string] {
     return this._info;
-  }
-
-  public toCoverageMapData(coverage: PythonCoverageMapData) {
-    return this._toCoverageMapData(coverage);
   }
 } // class: TestPythonCoverageMeasure
 
@@ -98,14 +89,11 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
   }; // fn: runTest
 
   const coverageOfCall = (
-    staticInfo: PythonFileCoverageData,
+    staticInfo: CoverageHitsMap[string],
     run: PythonRun
   ) =>
-    runTest(
-      new TestPythonCoverageMeasure(staticInfo),
-      run,
-      inputAt(0)
-    ).coverageMeasure.current.fileCoverageFor(pyFileName);
+    runTest(new TestPythonCoverageMeasure(staticInfo), run, inputAt(0))
+      .coverageMeasure.current[pyFileName];
 
   // ------------------------------------------------------------------
   // Runner IPC and State Isolation
@@ -119,20 +107,17 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
       measure.onBeforeNextTestExecution();
 
       expect(structuredClone(measure.info)).toEqual(before);
-      expect(measure.info.executable).toEqual([1, 2, 3, 4]);
-      expect(measure.info.lines).toEqual([2, 3]);
-      expect(measure.info.arcs).toEqual([[2, 3]]);
+      expect(measure.info.s).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 });
+      expect(measure.info.f).toEqual({ 0: 0 });
+      expect(measure.info.b).toEqual({ 0: [0, 0] });
     });
 
     it("onBeforeNextTestExecution leaves each call measured on its own", () => {
       const measure = new TestPythonCoverageMeasure(twoPathStatic);
 
       measure.onBeforeNextTestExecution();
-      const first = runTest(
-        measure,
-        twoPathNegative,
-        inputAt(0)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const first = runTest(measure, twoPathNegative, inputAt(0))
+        .coverageMeasure.current[pyFileName];
       expect(first.s).toEqual({ 0: 0, 1: 1, 2: 1, 3: 0 });
       expect(first.b).toEqual({ 0: [1, 0] });
       const firstKeys = coveredKeys(
@@ -140,11 +125,8 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
       );
 
       measure.onBeforeNextTestExecution();
-      const second = runTest(
-        measure,
-        twoPathPositive,
-        inputAt(1)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const second = runTest(measure, twoPathPositive, inputAt(1))
+        .coverageMeasure.current[pyFileName];
       expect(second.s).toEqual({ 0: 0, 1: 1, 2: 0, 3: 1 });
       expect(second.b).toEqual({ 0: [0, 1] });
       const secondKeys = coveredKeys(
@@ -176,16 +158,18 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
   });
 
   // ------------------------------------------------------------------
-  // Translation: coverage.py lines/arcs into Istanbul shape
+  // Canonical static maps and dynamic hits
   // ------------------------------------------------------------------
-  describe("_toCoverageMapData", () => {
-    const dataFor = (info: PythonFileCoverageData): FileCoverageData =>
-      new TestPythonCoverageMeasure(info).toCoverageMapData({
-        [pyFileName]: info,
-      })[pyFileName];
+  describe("canonical hit ingestion", () => {
+    const dataFor = (
+      staticInfo: CoverageHitsMap[string],
+      hits: CoverageHits[string] = { s: {}, f: {}, b: {} }
+    ) =>
+      runTest(new TestPythonCoverageMeasure(staticInfo), hits).coverageMeasure
+        .current[pyFileName];
 
-    it("matches a branch exit by its arc destination, not by its display line", () => {
-      const taken = dataFor({ ...earlyExitStatic, ...earlyExitTaken });
+    it("preserves canonical branch hit positions for early exits", () => {
+      const taken = dataFor(earlyExitStatic, earlyExitTaken);
 
       expect(taken.branchMap[0].locations).toEqual([
         wholeLine(2),
@@ -194,16 +178,13 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
       expect(taken.branchMap[0].loc).toEqual(wholeLine(2));
       expect(taken.b).toEqual({ 0: [0, 1] });
 
-      const skipped = dataFor({ ...earlyExitStatic, ...earlyExitSkipped });
+      const skipped = dataFor(earlyExitStatic, earlyExitSkipped);
       expect(skipped.b).toEqual({ 0: [1, 0] });
       expect(skipped.branchMap).toEqual(taken.branchMap);
     });
 
-    it("ignores arcs that are not exits of the branch they would flip", () => {
-      const fileCoverage = dataFor({
-        ...earlyExitStatic,
-        ...earlyExitNoisyArcs,
-      });
+    it("keeps canonical branch hits independent of unrelated transitions", () => {
+      const fileCoverage = dataFor(earlyExitStatic, earlyExitNoisyArcs);
 
       expect(fileCoverage.b).toEqual({ 0: [0, 1] });
       expect(Object.keys(fileCoverage.branchMap)).toEqual(["0"]);
@@ -211,22 +192,17 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
       expect(Object.keys(fileCoverage.statementMap)).toEqual(["0", "1", "2"]);
     });
 
-    it("matches an arc reported as a fresh array", () => {
-      const fileCoverage = dataFor({
-        ...earlyExitStatic,
-        lines: [2, 3],
-        arcs: [[1 + 1, 3]],
+    it("ingests fresh branch counter arrays", () => {
+      const fileCoverage = dataFor(earlyExitStatic, {
+        ...earlyExitTaken,
+        b: { 0: [...earlyExitTaken.b[0]] },
       });
 
       expect(fileCoverage.b).toEqual({ 0: [0, 1] });
     });
 
     it("reports the full structure with zero counters for a call that reported nothing", () => {
-      const fileCoverage = dataFor({
-        ...twoPathStatic,
-        lines: undefined,
-        arcs: undefined,
-      });
+      const fileCoverage = dataFor(twoPathStatic);
 
       expect(Object.keys(fileCoverage.statementMap)).toEqual([
         "0",
@@ -246,30 +222,22 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     });
 
     it("reports a branch with fewer than two exits without corrupting the summary", () => {
-      const fileCoverage = dataFor({
-        ...degenerateBranchStatic,
-        ...degenerateBranchRun,
-      });
+      const fileCoverage = dataFor(degenerateBranchStatic, degenerateBranchRun);
 
       expect(fileCoverage.b).toEqual({ 0: [1], 1: [] });
       expect(fileCoverage.branchMap[0].locations).toEqual([wholeLine(3)]);
       expect(fileCoverage.branchMap[1].locations).toEqual([]);
 
-      const summary = createCoverageMap({ [pyFileName]: fileCoverage })
-        .getCoverageSummary()
-        .toJSON();
+      const summary = coverageSummary({ [pyFileName]: fileCoverage });
       expect(summary.branches.total).toEqual(1);
       expect(summary.branches.covered).toEqual(1);
       expect(summary.branches.pct).toEqual(100);
     });
 
-    it("translates a module with nothing in it into empty maps", () => {
-      const data = new TestPythonCoverageMeasure(emptyStatic).toCoverageMapData(
-        { [pyFileName]: emptyStatic }
-      );
+    it("preserves empty static maps", () => {
+      const fileCoverage = dataFor(emptyStatic);
 
-      expect(Object.keys(data)).toEqual([pyFileName]);
-      expect(data[pyFileName]).toEqual({
+      expect(fileCoverage).toEqual({
         path: pyFileName,
         statementMap: {},
         fnMap: {},
@@ -279,12 +247,12 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
         b: {},
       });
       expect(
-        createCoverageMap(data).getCoverageSummary().toJSON().statements
-      ).toEqual({ total: 0, covered: 0, skipped: 0, pct: 100 });
+        coverageSummary({ [pyFileName]: fileCoverage }).statements
+      ).toEqual({ total: 0, covered: 0, pct: 100 });
     });
 
-    it("marks exactly the executable lines the call reported", () => {
-      const zero = dataFor({ ...threePathStatic, ...threePathZero });
+    it("marks exactly the statement slots reported by the call", () => {
+      const zero = dataFor(threePathStatic, threePathZero);
       expect(zero.s).toEqual({
         0: 0,
         1: 1,
@@ -295,10 +263,9 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
       });
       expect(zero.statementMap[4]).toEqual(wholeLine(5));
 
-      const stray = dataFor({
-        ...threePathStatic,
-        lines: [2, 4, 5, 99],
-        arcs: [],
+      const stray = dataFor(threePathStatic, {
+        ...threePathZero,
+        s: { ...threePathZero.s, 99: 1 },
       });
       expect(stray.s).toEqual(zero.s);
       expect(Object.keys(stray.statementMap)).toEqual([
@@ -312,7 +279,7 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     });
 
     it("credits a function only for its own lines", () => {
-      const outerOnly = dataFor({ ...nestedStatic, ...nestedOuterOnly });
+      const outerOnly = dataFor(nestedStatic, nestedOuterOnly);
       expect(outerOnly.f).toEqual({
         0: 1,
         1: 0,
@@ -326,7 +293,7 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
         ["documented", 6],
       ]);
 
-      const importOnly = dataFor({ ...nestedStatic, ...nestedImportOnly });
+      const importOnly = dataFor(nestedStatic, nestedImportOnly);
       expect(importOnly.s).toEqual({ 0: 1, 1: 0, 2: 0, 3: 0, 4: 1 });
       expect(importOnly.f).toEqual({ 0: 0, 1: 0, 2: 0 });
     });
@@ -404,27 +371,18 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     it("maps taken branch arcs to exact branch arm indices without arm inversion", () => {
       const measure = new TestPythonCoverageMeasure(threePathStatic);
 
-      const mNeg = runTest(
-        measure,
-        threePathNegative,
-        inputAt(0)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const mNeg = runTest(measure, threePathNegative, inputAt(0))
+        .coverageMeasure.current[pyFileName];
       expect(mNeg.b[0]).toEqual([1, 0]);
       expect(mNeg.b[1]).toEqual([0, 0]);
 
-      const mZero = runTest(
-        measure,
-        threePathZero,
-        inputAt(1)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const mZero = runTest(measure, threePathZero, inputAt(1)).coverageMeasure
+        .current[pyFileName];
       expect(mZero.b[0]).toEqual([0, 1]);
       expect(mZero.b[1]).toEqual([1, 0]);
 
-      const mPos = runTest(
-        measure,
-        threePathPositive,
-        inputAt(2)
-      ).coverageMeasure.current.fileCoverageFor(pyFileName);
+      const mPos = runTest(measure, threePathPositive, inputAt(2))
+        .coverageMeasure.current[pyFileName];
       expect(mPos.b[0]).toEqual([0, 1]);
       expect(mPos.b[1]).toEqual([0, 1]);
     });
@@ -437,57 +395,71 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     const dynFileA = "/tmp/dynamic_a.py";
     const dynFileB = "/tmp/dynamic_b.py";
 
+    const staticCoverage = (
+      file: string,
+      lines: number[]
+    ): CoverageHitsMap[string] => {
+      const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+      const s: CoverageHitsMap[string]["s"] = {};
+      for (let index = 0; index < lines.length; index++) {
+        statementMap[index] = wholeLine(lines[index]);
+        s[index] = 0;
+      }
+      return {
+        path: file,
+        statementMap,
+        fnMap: {},
+        branchMap: {},
+        s,
+        f: {},
+        b: {},
+      };
+    };
+
     class DynamicCoverageMeasure extends CoverageMeasure {
-      private readonly _coverage: PythonCoverageMapData = {};
+      private readonly _coverage: CoverageHitsMap = {};
 
       public constructor(initialFiles: string[] = []) {
         super();
         this._requireRunner = true;
         for (const file of initialFiles) {
-          this._coverage[file] = {
-            executable: [],
-            functions: [],
-            branches: [],
-          };
+          this._coverage[file] = staticCoverage(file, [10, 20, 30]);
         }
         this._runners = [new StubPythonRunner(this._coverage)];
+        this.onRunStart(this._runners);
       } // fn: constructor
 
-      public record(runs: Record<string, PythonRun>): void {
+      public registerStaticFile(file: string, lines: number[]): void {
+        const staticInfo = staticCoverage(file, lines);
+        this._coverage[file] = staticInfo;
+        this._registerIstanbulStaticCoverage({ [file]: staticInfo });
+      } // fn: registerStaticFile
+
+      public record(runs: CoverageHits): void {
         this.onBeforeNextTestExecution();
-        for (const [file, run] of Object.entries(runs)) {
-          if (!this._coverage[file]) {
-            this._coverage[file] = {
-              executable: [],
-              functions: [],
-              branches: [],
-            };
-          }
-          this._coverage[file].lines = run.lines;
-          this._coverage[file].arcs = run.arcs;
-        }
-        this.recordHits(this._coverage);
+        this.recordHits(runs);
       } // fn: record
     } // class: DynamicCoverageMeasure
 
     it("dynamically registers statements and computes positive delta when static coverage is empty", () => {
       const measure = new DynamicCoverageMeasure([dynFileA]);
 
-      measure.record({ [dynFileA]: { lines: [10, 20], arcs: [] } });
+      measure.record({ [dynFileA]: { s: { 0: 1, 1: 1 }, f: {}, b: {} } });
       const m1 = measure.measure(inputAt(0), anyResult);
 
       expect(m1.coverageMeasure.globalDelta).toEqual(2);
       expect(m1.coverageMeasure.accumDelta).toEqual(0);
-      const fcA = m1.coverageMeasure.current.fileCoverageFor(dynFileA);
-      expect(Object.keys(fcA.statementMap).length).toEqual(2);
+      const fcA = m1.coverageMeasure.current[dynFileA];
+      expect(Object.keys(fcA.statementMap).length).toEqual(3);
       expect(fcA.s[0]).toEqual(1);
       expect(fcA.s[1]).toEqual(1);
+      expect(fcA.s[2]).toEqual(0);
 
-      measure.record({ [dynFileA]: { lines: [10, 20], arcs: [] } });
+      measure.record({ [dynFileA]: { s: { 0: 1, 1: 1 }, f: {}, b: {} } });
       const m2 = measure.measure(inputAt(1), anyResult);
       expect(m2.coverageMeasure.globalDelta).toEqual(0);
 
-      measure.record({ [dynFileA]: { lines: [10, 30], arcs: [] } });
+      measure.record({ [dynFileA]: { s: { 0: 1, 2: 1 }, f: {}, b: {} } });
       const m3 = measure.measure(inputAt(2), anyResult);
       expect(m3.coverageMeasure.globalDelta).toEqual(1);
     });
@@ -495,30 +467,34 @@ describe("fuzzer/measures/CoverageMeasure: Python", () => {
     it("dynamically discovers and measures a new file appearing mid-run", () => {
       const measure = new DynamicCoverageMeasure([dynFileA]);
 
-      measure.record({ [dynFileA]: { lines: [1, 2], arcs: [] } });
+      measure.record({ [dynFileA]: { s: { 0: 1, 1: 1 }, f: {}, b: {} } });
       const m1 = measure.measure(inputAt(0), anyResult);
       expect(m1.coverageMeasure.globalDelta).toEqual(2);
-      expect(m1.coverageMeasure.current.files()).toEqual([dynFileA]);
+      expect(Object.keys(m1.coverageMeasure.current)).toEqual([dynFileA]);
 
+      measure.registerStaticFile(dynFileB, [100, 101, 102]);
       measure.record({
-        [dynFileA]: { lines: [1, 2], arcs: [] },
-        [dynFileB]: { lines: [100, 101, 102], arcs: [] },
+        [dynFileA]: { s: { 0: 1, 1: 1 }, f: {}, b: {} },
+        [dynFileB]: { s: { 0: 1, 1: 1, 2: 1 }, f: {}, b: {} },
       });
       const m2 = measure.measure(inputAt(1), anyResult);
       expect(m2.coverageMeasure.globalDelta).toEqual(3);
-      expect(m2.coverageMeasure.current.files().sort()).toEqual(
+      expect(Object.keys(m2.coverageMeasure.current).sort()).toEqual(
         [dynFileA, dynFileB].sort()
       );
-      const fcB = m2.coverageMeasure.current.fileCoverageFor(dynFileB);
+      const fcB = m2.coverageMeasure.current[dynFileB];
       expect(Object.keys(fcB.statementMap).length).toEqual(3);
       expect(fcB.s[0]).toEqual(1);
       expect(fcB.s[1]).toEqual(1);
       expect(fcB.s[2]).toEqual(1);
     });
 
-    it("synthesizes accurate final statistics when static coverage was absent", async () => {
+    it("synthesizes accurate final statistics for registered dynamic slots", async () => {
       const measure = new DynamicCoverageMeasure();
-      measure.record({ [dynFileA]: { lines: [5, 6, 7], arcs: [] } });
+      measure.registerStaticFile(dynFileA, [5, 6, 7]);
+      measure.record({
+        [dynFileA]: { s: { 0: 1, 1: 1, 2: 1 }, f: {}, b: {} },
+      });
       measure.measure(inputAt(0), anyResult);
 
       const stats = await statsOf(measure);

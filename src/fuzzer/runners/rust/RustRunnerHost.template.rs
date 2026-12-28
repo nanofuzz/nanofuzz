@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[allow(
     dead_code,
@@ -58,6 +59,12 @@ enum RunnerResultItemPayload {
         name: String,
         message: String,
         source: &'static str,
+        #[serde(rename = "isPanic", skip_serializing_if = "Option::is_none")]
+        is_panic: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stack: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<nanofuzz_runtime::ExceptionCause>,
         #[serde(skip_serializing_if = "Option::is_none")]
         validators: Option<HashMap<String, ValidatorResult>>,
         #[serde(rename = "coverageData", skip_serializing_if = "Option::is_none")]
@@ -93,25 +100,165 @@ fn write_msg(msg: &[u8]) -> io::Result<()> {
     s.flush()
 }
 
+#[allow(unused_imports)]
 use nanofuzz_runtime::block_on;
 
-const MANIFEST: &[nanofuzz_runtime::coverage::FileCoverageSpec] = &[
-    /* __NANOFUZZ_COVERAGE_MANIFEST__ */
+struct FileCoverageMeta {
+    file_id: u32,
+    path: &'static str,
+    stmt_offset: usize,
+    stmt_count: usize,
+    fn_offset: usize,
+    fn_count: usize,
+    branch_arm_offset: usize,
+    branch_arms: &'static [(u32, usize)],
+}
+
+const ATOMIC_ZERO: AtomicU32 = AtomicU32::new(0);
+
+const TOTAL_STMTS: usize = /* __NANOFUZZ_TOTAL_STMTS__ */;
+const TOTAL_FNS: usize = /* __NANOFUZZ_TOTAL_FNS__ */;
+const TOTAL_BRANCH_ARMS: usize = /* __NANOFUZZ_TOTAL_BRANCH_ARMS__ */;
+
+static STMT_HITS: [AtomicU32; TOTAL_STMTS] = [ATOMIC_ZERO; TOTAL_STMTS];
+static FN_HITS: [AtomicU32; TOTAL_FNS] = [ATOMIC_ZERO; TOTAL_FNS];
+static BRANCH_HITS: [AtomicU32; TOTAL_BRANCH_ARMS] = [ATOMIC_ZERO; TOTAL_BRANCH_ARMS];
+
+static COVERAGE_FILES: &[FileCoverageMeta] = &[
+    /* __NANOFUZZ_COVERAGE_FILES__ */
 ];
 
 #[no_mangle]
 pub extern "C" fn __nanofuzz_hit_stmt(file_id: u32, id: u32) {
-    nanofuzz_runtime::coverage::hit_stmt(file_id, id);
+    if let Some(file) = COVERAGE_FILES.get(file_id as usize) {
+        let idx = id as usize;
+        if idx < file.stmt_count {
+            STMT_HITS[file.stmt_offset + idx].fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn __nanofuzz_hit_fn(file_id: u32, id: u32) {
-    nanofuzz_runtime::coverage::hit_fn(file_id, id);
+    if let Some(file) = COVERAGE_FILES.get(file_id as usize) {
+        let idx = id as usize;
+        if idx < file.fn_count {
+            FN_HITS[file.fn_offset + idx].fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn __nanofuzz_hit_branch(file_id: u32, branch_id: u32, arm_id: u32) {
-    nanofuzz_runtime::coverage::hit_branch(file_id, branch_id, arm_id);
+    if let Some(file) = COVERAGE_FILES.get(file_id as usize) {
+        let mut arm_offset = file.branch_arm_offset;
+        for &(bid, arms_len) in file.branch_arms {
+            if bid == branch_id {
+                let aid = arm_id as usize;
+                if aid < arms_len {
+                    BRANCH_HITS[arm_offset + aid].fetch_add(1, Ordering::Relaxed);
+                }
+                return;
+            }
+            arm_offset += arms_len;
+        }
+    }
+}
+
+fn reset_coverage() {
+    for hit in STMT_HITS.iter() {
+        hit.store(0, Ordering::Relaxed);
+    }
+    for hit in FN_HITS.iter() {
+        hit.store(0, Ordering::Relaxed);
+    }
+    for hit in BRANCH_HITS.iter() {
+        hit.store(0, Ordering::Relaxed);
+    }
+}
+
+fn take_coverage() -> HashMap<String, nanofuzz_runtime::coverage::FileCoverage> {
+    let mut map = HashMap::new();
+    for file in COVERAGE_FILES {
+        let mut s = HashMap::new();
+        for i in 0..file.stmt_count {
+            let hits = STMT_HITS[file.stmt_offset + i].swap(0, Ordering::Relaxed);
+            if hits > 0 {
+                s.insert(i.to_string(), hits);
+            }
+        }
+
+        let mut f = HashMap::new();
+        for i in 0..file.fn_count {
+            let hits = FN_HITS[file.fn_offset + i].swap(0, Ordering::Relaxed);
+            if hits > 0 {
+                f.insert(i.to_string(), hits);
+            }
+        }
+
+        let mut b = HashMap::new();
+        let mut arm_offset = file.branch_arm_offset;
+        for &(branch_id, arm_count) in file.branch_arms {
+            let mut arm_hits = Vec::with_capacity(arm_count);
+            for arm in 0..arm_count {
+                arm_hits.push(BRANCH_HITS[arm_offset + arm].swap(0, Ordering::Relaxed));
+            }
+            arm_offset += arm_count;
+            b.insert(branch_id.to_string(), arm_hits);
+        }
+
+        map.insert(
+            file.path.to_string(),
+            nanofuzz_runtime::coverage::FileCoverage {
+                path: file.path.to_string(),
+                s,
+                f,
+                b,
+            },
+        );
+    }
+    map
+}
+
+enum InvocationResult<T> {
+    Ok(T),
+    Panic(Box<dyn std::any::Any + Send + 'static>),
+    Timeout,
+}
+
+fn invoke_with_timeout<F, T>(f: F, timeout_ms: u64) -> InvocationResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _worker = std::thread::spawn(move || {
+        let res = catch_unwind(AssertUnwindSafe(f));
+        let _ = tx.send(res);
+    });
+
+    if timeout_ms > 0 {
+        match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
+            Ok(Ok(val)) => InvocationResult::Ok(val),
+            Ok(Err(panic_box)) => InvocationResult::Panic(panic_box),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => InvocationResult::Timeout,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let err_box: Box<dyn std::any::Any + Send> =
+                    Box::new("Thread disconnected".to_string());
+                InvocationResult::Panic(err_box)
+            }
+        }
+    } else {
+        match rx.recv() {
+            Ok(Ok(val)) => InvocationResult::Ok(val),
+            Ok(Err(panic_box)) => InvocationResult::Panic(panic_box),
+            Err(_) => {
+                let err_box: Box<dyn std::any::Any + Send> =
+                    Box::new("Thread disconnected".to_string());
+                InvocationResult::Panic(err_box)
+            }
+        }
+    }
 }
 
 fn main() -> io::Result<()> {
@@ -148,6 +295,9 @@ fn main() -> io::Result<()> {
                         name: "PayloadDeserializationError".to_string(),
                         message: format!("Failed to deserialize runner payload: {}", e),
                         source: "put",
+                        is_panic: None,
+                        stack: None,
+                        cause: None,
                         validators: None,
                         coverage_data: None,
                     }],
@@ -166,145 +316,106 @@ fn main() -> io::Result<()> {
             }
         }
 
-        nanofuzz_runtime::coverage::reset();
-
         let start_run = std::time::Instant::now();
-        let timeout_ms = input.timeout;
-
-        let mut total_cov: HashMap<String, nanofuzz_runtime::coverage::FileCoverage> =
-            HashMap::new();
-        let mut results = Vec::new();
-
-        if input.repetitions > 1 {
-            for _ in 0..input.repetitions {
-                let thread_input = input.clone();
-                let (outcome, cov) = invoke_with_timeout(
-                    move || -> Result<serde_json::Value, String> {
-                        let input = thread_input;
-                        /* __NANOFUZZ_ARG_CONVERSIONS__ */
-                        let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
-                        Ok(json_val)
-                    },
-                    timeout_ms,
-                );
-                total_cov = merge_coverage(total_cov, cov);
-
-                match outcome {
-                    CallOutcome::Value(Ok(val)) => {
-                        results.push(RunnerResultItemPayload::Value {
-                            value: val,
-                            validators: None,
-                            coverage_data: None,
-                        });
-                    }
-                    CallOutcome::Value(Err(_deser_err)) => {
-                        results.clear();
-                        break;
-                    }
-                    CallOutcome::Timeout => {
-                        results.push(RunnerResultItemPayload::Timeout {
-                            validators: None,
-                            coverage_data: None,
-                        });
-                    }
-                    CallOutcome::Skip(msg) => {
-                        results.push(RunnerResultItemPayload::Skip {
-                            message: msg,
-                            coverage_data: None,
-                        });
-                    }
-                    CallOutcome::Error { name, message } => {
-                        results.push(RunnerResultItemPayload::Error {
-                            name,
-                            message,
-                            source: "put",
-                            validators: None,
-                            coverage_data: None,
-                        });
-                    }
-                }
-            }
-            if results.is_empty() {
-                continue;
-            }
-            if !results.is_empty() {
-                match &mut results[0] {
-                    RunnerResultItemPayload::Value { coverage_data, .. }
-                    | RunnerResultItemPayload::Error { coverage_data, .. }
-                    | RunnerResultItemPayload::Skip { coverage_data, .. }
-                    | RunnerResultItemPayload::Timeout { coverage_data, .. } => {
-                        *coverage_data = Some(total_cov);
-                    }
-                }
-            }
+        let reps = if input.repetitions < 1 {
+            1
         } else {
+            input.repetitions
+        };
+        let mut results = Vec::with_capacity(reps);
+
+        for _ in 0..reps {
+            reset_coverage();
             let thread_input = input.clone();
-            let (outcome, cov) = invoke_with_timeout(
-                move || -> Result<serde_json::Value, String> {
+            let put_res = invoke_with_timeout(
+                move || -> Result<Vec<serde_json::Value>, String> {
                     let input = thread_input;
+                    let mut values = Vec::with_capacity(1);
                     /* __NANOFUZZ_ARG_CONVERSIONS__ */
                     let json_val = { /* __NANOFUZZ_FN_CALL__ */ };
-                    Ok(json_val)
+                    values.push(json_val);
+                    Ok(values)
                 },
-                timeout_ms,
+                input.timeout,
             );
-            total_cov = merge_coverage(total_cov, cov);
 
-            match outcome {
-                CallOutcome::Value(Err(_deser_err)) => {
-                    continue;
-                }
-                CallOutcome::Skip(skip_msg) => {
-                    let run_time = start_run.elapsed().as_secs_f64() * 1000.0;
-                    let resp = RunnerResultPayload {
-                        results: vec![RunnerResultItemPayload::Skip {
-                            message: skip_msg,
-                            coverage_data: Some(total_cov),
-                        }],
-                        seq: input.seq,
-                        run_time,
-                    };
-                    let msg_bytes = rmp_serde::to_vec_named(&resp).unwrap_or_default();
-                    write_msg(&msg_bytes)?;
-                    continue;
-                }
-                CallOutcome::Value(Ok(val)) => {
-                    let values = vec![val.clone()];
+            match put_res {
+                InvocationResult::Ok(Ok(values)) => {
                     let is_exception = false;
                     let is_timeout = false;
+                    let panic_msg_str = String::new();
                     /* __NANOFUZZ_VALIDATORS__ */
+                    let final_cov = take_coverage();
+                    let val = values.into_iter().next().unwrap_or(serde_json::Value::Null);
                     results.push(RunnerResultItemPayload::Value {
                         value: val,
                         validators: validators_res,
-                        coverage_data: Some(total_cov),
+                        coverage_data: Some(final_cov),
                     });
                 }
-                CallOutcome::Timeout => {
-                    let values: Vec<serde_json::Value> = Vec::new();
+                InvocationResult::Ok(Err(deser_err)) => {
+                    let final_cov = take_coverage();
+                    results.push(RunnerResultItemPayload::Error {
+                        name: "DeserializationError".to_string(),
+                        message: deser_err,
+                        source: "put",
+                        is_panic: Some(false),
+                        stack: None,
+                        cause: None,
+                        validators: None,
+                        coverage_data: Some(final_cov),
+                    });
+                }
+                InvocationResult::Panic(panic_err) => {
+                    if let Some(assump) =
+                        panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
+                    {
+                        let final_cov = take_coverage();
+                        results.push(RunnerResultItemPayload::Skip {
+                            message: assump.message.clone(),
+                            coverage_data: Some(final_cov),
+                        });
+                    } else {
+                        let is_exception = true;
+                        let is_timeout = false;
+                        let values: Vec<serde_json::Value> = Vec::new();
+                        let panic_msg_str = panic_err
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| {
+                                panic_err
+                                    .downcast_ref::<&'static str>()
+                                    .map(|s| s.to_string())
+                            })
+                            .unwrap_or_else(|| "panic".to_string());
+                        /* __NANOFUZZ_VALIDATORS__ */
+                        let final_cov = take_coverage();
+                        results.push(RunnerResultItemPayload::Error {
+                            name: "Panic".to_string(),
+                            message: panic_msg_str,
+                            source: "put",
+                            is_panic: Some(true),
+                            stack: None,
+                            cause: None,
+                            validators: validators_res,
+                            coverage_data: Some(final_cov),
+                        });
+                    }
+                }
+                InvocationResult::Timeout => {
                     let is_exception = false;
                     let is_timeout = true;
+                    let panic_msg_str = String::new();
+                    let values: Vec<serde_json::Value> = Vec::new();
                     /* __NANOFUZZ_VALIDATORS__ */
+                    let final_cov = take_coverage();
                     results.push(RunnerResultItemPayload::Timeout {
                         validators: validators_res,
-                        coverage_data: Some(total_cov),
-                    });
-                }
-                CallOutcome::Error { name, message } => {
-                    let values: Vec<serde_json::Value> = Vec::new();
-                    let is_exception = true;
-                    let is_timeout = false;
-                    /* __NANOFUZZ_VALIDATORS__ */
-                    results.push(RunnerResultItemPayload::Error {
-                        name,
-                        message,
-                        source: "put",
-                        validators: validators_res,
-                        coverage_data: Some(total_cov),
+                        coverage_data: Some(final_cov),
                     });
                 }
             }
         }
-
         let run_time = start_run.elapsed().as_secs_f64() * 1000.0;
         let response = RunnerResultPayload {
             results,
@@ -320,6 +431,9 @@ fn main() -> io::Result<()> {
                         name: "SerializationError".to_string(),
                         message: format!("Serialization failure: {}", e),
                         source: "host",
+                        is_panic: None,
+                        stack: None,
+                        cause: None,
                         validators: None,
                         coverage_data: None,
                     }],
@@ -333,128 +447,4 @@ fn main() -> io::Result<()> {
     }
 
     Ok(())
-} // fn: main
-
-enum CallOutcome<T> {
-    Value(T),
-    Timeout,
-    Skip(String),
-    Error { name: String, message: String },
 }
-
-fn invoke_with_timeout<F, R>(
-    f: F,
-    timeout_ms: u64,
-) -> (
-    CallOutcome<R>,
-    HashMap<String, nanofuzz_runtime::coverage::FileCoverage>,
-)
-where
-    F: FnOnce() -> R + Send + 'static,
-    R: Send + 'static,
-{
-    if timeout_ms == 0 {
-        let r = catch_unwind(AssertUnwindSafe(f));
-        let cov = nanofuzz_runtime::coverage::take_multi_hits(MANIFEST);
-        let outcome = match r {
-            Ok(v) => CallOutcome::Value(v),
-            Err(panic_err) => {
-                if let Some(assump) =
-                    panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
-                {
-                    CallOutcome::Skip(assump.message.clone())
-                } else {
-                    let msg = panic_err
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| {
-                            panic_err
-                                .downcast_ref::<&'static str>()
-                                .map(|s| s.to_string())
-                        })
-                        .unwrap_or_else(|| "panic".to_string());
-                    CallOutcome::Error {
-                        name: "Panic".to_string(),
-                        message: msg,
-                    }
-                }
-            }
-        };
-        (outcome, cov)
-    } else {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let _ = std::thread::spawn(move || {
-            let r = catch_unwind(AssertUnwindSafe(f));
-            let cov = nanofuzz_runtime::coverage::take_multi_hits(MANIFEST);
-            let _ = tx.send((r, cov));
-        });
-        match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
-            Ok((Ok(v), cov)) => (CallOutcome::Value(v), cov),
-            Ok((Err(panic_err), cov)) => {
-                let outcome = if let Some(assump) =
-                    panic_err.downcast_ref::<nanofuzz_runtime::UnsatisfiedAssumption>()
-                {
-                    CallOutcome::Skip(assump.message.clone())
-                } else {
-                    let msg = panic_err
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| {
-                            panic_err
-                                .downcast_ref::<&'static str>()
-                                .map(|s| s.to_string())
-                        })
-                        .unwrap_or_else(|| "panic".to_string());
-                    CallOutcome::Error {
-                        name: "Panic".to_string(),
-                        message: msg,
-                    }
-                };
-                (outcome, cov)
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                (CallOutcome::Timeout, HashMap::new())
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => (
-                CallOutcome::Error {
-                    name: "Panic".to_string(),
-                    message: "Thread disconnected unexpectedly".to_string(),
-                },
-                HashMap::new(),
-            ),
-        }
-    }
-} // fn: invoke_with_timeout
-
-fn merge_coverage(
-    mut base: HashMap<String, nanofuzz_runtime::coverage::FileCoverage>,
-    incoming: HashMap<String, nanofuzz_runtime::coverage::FileCoverage>,
-) -> HashMap<String, nanofuzz_runtime::coverage::FileCoverage> {
-    for (path, file_cov) in incoming {
-        let entry =
-            base.entry(path.clone())
-                .or_insert_with(|| nanofuzz_runtime::coverage::FileCoverage {
-                    path,
-                    s: HashMap::new(),
-                    f: HashMap::new(),
-                    b: HashMap::new(),
-                });
-        for (sid, count) in file_cov.s {
-            *entry.s.entry(sid).or_insert(0) += count;
-        }
-        for (fnid, count) in file_cov.f {
-            *entry.f.entry(fnid).or_insert(0) += count;
-        }
-        for (bid, arms) in file_cov.b {
-            let base_arms = entry.b.entry(bid).or_insert_with(|| vec![0; arms.len()]);
-            for (i, count) in arms.iter().enumerate() {
-                if i < base_arms.len() {
-                    base_arms[i] += count;
-                } else {
-                    base_arms.push(*count);
-                }
-            }
-        }
-    }
-    base
-} // fn: merge_coverage

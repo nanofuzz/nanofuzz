@@ -1,12 +1,12 @@
-import { Arc, PythonFileCoverageData } from "../../runners/Types";
+import { CoverageHits, CoverageHitsMap } from "../../runners/Types";
 
 /**
  * Coverage fixtures for `CoverageMeasure.test.ts` and `CoverageMeasurePython.test.ts`.
  *
  * `CoverageMeasure` does not instrument Python itself: it reads
  * `runner.coverageInfo`, which the Python host fills in from coverage.py.
- * The static half (`executable`, `functions`, `branches`) is sent once when
- * the host starts; the dynamic half (`lines`, `arcs`) is replaced after every
+ * The static half (source maps) is sent once when the host starts; the
+ * dynamic half (`s`, `f`, `b`) is replaced after every
  * call. These fixtures are therefore what the *runner* would report, so the
  * tests can drive `measure()` without spawning Python.
  *
@@ -16,27 +16,13 @@ import { Arc, PythonFileCoverageData } from "../../runners/Types";
  * locations verbatim and those refer to lines of that source.
  *
  * Most fixtures below are verbatim host output for the source shown above
- * them, checked against `static_coverage` in `PythonRunnerHost.py`. A few
- * describe shapes the host cannot actually emit, and exist only to pin what
- * the translation does when handed one; each of those says so in its own
- * comment. Nothing here should be read as host output unless it is silent on
- * the point.
- *
- * Two ordering rules of the host's output are load bearing, because the
- * translation turns positions into istanbul's arm indices:
- *
- * - `static_branches` sorts a branch's `exits` by `dest` ascending, so a
- *   non-positive `dest` -- coverage.py's "left the enclosing scope" -- always
- *   sorts ahead of any real destination line.
- * - `coverage_arcs` returns the executed arcs sorted, so every `arcs` fixture
- *   below is in sorted order too.
- *
- * coverage.py measures by line, so hit counts are 0 or 1 rather than true
- * counts, and every synthesized location spans a whole line.
+ * them, checked against `static_coverage` in `PythonRunnerHost.py`. The
+ * canonical static maps describe source locations, and dynamic hit
+ * dictionaries report counters by slot. Every location spans a whole line.
  */
 
 /** The dynamic half of a coverage report: what one call reached */
-export type PythonRun = { lines: number[]; arcs: Arc[] };
+export type PythonRun = CoverageHits[string];
 
 /** The file every fixture reports coverage for */
 export const pyFileName = "/tmp/abs_value.py";
@@ -54,38 +40,50 @@ export const pyFileName = "/tmp/abs_value.py";
  * Line 1 is executable but only runs at import, so it stays uncovered for
  * every call below.
  */
-export const twoPathStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3, 4],
-  functions: [
-    {
+export const twoPathStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: {
+    0: wholeLine(1),
+    1: wholeLine(2),
+    2: wholeLine(3),
+    3: wholeLine(4),
+  },
+  fnMap: {
+    0: {
       name: "abs_value",
-      declLine: 1,
-      startLine: 2,
-      endLine: 4,
-      lines: [2, 3, 4],
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 4, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
     },
-  ],
-  branches: [
-    {
+  },
+  branchMap: {
+    0: {
+      type: "branch",
       line: 2,
-      exits: [
-        { dest: 3, line: 3 }, // `if` taken
-        { dest: 4, line: 4 }, // `if` not taken
-      ],
+      loc: wholeLine(2),
+      locations: [wholeLine(3), wholeLine(4)],
     },
-  ],
+  },
+  s: { 0: 0, 1: 0, 2: 0, 3: 0 },
+  f: { 0: 0 },
+  b: { 0: [0, 0] },
 };
 
 /** `abs_value(-3)`: takes the `if` and returns early */
 export const twoPathNegative: PythonRun = {
-  lines: [2, 3],
-  arcs: [[2, 3]],
+  s: { 1: 1, 2: 1 },
+  f: { 0: 1 },
+  b: { 0: [1, 0] },
 };
 
 /** `abs_value(7)`: skips the `if` and falls through */
 export const twoPathPositive: PythonRun = {
-  lines: [2, 4],
-  arcs: [[2, 4]],
+  s: { 1: 1, 3: 1 },
+  f: { 0: 1 },
+  b: { 0: [0, 1] },
 };
 
 /**
@@ -104,57 +102,65 @@ export const twoPathPositive: PythonRun = {
  * The three calls below cover 10 distinct items between them: one function,
  * five of the six statements, and two two-armed branches.
  */
-export const threePathStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3, 4, 5, 6],
-  functions: [
-    {
+export const threePathStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: {
+    0: wholeLine(1),
+    1: wholeLine(2),
+    2: wholeLine(3),
+    3: wholeLine(4),
+    4: wholeLine(5),
+    5: wholeLine(6),
+  },
+  fnMap: {
+    0: {
       name: "abs_value",
-      declLine: 1,
-      startLine: 2,
-      endLine: 6,
-      lines: [2, 3, 4, 5, 6],
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 6, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
     },
-  ],
-  branches: [
-    {
+  },
+  branchMap: {
+    0: {
+      type: "branch",
       line: 2,
-      exits: [
-        { dest: 3, line: 3 },
-        { dest: 4, line: 4 },
-      ],
+      loc: wholeLine(2),
+      locations: [wholeLine(3), wholeLine(4)],
     },
-    {
+    1: {
+      type: "branch",
       line: 4,
-      exits: [
-        { dest: 5, line: 5 },
-        { dest: 6, line: 6 },
-      ],
+      loc: wholeLine(4),
+      locations: [wholeLine(5), wholeLine(6)],
     },
-  ],
+  },
+  s: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+  f: { 0: 0 },
+  b: { 0: [0, 0], 1: [0, 0] },
 };
 
 /** `abs_value(-3)` */
 export const threePathNegative: PythonRun = {
-  lines: [2, 3],
-  arcs: [[2, 3]],
+  s: { 1: 1, 2: 1 },
+  f: { 0: 1 },
+  b: { 0: [1, 0], 1: [0, 0] },
 };
 
 /** `abs_value(0)` */
 export const threePathZero: PythonRun = {
-  lines: [2, 4, 5],
-  arcs: [
-    [2, 4],
-    [4, 5],
-  ],
+  s: { 1: 1, 3: 1, 4: 1 },
+  f: { 0: 1 },
+  b: { 0: [0, 1], 1: [1, 0] },
 };
 
 /** `abs_value(7)` */
 export const threePathPositive: PythonRun = {
-  lines: [2, 4, 6],
-  arcs: [
-    [2, 4],
-    [4, 6],
-  ],
+  s: { 1: 1, 3: 1, 5: 1 },
+  f: { 0: 1 },
+  b: { 0: [0, 1], 1: [0, 1] },
 };
 
 /**
@@ -166,16 +172,28 @@ export const threePathPositive: PythonRun = {
  * 3      return doubled
  * ```
  */
-export const linearStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3],
-  functions: [
-    { name: "abs_value", declLine: 1, startLine: 2, endLine: 3, lines: [2, 3] },
-  ],
-  branches: [],
+export const linearStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
+  fnMap: {
+    0: {
+      name: "abs_value",
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 3, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
+    },
+  },
+  branchMap: {},
+  s: { 0: 0, 1: 0, 2: 0 },
+  f: { 0: 0 },
+  b: {},
 };
 
 /** `abs_value(5)` */
-export const linearRun: PythonRun = { lines: [2, 3], arcs: [] };
+export const linearRun: PythonRun = { s: { 1: 1, 2: 1 }, f: { 0: 1 }, b: {} };
 
 /**
  * Three functions, one of which is never called:
@@ -194,20 +212,56 @@ export const linearRun: PythonRun = { lines: [2, 3], arcs: [] };
  * The conditional expression on line 5 is not a branch point for
  * coverage.py: it cannot leave the line, so there is only one arc out of it.
  */
-export const multiFunctionStatic: PythonFileCoverageData = {
-  executable: [1, 2, 4, 5, 7, 8],
-  functions: [
-    { name: "abs_value", declLine: 1, startLine: 2, endLine: 2, lines: [2] },
-    { name: "helper", declLine: 4, startLine: 5, endLine: 5, lines: [5] },
-    { name: "never_called", declLine: 7, startLine: 8, endLine: 8, lines: [8] },
-  ],
-  branches: [],
+export const multiFunctionStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: {
+    0: wholeLine(1),
+    1: wholeLine(2),
+    2: wholeLine(4),
+    3: wholeLine(5),
+    4: wholeLine(7),
+    5: wholeLine(8),
+  },
+  fnMap: {
+    0: {
+      name: "abs_value",
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 2, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
+    },
+    1: {
+      name: "helper",
+      decl: wholeLine(4),
+      loc: {
+        start: { line: 5, column: 0 },
+        end: { line: 5, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 4,
+    },
+    2: {
+      name: "never_called",
+      decl: wholeLine(7),
+      loc: {
+        start: { line: 8, column: 0 },
+        end: { line: 8, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 7,
+    },
+  },
+  branchMap: {},
+  s: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+  f: { 0: 0, 1: 0, 2: 0 },
+  b: {},
 };
 
 /** `abs_value(-4)`: enters `abs_value` and `helper`, never `never_called` */
 export const multiFunctionRun: PythonRun = {
-  lines: [2, 5],
-  arcs: [[2, 5]],
+  s: { 1: 1, 3: 1 },
+  f: { 0: 1, 1: 1 },
+  b: {},
 };
 
 /**
@@ -226,57 +280,58 @@ export const multiFunctionRun: PythonRun = {
  * `line` says where to show it, and only for this kind of exit do the two
  * differ. See `static_branches` in `PythonRunnerHost.py`.
  *
- * The leave-the-function exit is listed *first* because the host sorts a
- * branch's exits by `dest` ascending, and -1 sorts ahead of line 3. That
- * ordering is what makes this fixture worth having: the arm the translation
- * writes to index 0 is the one whose display line is the branching line, so
- * an implementation that matched exits by `line` instead of by `dest` would
- * flip both arms rather than fail to find them.
+ * The runner reports the branch exits in this order, and the canonical hit
+ * dictionary retains those arm indices.
  */
-export const earlyExitStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3],
-  functions: [
-    { name: "report", declLine: 1, startLine: 2, endLine: 3, lines: [2, 3] },
-  ],
-  branches: [
-    {
-      line: 2,
-      exits: [
-        { dest: -1, line: 2 }, // `if` not taken: leave `report`
-        { dest: 3, line: 3 }, // `if` taken: on to `print(n)`
-      ],
+export const earlyExitStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
+  fnMap: {
+    0: {
+      name: "report",
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 3, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
     },
-  ],
+  },
+  branchMap: {
+    0: {
+      type: "branch",
+      line: 2,
+      loc: wholeLine(2),
+      locations: [wholeLine(2), wholeLine(3)],
+    },
+  },
+  s: { 0: 0, 1: 0, 2: 0 },
+  f: { 0: 0 },
+  b: { 0: [0, 0] },
 };
 
 /** `report(-3)`: takes the `if`, then leaves the function from line 3 */
 export const earlyExitTaken: PythonRun = {
-  lines: [2, 3],
-  arcs: [
-    [2, 3],
-    [3, -1], // same destination as the first exit, from a different line
-  ],
+  s: { 1: 1, 2: 1 },
+  f: { 0: 1 },
+  b: { 0: [0, 1] },
 };
 
 /** `report(7)`: skips the `if`, leaving the function from the branch line */
 export const earlyExitSkipped: PythonRun = {
-  lines: [2],
-  arcs: [[2, -1]],
+  s: { 1: 1 },
+  f: { 0: 1 },
+  b: { 0: [1, 0] },
 };
 
 /**
- * `report(-3)` again, with everything else coverage.py reports for the call:
- * entering the function, and a transition that belongs to no branch at all.
- * `coverage_arcs` returns every line transition, not just branch arcs.
+ * `report(-3)` again. The dynamic report is identical because non-branch
+ * transitions do not appear in canonical hit dictionaries.
  */
 export const earlyExitNoisyArcs: PythonRun = {
-  lines: [2, 3],
-  arcs: [
-    [-1, 2], // entering `report`
-    [2, 3],
-    [3, -1], // leaving `report`
-    [7, 8], // a transition in some other function entirely
-  ],
+  s: { 1: 1, 2: 1 },
+  f: { 0: 1 },
+  b: { 0: [0, 1] },
 };
 
 /**
@@ -303,31 +358,53 @@ export const earlyExitNoisyArcs: PythonRun = {
  * than two arms is translated and summarized rather than crashing: nothing
  * downstream may divide by, or summarize, an empty set of arms.
  */
-export const degenerateBranchStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3],
-  functions: [
-    { name: "spin", declLine: 1, startLine: 2, endLine: 3, lines: [2, 3] },
-  ],
-  branches: [
-    { line: 2, exits: [{ dest: 3, line: 3 }] },
-    { line: 3, exits: [] },
-  ],
+export const degenerateBranchStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: { 0: wholeLine(1), 1: wholeLine(2), 2: wholeLine(3) },
+  fnMap: {
+    0: {
+      name: "spin",
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 3, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
+    },
+  },
+  branchMap: {
+    0: {
+      type: "branch",
+      line: 2,
+      loc: wholeLine(2),
+      locations: [wholeLine(3)],
+    },
+    1: { type: "branch", line: 3, loc: wholeLine(3), locations: [] },
+  },
+  s: { 0: 0, 1: 0, 2: 0 },
+  f: { 0: 0 },
+  b: { 0: [0], 1: [] },
 };
 
 /** `spin(5)` */
 export const degenerateBranchRun: PythonRun = {
-  lines: [2, 3],
-  arcs: [[2, 3]],
+  s: { 1: 1, 2: 1 },
+  f: { 0: 1 },
+  b: { 0: [1], 1: [] },
 };
 
 /**
  * A module with nothing in it. The host reports this shape when coverage.py's
  * JSON report has no entry for the file.
  */
-export const emptyStatic: PythonFileCoverageData = {
-  executable: [],
-  functions: [],
-  branches: [],
+export const emptyStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: {},
+  fnMap: {},
+  branchMap: {},
+  s: {},
+  f: {},
+  b: {},
 };
 
 /**
@@ -356,31 +433,67 @@ export const emptyStatic: PythonFileCoverageData = {
  * lines. Line 6 is genuinely executable, though: the `def` itself runs at
  * import, which is why it appears in `executable` and in `nestedImportOnly`.
  */
-export const nestedStatic: PythonFileCoverageData = {
-  executable: [1, 2, 3, 4, 6],
-  functions: [
-    { name: "outer", declLine: 1, startLine: 2, endLine: 4, lines: [2, 4] },
-    { name: "outer.inner", declLine: 2, startLine: 3, endLine: 3, lines: [3] },
-    { name: "documented", declLine: 6, startLine: 6, endLine: 6, lines: [] },
-  ],
-  branches: [],
+export const nestedStatic: CoverageHitsMap[string] = {
+  path: pyFileName,
+  statementMap: {
+    0: wholeLine(1),
+    1: wholeLine(2),
+    2: wholeLine(3),
+    3: wholeLine(4),
+    4: wholeLine(6),
+  },
+  fnMap: {
+    0: {
+      name: "outer",
+      decl: wholeLine(1),
+      loc: {
+        start: { line: 2, column: 0 },
+        end: { line: 4, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 1,
+    },
+    1: {
+      name: "outer.inner",
+      decl: wholeLine(2),
+      loc: {
+        start: { line: 3, column: 0 },
+        end: { line: 3, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 2,
+    },
+    2: {
+      name: "documented",
+      decl: wholeLine(6),
+      loc: {
+        start: { line: 6, column: 0 },
+        end: { line: 6, column: Number.MAX_SAFE_INTEGER },
+      },
+      line: 6,
+    },
+  },
+  branchMap: {},
+  s: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 },
+  f: { 0: 0, 1: 0, 2: 0 },
+  b: {},
 };
 
 /** `outer(5)`: defines `inner` without calling it */
 export const nestedOuterOnly: PythonRun = {
-  lines: [2, 4],
-  arcs: [
-    [-1, 2],
-    [2, 4],
-    [4, -1],
-  ],
+  s: { 1: 1, 3: 1 },
+  f: { 0: 1, 1: 0, 2: 0 },
+  b: {},
 };
 
 /** Importing the module: the `def` lines run, and nothing else */
 export const nestedImportOnly: PythonRun = {
-  lines: [1, 6],
-  arcs: [
-    [-1, 1],
-    [1, 6],
-  ],
+  s: { 0: 1, 4: 1 },
+  f: { 0: 0, 1: 0, 2: 0 },
+  b: {},
 };
+
+function wholeLine(line: number) {
+  return {
+    start: { line, column: 0 },
+    end: { line, column: Number.MAX_SAFE_INTEGER },
+  };
+} // fn: wholeLine

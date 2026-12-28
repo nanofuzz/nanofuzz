@@ -239,6 +239,52 @@ export class OxcamlCompiler {
       args = ["build", "@check"];
       cwd = this._projectPath;
     } else if (ocamlopt) {
+      // Standalone targets may need the runtime interface, so build it on demand if missing.
+      const runtimeIncludeDirs = findRuntimeIncludeDirs();
+      const hasRuntimeInterface = runtimeIncludeDirs.some((includeDir) =>
+        fs.existsSync(path.join(includeDir, "nanofuzz_runtime.cmi"))
+      );
+
+      if (!hasRuntimeInterface) {
+        const runtimeProjectDir = findRuntimePackageDir();
+        if (!runtimeProjectDir || !dune) {
+          throw new OxcamlCompilerError(
+            "Dune and the nanofuzz_runtime source package are required to compile this standalone OxCaml module.",
+            {
+              inputFile: this._moduleFile,
+              commandCli: "dune build",
+              output: [
+                "Could not find a compiled nanofuzz_runtime interface or build the bundled runtime package.",
+              ],
+            }
+          );
+        }
+
+        const runtimeBuildArgs = ["build"];
+        const runtimeBuildRes = ChildProcess.spawnSync(dune, runtimeBuildArgs, {
+          cwd: runtimeProjectDir,
+          env: spawnEnv,
+          encoding: "utf8",
+          windowsHide: true,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+
+        if (runtimeBuildRes.status !== 0) {
+          const runtimeBuildCli = `${dune} ${runtimeBuildArgs.join(" ")}`;
+          const errorDetails = parseOxcamlCompilerOutput(
+            runtimeBuildRes.stdout ?? "",
+            runtimeBuildRes.stderr ?? "",
+            this._moduleFile,
+            runtimeBuildCli,
+            path.join(runtimeProjectDir, "dune-project")
+          );
+          throw new OxcamlCompilerError(
+            errorDetails.output?.[0] ?? "Failed to build the OxCaml runtime",
+            errorDetails
+          );
+        }
+      }
+
       cmd = ocamlopt;
       args = ["-c", "-w", "-33-26-27-32-34-37-39"];
       const incDirs = findRuntimeIncludeDirs();
@@ -572,66 +618,29 @@ function parseOxcamlCompilerOutput(
  */
 function findRuntimeIncludeDirs(): string[] {
   const dirs: string[] = [];
-  const currModuleDir = path.dirname(path.resolve(module.filename));
-  const projectRoot = findInAncestor(currModuleDir, "package.json");
-  const candidates: string[] = [
-    path.join(__dirname, "nanofuzz_runtime_oxcaml", "src"),
-    path.resolve(currModuleDir, "nanofuzz_runtime_oxcaml", "src"),
-  ];
+  const runtimePackageDir = findRuntimePackageDir();
+  if (runtimePackageDir) {
+    const candidates = [
+      path.join(
+        runtimePackageDir,
+        "_build/install/default/lib/nanofuzz_runtime"
+      ),
+      path.join(
+        runtimePackageDir,
+        "_build/default/src/.nanofuzz_runtime.objs/byte"
+      ),
+      path.join(
+        runtimePackageDir,
+        "_build/default/src/.nanofuzz_runtime.objs/native"
+      ),
+      path.join(runtimePackageDir, "_build/default/src"),
+      path.join(runtimePackageDir, "src"),
+    ];
 
-  if (projectRoot) {
-    const rootDir = path.dirname(projectRoot);
-    candidates.push(
-      path.join(
-        rootDir,
-        "packages/runtime/oxcaml/_build/install/default/lib/nanofuzz_runtime"
-      ),
-      path.join(
-        rootDir,
-        "build/extension/nanofuzz_runtime_oxcaml/_build/install/default/lib/nanofuzz_runtime"
-      ),
-      path.join(
-        rootDir,
-        "packages/runtime/oxcaml/_build/default/src/.nanofuzz_runtime.objs/byte"
-      ),
-      path.join(
-        rootDir,
-        "packages/runtime/oxcaml/_build/default/src/.nanofuzz_runtime.objs/native"
-      ),
-      path.join(rootDir, "packages/runtime/oxcaml/_build/default/src"),
-      path.join(
-        rootDir,
-        "build/extension/nanofuzz_runtime_oxcaml/_build/default/src"
-      ),
-      path.join(rootDir, "packages/runtime/oxcaml/src"),
-      path.join(rootDir, "build/extension/nanofuzz_runtime_oxcaml/src")
-    );
-  }
-
-  candidates.push(
-    path.resolve(
-      "./packages/runtime/oxcaml/_build/install/default/lib/nanofuzz_runtime"
-    ),
-    path.resolve(
-      "./build/extension/nanofuzz_runtime_oxcaml/_build/install/default/lib/nanofuzz_runtime"
-    ),
-    path.resolve(
-      "./packages/runtime/oxcaml/_build/default/src/.nanofuzz_runtime.objs/byte"
-    ),
-    path.resolve(
-      "./packages/runtime/oxcaml/_build/default/src/.nanofuzz_runtime.objs/native"
-    ),
-    path.resolve("./packages/runtime/oxcaml/_build/default/src"),
-    path.resolve(
-      "./build/extension/nanofuzz_runtime_oxcaml/_build/default/src"
-    ),
-    path.resolve("./packages/runtime/oxcaml/src"),
-    path.resolve("./build/extension/nanofuzz_runtime_oxcaml/src")
-  );
-
-  for (const c of candidates) {
-    if (fs.existsSync(c)) {
-      dirs.push(c);
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        dirs.push(candidate);
+      }
     }
   }
 
@@ -682,6 +691,18 @@ function findRuntimeIncludeDirs(): string[] {
 
   return dirs;
 } // fn: findRuntimeIncludeDirs
+
+function findRuntimePackageDir(): string | undefined {
+  const currModuleDir = path.dirname(path.resolve(module.filename));
+  const projectRoot = findInAncestor(currModuleDir, "package.json");
+  const runtimePackageDir = projectRoot
+    ? path.join(path.dirname(projectRoot), "build", "runtime", "oxcaml")
+    : path.resolve("./build/runtime/oxcaml");
+
+  return fs.existsSync(path.join(runtimePackageDir, "dune-project"))
+    ? runtimePackageDir
+    : undefined;
+} // fn: findRuntimePackageDir
 
 export type OxcamlCompilerOptions = {
   tmpDir: string;

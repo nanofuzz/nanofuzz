@@ -507,11 +507,9 @@ export class PythonProgram extends AbstractProgram {
       if (!node) return false;
       const text = node.text;
       if (
-        [
-          "NewType",
-          "typing.NewType",
-          "typing_extensions.NewType",
-        ].includes(text)
+        ["NewType", "typing.NewType", "typing_extensions.NewType"].includes(
+          text
+        )
       ) {
         return true;
       }
@@ -1149,7 +1147,25 @@ export class PythonProgram extends AbstractProgram {
         break;
     }
 
-    // python has no ? to mark parameters as optional. Its optional type is in fact a union between the type and None, so we don't need to handle optional here. optional stays false
+    // Optional[T] is a nullable value; NotRequired[T] makes a TypedDict key optional.
+    const annotationNode =
+      typeNode.type === "type"
+        ? (Parser.getFirstNamedChildNoComments(typeNode) ?? typeNode)
+        : typeNode;
+    if (
+      annotationNode.type === "generic_type" ||
+      annotationNode.type === "subscript"
+    ) {
+      const { base, args } = this._getGenericParts(annotationNode);
+      if (
+        args.length === 1 &&
+        (base === "NotRequired" ||
+          this._imports.identifiers[base]?.imported === "NotRequired")
+      ) {
+        typeNode = args[0];
+        thisType.optional = true;
+      }
+    }
 
     // Get the node's type and dimensions
     const [type, dims, typeRefNode, literalValue, typeOptions] =

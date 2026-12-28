@@ -3,13 +3,9 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as ts from "typescript";
-import { FileCoverage } from "istanbul-lib-coverage";
-import {
-  CoverageMeasure,
-  isCoverageMapData,
-  isRecordOfFileCoverageData,
-} from "./CoverageMeasure";
+import { CoverageMeasure, isCoverageHitsMap } from "./CoverageMeasure";
 import { JavascriptRunner } from "../runners/javascript/JavascriptRunner";
+import { CoverageHitsMap } from "../runners/Types";
 import * as Config from "../../Config";
 import { VmGlobals } from "../Types";
 import { normalizePathForKey } from "../Util";
@@ -46,7 +42,22 @@ type TsProgram = {
 };
 
 describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
-  const jsFileName = "/tmp/absValue.js";
+  let jsDir: string;
+  let jsFileName: string;
+
+  beforeAll(() => {
+    jsDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanofuzz-js-cov-"));
+    jsFileName = path.join(jsDir, "absValue.js");
+  });
+
+  afterAll(() => {
+    fs.rmSync(jsDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
 
   const load = (
     binds = 1,
@@ -77,27 +88,52 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
     return measure.measure(inputAt(0), anyResult);
   }; // fn: runTest
 
-  const coverageOfCall = (src: string, n: number): FileCoverage => {
+  const coverageOfCall = (src: string, n: number): CoverageHitsMap[string] => {
     const { measure, absValue } = load(1, src);
     measure.onBeforeNextTestExecution();
     absValue(n);
-    return measure
-      .measure(inputAt(0), anyResult)
-      .coverageMeasure.current.fileCoverageFor(jsFileName);
+    return measure.measure(inputAt(0), anyResult).coverageMeasure.current[
+      jsFileName
+    ];
   }; // fn: coverageOfCall
 
   // ------------------------------------------------------------------
   // Instrumentation & Context Ingestion
   // ------------------------------------------------------------------
   describe("instrumentation and context binding", () => {
+    it("validates coverage hits and source mappings", () => {
+      const { context } = load();
+      const data = coverageOf(context);
+      const file = data[jsFileName];
+
+      expect(isCoverageHitsMap(data)).toBeTrue();
+      expect(isCoverageHitsMap({})).toBeTrue();
+      expect(isCoverageHitsMap(null)).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { s: {}, f: {}, b: {} } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, s: { 0: "1" } } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, statementMap: [] } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, fnMap: null } })
+      ).toBeFalse();
+      expect(
+        isCoverageHitsMap({ [jsFileName]: { ...file, branchMap: "bad" } })
+      ).toBeFalse();
+    });
+
     it("onAfterCompile preserves the program's behavior", () => {
       const measure = new TestCoverageMeasure();
-      const instrumented = measure.onAfterCompile(jsSrc, "/tmp/absValue.js");
+      const instrumented = measure.onAfterCompile(jsSrc, jsFileName);
 
       expect(instrumented).not.toEqual(jsSrc);
 
-      const plain = runInSandbox(jsSrc, "/tmp/absValue.js");
-      const covered = runInSandbox(instrumented, "/tmp/absValue.js");
+      const plain = runInSandbox(jsSrc, jsFileName);
+      const covered = runInSandbox(instrumented, jsFileName);
 
       for (const n of [-3, 0, 7]) {
         expect(covered.absValue(n)).toEqual(plain.absValue(n));
@@ -106,14 +142,14 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
 
     it("onAfterCompile emits counters keyed by the supplied filename", () => {
       const measure = new TestCoverageMeasure();
-      const targetJs = "/tmp/absValue.js";
+      const targetJs = jsFileName;
       const { context, absValue } = runInSandbox(
         measure.onAfterCompile(jsSrc, targetJs),
         targetJs
       );
 
       const data = coverageOf(context);
-      expect(isCoverageMapData(data)).toBeTrue();
+      expect(isCoverageHitsMap(data)).toBeTrue();
       expect(Object.keys(data)).toEqual([targetJs]);
       expect(data[targetJs].path).toEqual(targetJs);
 
@@ -136,7 +172,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
       ];
 
       sources.forEach((src, i) => {
-        const file = `/tmp/absValue${i}.js`;
+        const file = path.join(jsDir, `absValue${i}.js`);
         const measure = new TestCoverageMeasure();
         const { context } = runInSandbox(
           measure.onAfterCompile(src, file),
@@ -217,7 +253,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
       const measure = new TestCoverageMeasure();
       const meas = measure.measure(inputAt(0), anyResult);
 
-      expect(meas.coverageMeasure.current.files()).toEqual([]);
+      expect(Object.keys(meas.coverageMeasure.current)).toEqual([]);
       expect(coveredCounts(meas.coverageMeasure.current)).toEqual({
         functions: 0,
         statements: 0,
@@ -275,7 +311,7 @@ describe("fuzzer/measures/CoverageMeasure: TypeScript / JavaScript", () => {
 
       measure.onBeforeNextTestExecution();
 
-      expect(isCoverageMapData(coverageOf(context))).toBeTrue();
+      expect(isCoverageHitsMap(coverageOf(context))).toBeTrue();
       expect(() => measure.onAfterLoad(context)).not.toThrow();
     });
   });
@@ -585,16 +621,14 @@ export function compute(n: number): number {
           f.toLowerCase().includes("ext_math")
         );
         expect(extFile).toBeDefined();
-        const cov = runnerImports.coverageInfo;
-        expect(cov).toBeDefined();
-        expect(isRecordOfFileCoverageData(cov)).toBeTrue();
-        if (isRecordOfFileCoverageData(cov)) {
-          const extCov = cov[extFile!];
-          expect(extCov).toBeDefined();
-          expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
-          expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
-          expect(extCov.b["0"]).toEqual([1, 0]);
-        }
+        const extCov = Object.entries(
+          resImports.results[0].coverageData ?? {}
+        ).find(([file]) => normalizePathForKey(file) === extFile)?.[1];
+        expect(extCov).toBeDefined();
+        if (!extCov) return;
+        expect(Object.values(extCov.f).some((h: number) => h > 0)).toBeTrue();
+        expect(Object.values(extCov.s).some((h: number) => h > 0)).toBeTrue();
+        expect(extCov.b["0"]).toEqual([1, 0]);
 
         await runnerImports.onRunEnd();
       } finally {
@@ -646,7 +680,7 @@ function coverageOf(context: VmGlobals) {
     typeof globals === "object" && globals && "__coverage__" in globals
       ? globals.__coverage__
       : undefined;
-  if (!isCoverageMapData(coverage)) {
+  if (!isCoverageHitsMap(coverage)) {
     throw new Error("instrumented code published no coverage data");
   }
   return coverage;

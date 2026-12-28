@@ -35,6 +35,25 @@ let test_fuzz_test_result_serde_roundtrip _ =
        assert_equal ftr.exception_ ftr2.exception_;
        assert_equal ftr.timeout ftr2.timeout)
 
+let test_fuzz_test_result_with_exception_details _ =
+  let raw_json =
+    {|{"in":[-1],"out":null,"exception":true,"timeout":false,"exceptionDetails":{"name":"Failure","message":"neg","isPanic":false,"cause":{"name":"Underlying","message":"root"}}}|}
+  in
+  match Nanofuzz_runtime.fuzz_test_result_of_json_string raw_json with
+  | Error msg -> assert_failure ("Failed to parse JSON: " ^ msg)
+  | Ok ftr ->
+    assert_equal true ftr.exception_;
+    (match Nanofuzz_runtime.get_exception_details ftr with
+     | None -> assert_failure "Expected exception_details"
+     | Some d ->
+       assert_equal "Failure" d.name;
+       assert_equal "neg" d.message;
+       (match d.cause with
+        | None -> assert_failure "Expected cause"
+        | Some c ->
+          assert_equal "Underlying" c.name;
+          assert_equal "root" c.message))
+
 let test_validator_result _ =
   assert_equal "pass" (Nanofuzz_runtime.validator_result_to_string Pass);
   assert_equal "fail" (Nanofuzz_runtime.validator_result_to_string Fail);
@@ -129,6 +148,7 @@ let suite =
          "test_version" >:: test_version;
          "test_fuzz_test_result_accessors" >:: test_fuzz_test_result_accessors;
          "test_fuzz_test_result_serde_roundtrip" >:: test_fuzz_test_result_serde_roundtrip;
+         "test_fuzz_test_result_with_exception_details" >:: test_fuzz_test_result_with_exception_details;
          "test_validator_result" >:: test_validator_result;
          "test_assume" >:: test_assume;
          "test_assert" >:: test_assert;

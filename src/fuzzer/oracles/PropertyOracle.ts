@@ -1,8 +1,8 @@
-import { Judgment } from "./Types";
+import { Judgment, ValidatorJudgment } from "./Types";
 import { HarnessError, Result } from "../Types";
 import { isError } from "../Util";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { ValidatorResult } from "../runners/Types";
+import { normalizeValidatorsMap } from "../runners/Util";
 
 export class PropertyOracle {
   protected _propRunners: AbstractRunner[] = [];
@@ -20,55 +20,31 @@ export class PropertyOracle {
    * @returns Array of judgments and any harness errors encountered
    */
   public static mapJudgments(
-    validatorResults: Record<string, ValidatorResult> = {},
+    validatorResults: Record<string, unknown> = {},
     validators: { name: string }[],
     fnTimeout: number
-  ): { judgments: Judgment[]; harnessErrors: HarnessError[] } {
-    const judgments: Judgment[] = [];
+  ): { judgments: ValidatorJudgment[]; harnessErrors: HarnessError[] } {
+    const judgments: ValidatorJudgment[] = [];
     const harnessErrors: HarnessError[] = [];
+    const normalizedMap = normalizeValidatorsMap(validatorResults);
 
     validators.forEach((vRef, i) => {
       const fnName = vRef.name || `validator_${i}`;
-      const vOut = validatorResults[fnName];
+      const vOut = normalizedMap[fnName];
 
       if (!vOut) {
-        judgments.push("unknown");
+        judgments.push(["unknown"]);
         return;
       }
 
       switch (vOut.tag) {
-        case "value":
-          switch (vOut.value) {
-            case true:
-            case "pass":
-              judgments.push("pass");
-              break;
-            case false:
-            case "fail":
-              judgments.push("fail");
-              break;
-            case undefined:
-            case "unknown":
-              judgments.push("unknown");
-              break;
-            default: {
-              judgments.push("unknown");
-              harnessErrors.push({
-                kind: "exception",
-                stage: "validator",
-                fnName,
-                message:
-                  'Property validator did not return: "pass" | "fail" | "unknown"',
-                display: `(${fnName} PropertyValidatorReturnValueError) Property validator did not return: "pass" | "fail" | "unknown"`,
-                stack: "<no stack>",
-              });
-              break;
-            }
-          }
+        case "value": {
+          judgments.push(vOut.value);
           break;
+        }
 
         case "timeout":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "timeout",
             stage: "validator",
@@ -79,7 +55,7 @@ export class PropertyOracle {
           break;
 
         case "skip":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "exception",
             stage: "validator",
@@ -95,7 +71,7 @@ export class PropertyOracle {
           break;
 
         case "error":
-          judgments.push("unknown");
+          judgments.push(["unknown"]);
           harnessErrors.push({
             kind: "exception",
             stage: "validator",
@@ -125,7 +101,7 @@ export class PropertyOracle {
     timeout: number | undefined = 0,
     remainingSuiteTime: number = Infinity,
     cancelFn?: () => boolean
-  ): Promise<(Judgment | Error)[]> {
+  ): Promise<(ValidatorJudgment | Error)[]> {
     return (
       await Promise.allSettled(
         this._propRunners.map((r) =>
@@ -166,25 +142,23 @@ export class PropertyOracle {
             err.name = "UnsatisfiedAssumption";
             return err;
           }
-          case "value":
-            switch (primary.value) {
-              case true: // v0.3
-              case "pass": // v0.4
-                return "pass";
-              case false: // v0.3
-              case "fail": // v0.4
-                return "fail";
-              case undefined: // v0.3
-              case "unknown": // v0.4
-                return "unknown";
-              default: {
-                const err = new Error(
-                  `Property validator did not return: "pass" | "fail" | "unknown"`
-                );
-                err.name = "PropertyValidatorReturnValueError";
-                return err;
+          case "value": {
+            const { judgments, harnessErrors } = PropertyOracle.mapJudgments(
+              { [runner.name]: primary },
+              [{ name: runner.name }],
+              timeout ?? 0
+            );
+            if (harnessErrors.length > 0) {
+              const he = harnessErrors[0];
+              const err = new Error(he.message);
+              err.name = "PropertyValidatorError";
+              if ("stack" in he && he.stack) {
+                err.stack = he.stack;
               }
+              return err;
             }
+            return judgments[0];
+          }
         }
       } else {
         if (
@@ -214,9 +188,12 @@ export class PropertyOracle {
    * @param `judgments` array of individual property-based judgments
    * @returns summarized judgment
    */
-  public static summarize(judgments: Judgment[]): Judgment {
+  public static summarize(
+    judgments: (ValidatorJudgment | Judgment)[]
+  ): Judgment {
     let summary: Judgment = "unknown";
-    for (const j of judgments) {
+    for (const item of judgments) {
+      const j: Judgment = Array.isArray(item) ? item[0] : item;
       if (summary === "unknown" && j === "pass") {
         summary = "pass";
       } else if (j === "fail") {
@@ -226,3 +203,26 @@ export class PropertyOracle {
     return summary;
   } // fn: summarize
 }
+
+/**
+ * Error thrown when a property validator returns an invalid value.
+ */
+export class PropertyValidatorReturnValueError extends Error {
+  public readonly rawValue: unknown;
+  constructor(rawValue: unknown) {
+    let displayVal: string;
+    try {
+      displayVal =
+        typeof rawValue === "object"
+          ? JSON.stringify(rawValue)
+          : String(rawValue);
+    } catch {
+      displayVal = String(rawValue);
+    }
+    super(
+      `Property validator did not return: "pass" | "fail" | "unknown" (returned ${displayVal})`
+    );
+    this.name = "PropertyValidatorReturnValueError";
+    this.rawValue = rawValue;
+  }
+} // class: PropertyValidatorReturnValueError

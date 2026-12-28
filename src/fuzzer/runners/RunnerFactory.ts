@@ -9,6 +9,7 @@ import { OxcamlRunner } from "./oxcaml/OxcamlRunner";
 import { JavaRunner } from "./java/JavaRunner";
 import { GoRunner } from "./go/GoRunner";
 import { VirgilRunner } from "./virgil/VirgilRunner";
+import { RustCompiler } from "../compilers/rust/RustCompiler";
 
 /**
  * Returns an AbstractRunner appropriate to the input environment, module,
@@ -39,7 +40,13 @@ export function RunnerFactory(
     case "python":
       return new PythonRunner(module, fn, env, overrides);
     case "rust":
-      return new RustRunner(module, fn, env, overrides);
+      return new RustRunner(
+        module,
+        fn,
+        env,
+        overrides,
+        RustCompiler.getRuntimeCratePath()
+      );
     case "oxcaml":
       return new OxcamlRunner(module, fn, env, overrides);
     case "java":

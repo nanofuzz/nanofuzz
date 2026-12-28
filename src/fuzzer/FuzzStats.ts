@@ -657,7 +657,9 @@ export class FuzzStats {
       const prev = f.result;
       return (
         result.category === prev.category &&
-        result.exceptionMessage === prev.exceptionMessage &&
+        result.exceptionDisplay === prev.exceptionDisplay &&
+        result.exceptionDetails?.name === prev.exceptionDetails?.name &&
+        result.exceptionDetails?.message === prev.exceptionDetails?.message &&
         isSameJudgments(result, prev)
       );
     });
@@ -674,8 +676,8 @@ export class FuzzStats {
 
     const failingValidators: string[] = [];
     if (result.passedValidators) {
-      result.passedValidators.forEach((j, i) => {
-        if (j === "fail" && validators[i]) {
+      result.passedValidators.forEach((judgment, i) => {
+        if (judgment[0] === "fail" && validators[i]) {
           failingValidators.push(validators[i].name);
         }
       });

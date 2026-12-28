@@ -12,20 +12,10 @@ import pkg from "./package.json" with { type: "json" };
 const version = JSON.stringify(pkg.version);
 
 // Validate required build toolchains upfront
-const noToolchainCheck =
-  process.argv.includes("--no-toolchain-check") ||
-  process.env.NANOFUZZ_NO_TOOLCHAIN_CHECK === "1";
+const noToolchainCheck = process.argv.includes("--no-toolchain-check");
 
 const toolchainReport = validateBuildToolchains(noToolchainCheck);
-const {
-  cargoBin,
-  rustcBin,
-  duneBin,
-  mvnBin,
-  goBin,
-  virgilBin,
-  pythonInterpreter,
-} = toolchainReport;
+const { mvnBin, goBin, virgilBin, pythonInterpreter } = toolchainReport;
 
 // Clear the build folder
 fs.rmSync("./build", { recursive: true, force: true });
@@ -88,7 +78,7 @@ const pyRuntimeSrc = path.resolve(
   "./packages/runtime/python/src/nanofuzz_runtime"
 );
 if (fs.existsSync(pyRuntimeSrc)) {
-  const destPyRuntime = path.resolve("./build/extension/nanofuzz_runtime");
+  const destPyRuntime = path.resolve("./build/runtime/python/nanofuzz_runtime");
   fs.mkdirSync(destPyRuntime, { recursive: true });
   fs.cpSync(pyRuntimeSrc, destPyRuntime, { recursive: true });
   console.log("copied runtime (python)");
@@ -117,89 +107,19 @@ if (fs.existsSync(tsRuntimeDir)) {
 // Build and copy Rust runtime crate (nanofuzz-runtime)
 const rustRuntimeDir = path.resolve("./packages/runtime/rust");
 if (fs.existsSync(rustRuntimeDir)) {
-  const rustTargetDir = path.join(rustRuntimeDir, "target");
-  const rustTargetDeps = path.join(rustTargetDir, "debug", "deps");
-
-  ChildProcess.execFileSync(
-    cargoBin,
-    ["build", "--target-dir", rustTargetDir],
-    {
-      cwd: rustRuntimeDir,
-      env: {
-        ...process.env,
-        __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: "1",
-      },
-      stdio: "inherit",
-    }
-  );
-
-  const res = ChildProcess.spawnSync(rustcBin, ["--version"], {
-    encoding: "utf8",
-    stdio: "pipe",
-  });
-  if (res.status !== 0 || !res.stdout) {
-    throw new Error(
-      `Failed to determine rustc version from ${rustcBin}: ${res.stderr || "unknown error"}`
-    );
-  }
-  fs.mkdirSync(rustTargetDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(rustTargetDir, ".nanofuzz_rustc_stamp"),
-    res.stdout.trim(),
-    "utf8"
-  );
-
-  const destRustRuntime = path.resolve("./build/extension/nanofuzz-runtime");
-  fs.mkdirSync(destRustRuntime, { recursive: true });
-  fs.cpSync(rustRuntimeDir, destRustRuntime, {
+  const canonicalRustRuntime = path.resolve("./build/runtime/rust");
+  fs.mkdirSync(canonicalRustRuntime, { recursive: true });
+  fs.cpSync(rustRuntimeDir, canonicalRustRuntime, {
     recursive: true,
     filter: (src) => !src.includes(`${path.sep}target`),
   });
-
-  if (fs.existsSync(rustTargetDeps)) {
-    const destDeps = path.join(destRustRuntime, "target", "debug", "deps");
-    fs.mkdirSync(destDeps, { recursive: true });
-    for (const f of fs.readdirSync(rustTargetDeps)) {
-      if (
-        f.endsWith(".rlib") ||
-        f.endsWith(".rmeta") ||
-        f.endsWith(".d") ||
-        f.endsWith(".so") ||
-        f.endsWith(".dylib") ||
-        f.endsWith(".dll")
-      ) {
-        fs.copyFileSync(path.join(rustTargetDeps, f), path.join(destDeps, f));
-      }
-    }
-    const stampFile = path.join(rustTargetDir, ".nanofuzz_rustc_stamp");
-    if (fs.existsSync(stampFile)) {
-      fs.copyFileSync(
-        stampFile,
-        path.join(destRustRuntime, "target", ".nanofuzz_rustc_stamp")
-      );
-    }
-  }
   console.log("copied runtime (rust)");
 }
 
-// Build and copy OCaml runtime library (nanofuzz_runtime)
+// Copy OCaml runtime library sources (nanofuzz_runtime)
 const oxRuntimeDir = path.resolve("./packages/runtime/oxcaml");
 if (fs.existsSync(oxRuntimeDir)) {
-  const duneDir = path.dirname(duneBin);
-  const pathEnvKey =
-    Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "PATH";
-  ChildProcess.execFileSync(duneBin, ["build"], {
-    cwd: oxRuntimeDir,
-    env: {
-      ...process.env,
-      [pathEnvKey]: `${duneDir}${path.delimiter}${process.env[pathEnvKey] || ""}`,
-    },
-    stdio: "inherit",
-  });
-
-  const destOxRuntime = path.resolve(
-    "./build/extension/nanofuzz_runtime_oxcaml"
-  );
+  const destOxRuntime = path.resolve("./build/runtime/oxcaml");
   fs.mkdirSync(destOxRuntime, { recursive: true });
   fs.cpSync(oxRuntimeDir, destOxRuntime, {
     recursive: true,
@@ -277,9 +197,7 @@ if (fs.existsSync(javaRuntimeDir)) {
     );
   }
 
-  const destJavaRuntime = path.resolve(
-    "./build/extension/nanofuzz-runtime-java"
-  );
+  const destJavaRuntime = path.resolve("./build/runtime/java");
   fs.mkdirSync(destJavaRuntime, { recursive: true });
   fs.cpSync(javaRuntimeDir, destJavaRuntime, {
     recursive: true,
@@ -295,7 +213,7 @@ if (fs.existsSync(javaRuntimeDir)) {
 // Copy Go runtime package
 const goRuntimeDir = path.resolve("./packages/runtime/go");
 if (fs.existsSync(goRuntimeDir)) {
-  const destGoRuntime = path.resolve("./build/extension/nanofuzz-runtime-go");
+  const destGoRuntime = path.resolve("./build/runtime/go");
   fs.mkdirSync(destGoRuntime, { recursive: true });
   fs.cpSync(goRuntimeDir, destGoRuntime, {
     recursive: true,
@@ -306,7 +224,7 @@ if (fs.existsSync(goRuntimeDir)) {
 // Copy Virgil runtime package (nanofuzz_runtime)
 const virgilRuntimeDir = path.resolve("./packages/runtime/virgil");
 if (fs.existsSync(virgilRuntimeDir)) {
-  const destVirgilRuntime = path.resolve("./build/extension/nanofuzz_runtime");
+  const destVirgilRuntime = path.resolve("./build/runtime/virgil");
   fs.mkdirSync(destVirgilRuntime, { recursive: true });
   fs.cpSync(virgilRuntimeDir, destVirgilRuntime, { recursive: true });
   console.log("copied runtime (virgil)");

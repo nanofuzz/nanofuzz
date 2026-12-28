@@ -69,7 +69,7 @@ describe("FailedTestsCard", () => {
         id: 1,
         result: makeDummyTestResult({
           input: [makeInput('{"a": [null, NaN]}', "s", 0)],
-          passedValidators: ["fail"],
+          passedValidators: [["fail"]],
         }),
         failingValidators: ["valid_json"],
         count: 1,
@@ -81,7 +81,10 @@ describe("FailedTestsCard", () => {
           input: [makeInput("def foo():\n    return 1/0", "code", 0)],
           category: "exception",
           exception: true,
-          exceptionMessage: "ZeroDivisionError: division by zero",
+          exceptionDetails: {
+            name: "ZeroDivisionError",
+            message: "division by zero",
+          },
         }),
         count: 3,
         lastSeenTime: 1000,
@@ -160,7 +163,10 @@ describe("FailedTestsCard", () => {
           input: [makeInput("x".repeat(4096), "s", 0)],
           category: "exception",
           exception: true,
-          exceptionMessage: "RecursionError: maximum recursion depth exceeded",
+          exceptionDetails: {
+            name: "RecursionError",
+            message: "maximum recursion depth exceeded",
+          },
           shrinkStep: 14,
         }),
         count: 1,

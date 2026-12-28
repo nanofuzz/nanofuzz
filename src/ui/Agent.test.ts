@@ -109,9 +109,8 @@ describe("Agent", () => {
     expect(asyncFn!.signature).toContain("async function testAsyncGreeting");
 
     expect(voidFn.validatorTemplate).toBeDefined();
-    expect(voidFn.validatorTemplate).toContain(
-      'import { FuzzTestResult } from "@nanofuzz/runtime";'
-    );
+    expect(voidFn.validatorTemplate).toContain("FuzzTestResult");
+    expect(voidFn.validatorTemplate).toContain("@nanofuzz/runtime");
     expect(voidFn.validatorTemplate).toContain(
       'export function testStandardVoidReturnUndefinedValidator(r: FuzzTestResult): "pass" | "fail" | "unknown"'
     );
@@ -364,6 +363,29 @@ describe("Agent", () => {
     expect(res.summaryText).toContain("NaNofuzz Input Shrinking");
   });
 
+  it("shrinkInputs: shrinks failing input on validator assertion failure", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAssertionFailureTarget",
+      inputs: [{ x: 9999999 }],
+      maxSteps: 50,
+      fnTimeout: 500,
+    });
+
+    expect(res).toBeDefined();
+    expect(res.functionName).toBe("testAssertionFailureTarget");
+    expect(res.totalInputs).toBe(1);
+    expect(res.shrunkInputs.length).toBe(1);
+    const item = res.shrunkInputs[0];
+    expect(item.outcome).toBe("validator_fail");
+    expect(item.shrinkSteps).toBeGreaterThan(0);
+    expect(item.status).toBe("shrunk");
+    expect(isKeyedObject(item.shrunkenInput)).toBe(true);
+    if (isKeyedObject(item.shrunkenInput)) {
+      expect(Number(item.shrunkenInput["x"])).toBeLessThan(9999999);
+    }
+  });
+
   it("reproducer: jest output", () => {
     const dummyFailure: FuzzTestResult = {
       pinned: true,
@@ -382,7 +404,7 @@ describe("Agent", () => {
       ],
       output: [],
       exception: true,
-      exceptionMessage: "Boom",
+      exceptionDetails: { name: "Error", message: "Boom" },
       timeout: false,
       passedImplicit: "fail",
       passedHuman: "unknown",
@@ -438,7 +460,7 @@ describe("Agent", () => {
         input: [{ name: "x", offset: 0, value: 2, origin: { type: "user" } }],
         output: [],
         exception: true,
-        exceptionMessage: "Error 2",
+        exceptionDetails: { name: "Error", message: "Error 2" },
         timeout: false,
         passedImplicit: "fail",
         passedHuman: "unknown",
@@ -1045,7 +1067,7 @@ def py_double(x: int) -> int:
       ],
       output: [],
       exception: true,
-      exceptionMessage: "kaboom",
+      exceptionDetails: { name: "Error", message: "kaboom" },
       timeout: false,
       passedImplicit: "fail",
       passedHuman: "unknown",
@@ -1204,9 +1226,8 @@ def py_double(x: int) -> int:
     expect(valSkel.skeleton).toContain(
       "testStandardVoidReturnUndefinedValidator1"
     );
-    expect(valSkel.fullTemplate).toContain(
-      'import { FuzzTestResult } from "@nanofuzz/runtime";'
-    );
+    expect(valSkel.fullTemplate).toContain("FuzzTestResult");
+    expect(valSkel.fullTemplate).toContain("@nanofuzz/runtime");
 
     const transSkel = synthesizeTransformer(fnDef, "typescript", [
       "testStandardVoidReturnUndefinedTransformer",

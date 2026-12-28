@@ -1,8 +1,45 @@
-from typing import Any, Literal, List, Optional, TypedDict
+from typing import Any, Literal, List, NotRequired, Optional, TypedDict, Union
 
 
-FuzzTestResult = TypedDict('FuzzTestResult', {
-                           'in': List[Any], 'out': Any, 'exception': bool, 'timeout': bool})
+class ExceptionCause(TypedDict):
+    name: str
+    message: str
+    stack: NotRequired[Optional[str]]
+    is_panic: NotRequired[Optional[Literal[True]]]
+
+
+class ExceptionDetails(TypedDict):
+    name: str
+    message: str
+    stack: NotRequired[Optional[str]]
+    is_panic: NotRequired[Optional[Literal[True]]]
+    cause: NotRequired[Optional[ExceptionCause]]
+
+
+_FuzzTestResultSuccess = TypedDict(
+    '_FuzzTestResultSuccess',
+    {
+        'in': List[Any],
+        'out': Any,
+        'exception': Literal[False],
+        'timeout': bool,
+    },
+)
+
+
+_FuzzTestResultException = TypedDict(
+    '_FuzzTestResultException',
+    {
+        'in': List[Any],
+        'out': Any,
+        'exception': Literal[True],
+        'timeout': bool,
+        'exception_details': ExceptionDetails,
+    },
+)
+
+
+FuzzTestResult = Union[_FuzzTestResultSuccess, _FuzzTestResultException]
 
 
 class UnsatisfiedAssumption(Exception):
@@ -31,4 +68,11 @@ def put(*targets: Any) -> Any:
     return decorator
 
 
-__all__ = ["FuzzTestResult", "UnsatisfiedAssumption", "assume", "put"]
+__all__ = [
+    "ExceptionCause",
+    "ExceptionDetails",
+    "FuzzTestResult",
+    "UnsatisfiedAssumption",
+    "assume",
+    "put",
+]

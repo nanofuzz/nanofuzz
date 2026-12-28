@@ -143,19 +143,19 @@ export function renderFailedTestsCardLines(
     // Format error line (└─ ...)
     let reason: string;
     if (res.category === "exception") {
-      reason = res.exceptionMessage || "Unhandled exception";
+      reason =
+        res.exceptionDisplay ||
+        (res.exceptionDetails
+          ? `${res.exceptionDetails.name}: ${res.exceptionDetails.message}`
+          : "Unhandled exception");
     } else if (res.category === "timeout") {
       reason = "Execution timed out";
     } else if (res.category === "badValue") {
       if (failure.failingValidators && failure.failingValidators.length > 0) {
         const valNames = failure.failingValidators.join(", ");
-        const extraMsg =
-          res.exceptionMessage && res.exceptionMessage.trim().length > 0
-            ? ` (${res.exceptionMessage.trim()})`
-            : "";
         const label =
           failure.failingValidators.length === 1 ? "property" : "properties";
-        reason = `Failed by ${label}: ${valNames}${extraMsg}`;
+        reason = `Failed by ${label}: ${valNames}`;
       } else if (res.passedHuman === "fail") {
         if (
           res.expectedOutput &&

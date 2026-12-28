@@ -841,10 +841,7 @@ export function findRuntimeJar(userProjectPath?: string): string | undefined {
 
   if (projectRoot) {
     const rootDir = path.dirname(projectRoot);
-    searchDirs.push(
-      path.join(rootDir, "packages", "runtime", "java", "target"),
-      path.join(rootDir, "build", "extension", "nanofuzz-runtime-java")
-    );
+    searchDirs.push(path.join(rootDir, "build", "runtime", "java"));
   }
 
   for (const dir of searchDirs) {

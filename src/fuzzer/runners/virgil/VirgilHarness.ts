@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import * as ChildProcess from "node:child_process";
-import { FileCoverageData } from "istanbul-lib-coverage";
+import { CoverageHitsMap } from "../Types";
 import {
   VirgilCompiler,
   parseVirgilCompilerOutput,
@@ -42,7 +42,7 @@ const _instrumentCache = new Map<
   string,
   {
     instrumentedSrc: string;
-    staticCov: FileCoverageData;
+    staticCov: CoverageHitsMap[string];
     branchArms: Array<[number, number]>;
   }
 >();
@@ -64,8 +64,8 @@ export function buildVirgilHarness(
 ): {
   binaryPath: string;
   harnessDir: string;
-  staticCov: FileCoverageData;
-  staticCovMap: Record<string, FileCoverageData>;
+  staticCov: CoverageHitsMap[string];
+  staticCovMap: CoverageHitsMap;
   compileError?: VirgilCompilerError;
 } {
   const normTarget = fs.existsSync(targetFile)
@@ -96,7 +96,7 @@ export function buildVirgilHarness(
   const targetSrc = fs.readFileSync(normTarget, "utf8");
   const targetCov = instrumentVirgilSource(targetSrc, normTarget, 0);
 
-  const staticCovMap: Record<string, FileCoverageData> = {
+  const staticCovMap: CoverageHitsMap = {
     [normTarget.replace(/\\/g, "/")]: targetCov.staticCov,
   };
 
@@ -189,16 +189,12 @@ export function buildVirgilHarness(
     })
     .join(";");
 
-  const templateHash = crypto
-    .createHash("md5")
-    .update(getHarnessTemplate())
-    .digest("hex")
-    .slice(0, 8);
+  const templateSrc = getHarnessTemplate();
 
   const cacheKey = crypto
     .createHash("sha256")
     .update(
-      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateHash}:${targetSrc}:${fileDigests}`
+      `${normTarget}:${fnName}:${allTrackedFiles.sort().join(",")}:${scopeConfig.target}:${templateSrc}:${targetSrc}:${fileDigests}`
     )
     .digest("hex");
 
@@ -211,7 +207,7 @@ export function buildVirgilHarness(
   const runtimeV3Src = resolveVirgilRuntime();
   if (!runtimeV3Src) {
     throw new Error(
-      `Cannot find nanofuzz_runtime.v3: expected under build/extension/nanofuzz_runtime`
+      `Cannot find nanofuzz_runtime.v3: expected at build/runtime/virgil/nanofuzz_runtime.v3`
     );
   }
   const runtimeDest = path.join(harnessDir, "nanofuzz_runtime.v3");
@@ -350,7 +346,7 @@ export function instrumentVirgilSource(
   fileId: number = 0
 ): {
   instrumentedSrc: string;
-  staticCov: FileCoverageData;
+  staticCov: CoverageHitsMap[string];
   branchArms: Array<[number, number]>;
 } {
   const cacheKey = crypto
@@ -372,12 +368,12 @@ export function instrumentVirgilSource(
     throw new Error(`Failed to parse Virgil source: ${targetFile}`);
   }
 
-  const statementMap: FileCoverageData["statementMap"] = {};
-  const fnMap: FileCoverageData["fnMap"] = {};
-  const branchMap: FileCoverageData["branchMap"] = {};
-  const s: FileCoverageData["s"] = {};
-  const f: FileCoverageData["f"] = {};
-  const b: FileCoverageData["b"] = {};
+  const statementMap: CoverageHitsMap[string]["statementMap"] = {};
+  const fnMap: CoverageHitsMap[string]["fnMap"] = {};
+  const branchMap: CoverageHitsMap[string]["branchMap"] = {};
+  const s: CoverageHitsMap[string]["s"] = {};
+  const f: CoverageHitsMap[string]["f"] = {};
+  const b: CoverageHitsMap[string]["b"] = {};
   const branchArms: Array<[number, number]> = [];
 
   const insertions: Array<{ pos: number; text: string; priority?: number }> =
@@ -387,7 +383,7 @@ export function instrumentVirgilSource(
   let fIdx = 0;
   let bIdx = 0;
 
-  // 1. Function Coverage
+  // Function Coverage
   const fnQuery = Parser.query(
     "virgil",
     `
@@ -440,7 +436,7 @@ export function instrumentVirgilSource(
     });
   }
 
-  // 2. Statement Coverage
+  // Statement Coverage
   const stmtQuery = Parser.query(
     "virgil",
     `
@@ -476,7 +472,7 @@ export function instrumentVirgilSource(
     });
   }
 
-  // 3. Branch Coverage (if / else)
+  // Branch Coverage (if / else)
   const ifQuery = Parser.query(
     "virgil",
     `
@@ -622,7 +618,7 @@ export function instrumentVirgilSource(
       instrumentedSrc.slice(ins.pos);
   }
 
-  const staticCov: FileCoverageData = {
+  const staticCov: CoverageHitsMap[string] = {
     path: targetFile,
     statementMap,
     fnMap,
@@ -1011,7 +1007,7 @@ function generateVirgilHarnessHost(
   fnName: string,
   _branchArms: Array<[number, number]>,
   env?: FuzzEnv,
-  staticCovMap?: Record<string, FileCoverageData>,
+  staticCovMap?: CoverageHitsMap,
   allTrackedFiles?: string[],
   targetFile?: string
 ): string {
@@ -1094,7 +1090,7 @@ function generateVirgilHarnessHost(
         `                vItemKeys_${vi}[0] = "tag";\n` +
         `                vItemVals_${vi}[0] = MsgpckString.new("value");\n` +
         `                vItemKeys_${vi}[1] = "value";\n` +
-        `                vItemVals_${vi}[1] = MsgpckBool.new(NanofuzzTargetShim.invoke_val_${vi}(ftr));\n` +
+        `                vItemVals_${vi}[1] = MsgpckString.new(if (NanofuzzTargetShim.invoke_val_${vi}(ftr), "pass", "fail"));\n` +
         `                vKeys[${vi}] = "${v.name}";\n` +
         `                vVals[${vi}] = MsgpckMap.new(vItemKeys_${vi}, vItemVals_${vi});`
       );
@@ -1210,6 +1206,24 @@ function generateVirgilHarnessHost(
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     }
   }
+
+  fnCallCode = fnCallCode
+    .replace(
+      /(var itemKeys = Array<string>\.new\()(\d+)(\);)/g,
+      (_match, prefix, length, suffix) =>
+        `${prefix}${Number(length) + 1}${suffix}`
+    )
+    .replace(
+      /(var itemVals = Array<Msgpck>\.new\()(\d+)(\);)/g,
+      (_match, prefix, length, suffix) =>
+        `${prefix}${Number(length) + 1}${suffix}`
+    )
+    .replaceAll(
+      "resultsList[r] = MsgpckMap.new(itemKeys, itemVals);",
+      'itemKeys[itemKeys.length - 1] = "coverageData";\n' +
+        "                itemVals[itemVals.length - 1] = buildCoverageData();\n" +
+        "                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);"
+    );
 
   let buildCovCode = "        return MsgpckNil.new();";
   if (staticCovMap && allTrackedFiles && allTrackedFiles.length > 0) {

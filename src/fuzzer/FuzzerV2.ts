@@ -47,6 +47,7 @@ import { CoverageMeasure } from "./measures/CoverageMeasure";
 import { CompilerStaleness } from "./compilers/Types";
 import { FuzzExecutor } from "./FuzzExecutor";
 import { FuzzStats } from "./FuzzStats";
+import { CoverageHits } from "./runners/Types";
 
 /**
  * FuzzerV2 (Tester) is the modernized, simplified orchestrator for the fuzzer.
@@ -80,7 +81,10 @@ export class FuzzerV2 {
   protected _leaderboardProvenance: Map<number, string> = new Map();
 
   // Cooperative Shrink State
-  protected _interruptedQueue: TransformedInputAndSource[] = [];
+  protected _interruptedQueue: {
+    candidate: TransformedInputAndSource;
+    coverageData?: CoverageHits;
+  }[] = [];
   protected _fuzzerFocus: FuzzerFocus = deepFreeze({ mode: "gen" });
   protected _failingResultToShrink?: FuzzTestResult;
   protected _shrinkStartTime = 0;
@@ -470,10 +474,13 @@ export class FuzzerV2 {
 
         // Fetch candidate input
         let candidate: TransformedInputAndSource;
+        let generationCoverageData: CoverageHits | undefined;
         let genTime = 0;
 
         if (this._interruptedQueue.length > 0) {
-          candidate = this._interruptedQueue.shift()!;
+          const interrupted = this._interruptedQueue.shift()!;
+          candidate = interrupted.candidate;
+          generationCoverageData = interrupted.coverageData;
           this._stats.decrementInterrupted();
         } else {
           // Handle async generator wait (e.g. LLM inputs)
@@ -530,7 +537,10 @@ export class FuzzerV2 {
           }
 
           try {
-            candidate = await this._compositeInputGenerator.nextTransformed();
+            const generated =
+              await this._compositeInputGenerator.nextTransformedWithCoverage();
+            candidate = generated.input;
+            generationCoverageData = generated.coverageData;
           } catch (e: unknown) {
             if (e instanceof GeneratorExhaustedError) {
               continue;
@@ -587,12 +597,16 @@ export class FuzzerV2 {
             return () => !stillInjecting && cancelFn();
           },
           initMeasTime,
-          provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined
+          provenance ? { NANOFUZZ_PROVENANCE: provenance } : undefined,
+          generationCoverageData
         );
 
         if (!execution) {
           this._stats.recordInterrupted(candidate);
-          this._interruptedQueue.push(candidate);
+          this._interruptedQueue.push({
+            candidate,
+            coverageData: generationCoverageData,
+          });
           continue; // Interrupted
         }
 
@@ -783,8 +797,10 @@ export class FuzzerV2 {
       const sameJudgments = isSameJudgments(result, targetFailure);
       const sameCategory = result.category === targetFailure.category;
       const sameException =
-        !targetFailure.exceptionMessage ||
-        result.exceptionMessage === targetFailure.exceptionMessage;
+        result.exception === targetFailure.exception &&
+        (!result.exception ||
+          result.exceptionDetails?.message ===
+            targetFailure.exceptionDetails?.message);
 
       if (sameJudgments && sameCategory && sameException) {
         this._fuzzerFocus = deepFreeze({

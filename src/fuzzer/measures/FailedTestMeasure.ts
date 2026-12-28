@@ -52,7 +52,7 @@ export class FailedTestMeasure extends AbstractMeasure {
     const judgments = [
       result.passedImplicit,
       result.passedHuman,
-      ...result.passedValidators,
+      ...result.passedValidators.map(([j]) => j),
     ];
 
     // Init bugs data
@@ -68,7 +68,6 @@ export class FailedTestMeasure extends AbstractMeasure {
           this._covMeasure && this._covMeasure.hasCoverage(input.tick)
             ? JSON.stringify(
                 this._covMeasure.getCoverage(input.tick).coverageMeasure.current
-                  .data
               )
             : "";
       }

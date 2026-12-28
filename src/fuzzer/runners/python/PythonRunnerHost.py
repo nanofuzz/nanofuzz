@@ -17,7 +17,7 @@ for _p in sys.path[1:]:
 
 sys.path = ([_script_dir] if _script_dir else []) + _stdlib_paths
 
-from typing import Any, Literal, List, Tuple, Union, TypedDict, NotRequired, Optional, cast, Mapping
+from typing import Any, Literal, List, Tuple, Union, TypedDict, NotRequired, Optional, cast
 import signal
 
 # Ignore SIGINT in child runner host; lifecycle is managed exclusively by parent process
@@ -104,6 +104,7 @@ if os.path.exists(_VENDOR_DIR):
 try:
     import msgpack
     import coverage
+    from coverage.bytecode import BranchArcResolver, bytes_to_lines
 except ModuleNotFoundError as e:
     print(f"ERROR {e}")
     exit(3)
@@ -177,68 +178,49 @@ class RunnerInput(TypedDict):
     collect: NotRequired[CollectOptions]
 
 
-class RunnerValueResult(TypedDict):
-    tag: Literal["value"]
-    values: List[Any]
+class CoverageHitsMap(TypedDict):
+    path: str
+    statementMap: dict[str, dict[str, Any]]
+    fnMap: dict[str, dict[str, Any]]
+    branchMap: dict[str, dict[str, Any]]
+    s: dict[str, int]
+    f: dict[str, int]
+    b: dict[str, list[int]]
+
+
+class CoverageHits(TypedDict):
+    s: dict[str, int]
+    f: dict[str, int]
+    b: dict[str, list[int]]
+
+
+class RunnerResultItem(TypedDict, total=False):
+    tag: Literal["value", "error", "skip", "timeout"]
+    value: Any
+    name: str
+    message: str
+    stack: str
+    source: Literal["put", "host"]
+    coverageData: dict[str, CoverageHits]
+    validators: dict[str, Any]
+
+
+class RunnerResult(TypedDict):
+    results: List[RunnerResultItem]
     seq: int
     runTime: float
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
 
 
-class RunnerErrorResult(TypedDict):
+class RunnerErrorResult(TypedDict, total=False):
     tag: Literal["error"]
     name: str
     message: str
-    stack: NotRequired[str]
+    stack: str
     source: Literal["put", "host"]
     seq: int
-    runTime: NotRequired[float]
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-class RunnerSkipResult(TypedDict):
-    tag: Literal["skip"]
-    message: str
-    seq: int
-    runTime: NotRequired[float]
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-class RunnerTimeoutResult(TypedDict):
-    tag: Literal["timeout"]
-    seq: int
-    runTime: NotRequired[float]
-    # lines executed by this call
-    coverageData: NotRequired[dict[str, List[int]]]
-    # arcs taken by this call
-    coverageArcs: NotRequired[dict[str, List[List[int]]]]
-    # in-host validator results
-    validators: NotRequired[dict[str, Any]]
-
-
-class RunnerResultPayload(TypedDict):
-    results: List[dict[str, Any]]
-    seq: int
     runTime: float
-
-
-RunnerResult = Union[RunnerValueResult,
-                     RunnerErrorResult, RunnerSkipResult, RunnerTimeoutResult, RunnerResultPayload]
+    coverageData: dict[str, CoverageHitsMap]
+    validators: dict[str, Any]
 
 
 pid = os.getpid()
@@ -251,7 +233,7 @@ real_stdout = (
 _tracer_running = False
 
 
-class PutTimeoutException(BaseException):
+class PutTimeoutException(Exception):
     """Raised in the main thread when a test execution times out."""
     pass
 
@@ -294,13 +276,11 @@ def run_coroutine_with_timeout(coro: Any, timeout_ms: int) -> Any:
             pass
 
 
-def _raise_async_exception(target_thread_id: int, exception_cls: Optional[type]) -> None:
-    """Injects an exception asynchronously into a CPython thread, or clears it if exception_cls is None."""
-    exc_obj = ctypes.py_object(
-        exception_cls) if exception_cls is not None else None
+def _raise_async_exception(target_thread_id: int, exception_cls: type) -> None:
+    """Injects an exception asynchronously into a CPython thread."""
     ret = ctypes.pythonapi.PyThreadState_SetAsyncExc(
         ctypes.c_ulong(target_thread_id),
-        exc_obj
+        ctypes.py_object(exception_cls)
     )
     if ret > 1:
         # Revert if more than one thread was affected
@@ -321,36 +301,20 @@ def call_with_timeout(fn: Any, args: List[Any], timeout_ms: int) -> Any:
         return res
 
     main_thread_id = threading.get_ident()
-    timer_lock = threading.Lock()
-    timer_fired = False
-
-    def _timeout_handler():
-        nonlocal timer_fired
-        with timer_lock:
-            timer_fired = True
-            _raise_async_exception(main_thread_id, PutTimeoutException)
-
     timer = threading.Timer(
         timeout_ms / 1000.0,
-        _timeout_handler
+        _raise_async_exception,
+        args=(main_thread_id, PutTimeoutException)
     )
     timer.start()
     try:
         res = fn(*args)
         if inspect.iscoroutine(res):
-            with timer_lock:
-                timer.cancel()
-            return run_coroutine_with_timeout(res, timeout_ms)
-        with timer_lock:
-            if timer_fired:
-                raise PutTimeoutException("Execution timed out")
             timer.cancel()
+            return run_coroutine_with_timeout(res, timeout_ms)
         return res
     finally:
-        with timer_lock:
-            timer.cancel()
-            if timer_fired:
-                _raise_async_exception(main_thread_id, None)
+        timer.cancel()
 
 
 def is_module_of_package(filename: str, modulename: str) -> bool:
@@ -425,6 +389,9 @@ def loadPythonFn(filename: str, modulename: str, fn: str) -> Tuple[Union[RunnerE
 
 
 def unwrap_jsonn(val: Any) -> Any:
+    """Unwraps JSONN-encoded objects (e.g. BigInt, Uint8Array, Map, Set, undefined)
+    from their wire format into native Python objects.
+    """
     PlaceHolderValueKey = "____JSONN____61581952310____VALUE____"
     PlaceHolderBigIntKey = "____JSONN____61581952310____BIGINT____"
     PlaceHolderUint8ArrayKey = "____JSONN____61581952310____UINT8ARRAY____"
@@ -464,6 +431,7 @@ _input_buf = bytearray()
 
 
 def get_inputs() -> RunnerInput:
+    """Reads a length-prefixed msgpack message from stdin and decodes it as RunnerInput."""
     global _input_buf
     logging.debug(f"[{pid}] Waiting for input")
     while True:
@@ -681,6 +649,89 @@ def static_coverage_all(cov: coverage.Coverage, filenames: List[str]) -> dict[st
     return res
 
 
+# =====================================================================
+# Coverage Schemas & sys.monitoring (PEP 669) Dynamic Tracer
+# =====================================================================
+
+class FileCoverageSchema:
+    """Compiles static coverage metadata for a single file into Istanbul-compatible
+    statement, function, and branch templates. Provides bidirectional mappings
+    between source line/arc locations and 0-based template indices for O(1) hit recording.
+    """
+
+    def __init__(self, filename: str, info: dict):
+        self.filename = filename
+        self.norm_filename = get_norm_path(filename)
+
+        executable = info.get("executable", [])
+        self.statement_map = {}
+        self.line_to_sidx = {}
+        self.s_template = {}
+        for i, line in enumerate(sorted(executable)):
+            sidx = str(i)
+            self.statement_map[sidx] = {
+                "start": {"line": line, "column": 0},
+                "end": {"line": line, "column": 999},
+            }
+            self.line_to_sidx[line] = sidx
+            self.s_template[sidx] = 0
+
+        functions = info.get("functions", [])
+        self.fn_map = {}
+        self.fn_name_to_idx = {}
+        self.fn_template = {}
+        for i, fn in enumerate(functions):
+            fn_idx = str(i)
+            self.fn_map[fn_idx] = {
+                "name": fn["name"],
+                "decl": {"start": {"line": fn["declLine"], "column": 0}, "end": {"line": fn["declLine"], "column": 999}},
+                "loc": {"start": {"line": fn["startLine"], "column": 0}, "end": {"line": fn["endLine"], "column": 999}},
+                "line": fn["declLine"],
+            }
+            self.fn_name_to_idx[fn["name"]] = fn_idx
+            self.fn_template[fn_idx] = 0
+
+        branches = info.get("branches", [])
+        self.branch_map = {}
+        self.b_template = {}
+        self.arc_to_bidx = {}
+        for i, branch in enumerate(branches):
+            b_idx = str(i)
+            src_line = branch["line"]
+            exits = branch.get("exits", [])
+            self.branch_map[b_idx] = {
+                "loc": {"start": {"line": src_line, "column": 0}, "end": {"line": src_line, "column": 999}},
+                "type": "branch",
+                "locations": [
+                    {"start": {"line": exit["line"], "column": 0}, "end": {
+                        "line": exit["line"], "column": 999}}
+                    for exit in exits
+                ],
+                "line": src_line,
+            }
+            self.b_template[b_idx] = [0] * len(exits)
+            for arm_idx, exit in enumerate(exits):
+                self.arc_to_bidx[(src_line, exit["dest"])] = (b_idx, arm_idx)
+
+
+def build_coverage_file_map(schemas: dict[str, FileCoverageSchema]) -> dict[str, CoverageHitsMap]:
+    """Constructs a clean baseline Istanbul CoverageMapData dictionary for all monitored
+    files, containing empty/zeroed statement, function, and branch hit maps.
+    """
+    cov_map: dict[str, CoverageHitsMap] = {}
+    for filename, s in schemas.items():
+        cov_map[filename] = {
+            "path": filename,
+            "statementMap": s.statement_map,
+            "fnMap": s.fn_map,
+            "branchMap": s.branch_map,
+            "s": dict(s.s_template),
+            "f": dict(s.fn_template),
+            "b": {k: list(v) for k, v in s.b_template.items()},
+        }
+    return cov_map
+
+
 VALID_COVERAGE_SCOPES = ("project", "project directimports")
 
 
@@ -785,7 +836,174 @@ def program_files(
     return sorted(files)
 
 
+_file_to_idx: dict[str, int] = {}
+
+
+def init_file_to_idx(pgm_files: List[str]) -> None:
+    """Initializes the cached file-path-to-index mapping dictionary (_file_to_idx)
+    using both raw paths and normalized realpaths for fast O(1) index lookups.
+    """
+    global _file_to_idx
+    _file_to_idx = {f: i for i, f in enumerate(pgm_files)}
+    for i, f in enumerate(pgm_files):
+        try:
+            _file_to_idx[get_norm_path(f)] = i
+        except Exception:
+            pass
+
+
+_file_schemas: dict[str, FileCoverageSchema] = {}
+_file_lookup: dict[str, str] = {}
+_code_resolvers: dict[int, Any] = {}
+_mon_s_hits: dict[str, dict[str, int]] = {}
+_mon_f_hits: dict[str, dict[str, int]] = {}
+_mon_b_hits: dict[str, dict[str, list[int]]] = {}
+_monitoring_active = False
+
+TOOL_ID = sys.monitoring.COVERAGE_ID
+
+
+def _sysmon_on_line(code: Any, line: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for LINE events.
+    Records statement hits for monitored files; returns sys.monitoring.DISABLE for unmonitored code.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        sidx = s.line_to_sidx.get(line)
+        if sidx is not None:
+            _mon_s_hits[norm][sidx] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def _sysmon_on_start(code: Any, offset: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for PY_START events.
+    Records function entry hits for monitored files; returns sys.monitoring.DISABLE for unmonitored code.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        fn_idx = s.fn_name_to_idx.get(code.co_name)
+        if fn_idx is not None:
+            _mon_f_hits[norm][fn_idx] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def _sysmon_on_branch(code: Any, b_off: int, d_off: int) -> Optional[Any]:
+    """PEP 669 sys.monitoring callback for BRANCH events.
+    Resolves bytecode branch offsets to source line arcs via BranchArcResolver and records branch arm hits.
+    """
+    fn = code.co_filename
+    norm = _file_lookup.get(fn)
+    if norm is None:
+        try:
+            rn = get_norm_path(fn)
+            if rn in _file_schemas:
+                norm = rn
+                _file_lookup[fn] = norm
+        except Exception:
+            pass
+    if norm is not None:
+        s = _file_schemas[norm]
+        cid = id(code)
+        r = _code_resolvers.get(cid)
+        if r is None:
+            r = BranchArcResolver(code, bytes_to_lines(code), {})
+            _code_resolvers[cid] = r
+        arc = r.resolve(b_off, d_off)
+        if arc:
+            target = s.arc_to_bidx.get(arc)
+            if target is not None:
+                _mon_b_hits[norm][target[0]][target[1]] += 1
+    else:
+        return sys.monitoring.DISABLE
+
+
+def init_sys_monitoring(schemas: dict[str, FileCoverageSchema]) -> None:
+    """Initializes and registers PEP 669 sys.monitoring callbacks for LINE, PY_START,
+    and BRANCH events using sys.monitoring.COVERAGE_ID.
+    """
+    global _file_schemas, _file_lookup, _code_resolvers
+    _file_schemas = schemas
+    _file_lookup = {}
+    for f in schemas:
+        _file_lookup[f] = f
+        try:
+            _file_lookup[get_norm_path(f)] = f
+        except Exception:
+            pass
+    _code_resolvers = {}
+    sys.monitoring.use_tool_id(TOOL_ID, "nanofuzz")
+    sys.monitoring.set_events(
+        TOOL_ID,
+        sys.monitoring.events.PY_START
+        | sys.monitoring.events.LINE
+        | sys.monitoring.events.BRANCH,
+    )
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.LINE, _sysmon_on_line)
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.PY_START, _sysmon_on_start)
+    sys.monitoring.register_callback(
+        TOOL_ID, sys.monitoring.events.BRANCH, _sysmon_on_branch)
+
+
+def reset_sys_monitoring_hits() -> None:
+    """Resets active statement, function, and branch hit maps to baseline zeroes
+    prior to executing an isolated test repetition.
+    """
+    global _mon_s_hits, _mon_f_hits, _mon_b_hits
+    _mon_s_hits = {f: dict(s.s_template) for f, s in _file_schemas.items()}
+    _mon_f_hits = {f: dict(s.fn_template) for f, s in _file_schemas.items()}
+    _mon_b_hits = {
+        f: {k: list(v) for k, v in s.b_template.items()}
+        for f, s in _file_schemas.items()
+    }
+
+
+def take_sys_monitoring_coverage() -> dict[str, CoverageHits]:
+    """Extracts an independent, non-aliased snapshot of execution coverage hits
+    capturing exact statement, function, and branch frequencies for the completed repetition
+    without redundant static AST maps.
+    """
+    snapshot: dict[str, CoverageHits] = {}
+    for f, s in _file_schemas.items():
+        snapshot[f] = {
+            "s": dict(_mon_s_hits.get(f, s.s_template)),
+            "f": dict(_mon_f_hits.get(f, s.fn_template)),
+            "b": {k: list(v) for k, v in _mon_b_hits.get(f, s.b_template).items()},
+        }
+    return snapshot
+
+
+# =====================================================================
+# Argument Transformation & Output Sanitization
+# =====================================================================
+
 def transform_arg(val: Any, hint: Any, arg_index: int = 0) -> Any:
+    """Transforms wire-format input arguments into native Python types expected by the target PUT
+    (e.g., PRNG functions, UUIDs, byte arrays, decimals).
+    """
     if isinstance(val, dict) and val.get("__nanofuzz_type") == "prng":
         raw_seed = val.get("seed")
         if raw_seed is not None and (not isinstance(raw_seed, str) or len(raw_seed) > 0):
@@ -900,6 +1118,7 @@ def transform_arg(val: Any, hint: Any, arg_index: int = 0) -> Any:
 
 
 def sanitize_output(obj: Any) -> Any:
+    """Sanitizes PUT output values for msgpack serialization, converting complex or circular types."""
     if isinstance(obj, (bytes, bytearray)):
         return list(obj)
     if isinstance(obj, (set, frozenset, tuple, list)):
@@ -920,6 +1139,7 @@ def sanitize_output(obj: Any) -> Any:
 
 
 def default_serializer(obj: Any) -> Any:
+    """Custom serializer for msgpack handling bytes, sets, and UUIDs."""
     if isinstance(obj, (bytes, bytearray)):
         return list(obj)
     if isinstance(obj, (set, frozenset)):
@@ -930,21 +1150,9 @@ def default_serializer(obj: Any) -> Any:
         f"Object of type {type(obj).__name__} is not serializable")
 
 
-_file_to_idx: dict[str, int] = {}
-
-
-def init_file_to_idx(pgm_files: List[str]) -> None:
-    """Initializes the cached file-path-to-index mapping dictionary (_file_to_idx)
-    using both raw paths and normalized realpaths for fast O(1) index lookups.
-    """
-    global _file_to_idx
-    _file_to_idx = {f: i for i, f in enumerate(pgm_files)}
-    for i, f in enumerate(pgm_files):
-        try:
-            _file_to_idx[get_norm_path(f)] = i
-        except Exception:
-            pass
-
+# =====================================================================
+# PUT Execution & Runner Loop
+# =====================================================================
 
 def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: coverage.Coverage, covInfo: dict[str, dict[str, List]], pgm_files: List[str]) -> RunnerResult:
     global _tracer_running
@@ -974,16 +1182,6 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
     if extra_env and isinstance(extra_env, dict):
         os.environ.update(extra_env)
 
-    if coverage_enabled:
-        cov.get_data().erase()
-        if not _tracer_running:
-            cov.start()
-            _tracer_running = True
-    else:
-        if _tracer_running:
-            cov.stop()
-            _tracer_running = False
-
     error = None
     error_name = "PythonPutError"
     skip = None
@@ -1001,220 +1199,177 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         error_name = "ArgumentError"
 
     start_host_exec = time.perf_counter()
+    run_time = 0.0
     repetitions = int(input.get("repetitions", 1))
-    results = []
+    results: List[RunnerResultItem] = []
+    req_validators = input.get("validators", [])
 
-    if repetitions > 1:
-        for _ in range(repetitions):
-            r_error = None
-            r_error_name = "PythonPutError"
-            r_skip = None
-            r_timeout = False
-            r_val = None
+    for _ in range(repetitions):
+        if coverage_enabled:
+            reset_sys_monitoring_hits()
 
-            if error is not None:
-                r_error = error
-                r_error_name = error_name
-            else:
+        r_error = None
+        r_error_name = "PythonPutError"
+        r_skip = None
+        r_timeout = False
+        r_val = None
+
+        if error is not None:
+            r_error = error
+            r_error_name = error_name
+        else:
+            try:
+                with redirect_stdout(io.StringIO()) as f:
+                    with isolate_put_environment():
+                        target_callable = fn.hypothesis.inner_test if (
+                            hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test')) else fn
+                        single_val = call_with_timeout(
+                            target_callable, args, timeout_ms)
+                        r_val = sanitize_output(
+                            single_val) if single_val is not None else None
+            except PutTimeoutException:
+                r_timeout = True
+            except Exception as e:
+                if e.__class__.__name__ == "UnsatisfiedAssumption":
+                    r_skip = e
+                else:
+                    r_error = e
+                    r_error_name = e.__class__.__name__
+
+        validator_results = {}
+        if r_skip is None and req_validators:
+            fuzz_result_dict = {
+                "in": list(input["args"]),
+                "out": r_val if not r_timeout and r_error is None else None,
+                "exception": r_error is not None,
+                "timeout": r_timeout,
+            }
+            if r_error is not None:
+                cause_obj = None
+                raw_cause = getattr(r_error, "__cause__", None) or getattr(
+                    r_error, "__context__", None)
+                if raw_cause is not None:
+                    cause_obj = {
+                        "name": raw_cause.__class__.__name__,
+                        "message": str(raw_cause),
+                        "stack": "".join(traceback.format_exception(raw_cause)),
+                    }
+                fuzz_result_dict["exception_details"] = {
+                    "name": r_error.__class__.__name__,
+                    "message": str(r_error),
+                    "stack": "".join(traceback.format_exception(r_error)),
+                    "cause": cause_obj,
+                }
+
+            mod_name = getattr(fn, "__module__", None)
+            mod = sys.modules.get(mod_name) if mod_name else None
+
+            for v_name in req_validators:
+                v_fn = getattr(mod, v_name, None) if mod is not None else None
+                if v_fn is None:
+                    fallback_mod_name = mod_name or os.path.splitext(
+                        os.path.basename(filename))[0]
+                    [load_err, loaded_fn] = loadPythonFn(
+                        filename, fallback_mod_name, v_name)
+                    if load_err is not None:
+                        validator_results[v_name] = {
+                            "tag": "error",
+                            "name": "ValidatorNotFoundError",
+                            "message": f"Could not load validator function '{v_name}' in {filename}",
+                        }
+                        continue
+                    v_fn = loaded_fn
+
+                v_error = None
+                v_skip = None
+                v_timeout = False
+                v_value = None
+
                 try:
                     with redirect_stdout(io.StringIO()) as f:
                         with isolate_put_environment():
-                            single_val = call_with_timeout(
-                                fn, args, timeout_ms)
-                            r_val = sanitize_output(
-                                single_val) if single_val is not None else None
+                            target_v_callable = v_fn.hypothesis.inner_test if (hasattr(
+                                v_fn, 'hypothesis') and hasattr(v_fn.hypothesis, 'inner_test')) else v_fn
+                            v_value = call_with_timeout(
+                                target_v_callable, [fuzz_result_dict], timeout_ms)
                 except PutTimeoutException:
-                    r_timeout = True
+                    v_timeout = True
                 except Exception as e:
                     if e.__class__.__name__ == "UnsatisfiedAssumption":
-                        r_skip = e
+                        v_skip = e
                     else:
-                        r_error = e
-                        r_error_name = "PythonPutError"
+                        v_error = e
 
-            if r_timeout:
-                results.append({"tag": "timeout", "validators": {}})
-            elif r_skip is not None:
-                results.append(
-                    {"tag": "skip", "message": str(r_skip), "validators": {}})
-            elif r_error is not None:
-                results.append({
-                    "tag": "error",
-                    "name": r_error_name,
-                    "message": str(r_error),
-                    "source": "put",
-                    "stack": "".join(traceback.format_exception(r_error)),
-                    "validators": {},
-                })
-            else:
-                results.append(
-                    {"tag": "value", "value": r_val, "validators": {}})
-    else:
-        if error is None:
-            try:
-                with redirect_stdout(io.StringIO()) as f:
-                    with isolate_put_environment():
-                        if hasattr(fn, 'hypothesis') and hasattr(fn.hypothesis, 'inner_test'):
-                            single_val = call_with_timeout(
-                                fn.hypothesis.inner_test, args, timeout_ms)
-                            value = sanitize_output(single_val)
-                        else:
-                            single_val = call_with_timeout(
-                                fn, args, timeout_ms)
-                            value = sanitize_output(single_val)
-            except PutTimeoutException:
-                is_timeout = True
-            except Exception as e:
-                if e.__class__.__name__ == "UnsatisfiedAssumption":
-                    skip = e
-                else:
-                    error = e
-                    error_name = "PythonPutError"
-
-    validator_results = {}
-    req_validators = input.get("validators")
-    if skip is None and req_validators and repetitions == 1:
-        fuzz_result_dict = {
-            "in": list(input["args"]),
-            "out": value if not is_timeout and error is None else "timeout or exception",
-            "exception": error is not None,
-            "timeout": is_timeout,
-        }
-
-        mod_name = getattr(fn, "__module__", None)
-        mod = sys.modules.get(mod_name) if mod_name else None
-
-        for v_name in req_validators:
-            v_fn = getattr(mod, v_name, None) if mod is not None else None
-            if v_fn is None:
-                fallback_mod_name = mod_name or os.path.splitext(
-                    os.path.basename(filename))[0]
-                [load_err, loaded_fn] = loadPythonFn(
-                    filename, fallback_mod_name, v_name)
-                if load_err is not None:
+                if v_timeout:
+                    validator_results[v_name] = {"tag": "timeout"}
+                elif v_skip is not None:
                     validator_results[v_name] = {
-                        "tag": "error",
-                        "name": "ValidatorNotFoundError",
-                        "message": f"Could not load validator function '{v_name}' in {filename}",
-                    }
-                    continue
-                v_fn = loaded_fn
-
-            v_error = None
-            v_skip = None
-            v_timeout = False
-            v_value = None
-
-            try:
-                with redirect_stdout(io.StringIO()) as f:
-                    with isolate_put_environment():
-                        if hasattr(v_fn, 'hypothesis') and hasattr(v_fn.hypothesis, 'inner_test'):
-                            v_value = call_with_timeout(
-                                v_fn.hypothesis.inner_test, [fuzz_result_dict], timeout_ms)
-                        else:
-                            v_value = call_with_timeout(
-                                v_fn, [fuzz_result_dict], timeout_ms)
-            except PutTimeoutException:
-                v_timeout = True
-            except Exception as e:
-                if e.__class__.__name__ == "UnsatisfiedAssumption":
-                    v_skip = e
+                        "tag": "skip", "message": str(v_skip)}
+                elif v_error is not None:
+                    if v_error.__class__.__name__ == "AssertionError":
+                        msg = str(v_error) if str(
+                            v_error) else "assertion failed"
+                        validator_results[v_name] = {
+                            "tag": "value",
+                            "value": ["fail", msg],
+                        }
+                    else:
+                        validator_results[v_name] = {
+                            "tag": "error",
+                            "name": v_error.__class__.__name__,
+                            "message": str(v_error),
+                            "stack": "".join(traceback.format_exception(v_error)),
+                        }
                 else:
-                    v_error = e
-
-            if v_timeout:
-                validator_results[v_name] = {"tag": "timeout"}
-            elif v_skip is not None:
-                validator_results[v_name] = {
-                    "tag": "skip", "message": str(v_skip)}
-            elif v_error is not None:
-                if v_error.__class__.__name__ == "AssertionError":
-                    msg = str(v_error) if str(v_error) else "assertion failed"
                     validator_results[v_name] = {
                         "tag": "value",
-                        "value": ["fail", msg],
+                        "value": sanitize_output(v_value),
                     }
-                else:
-                    validator_results[v_name] = {
-                        "tag": "error",
-                        "name": v_error.__class__.__name__,
-                        "message": str(v_error),
-                        "stack": "".join(traceback.format_exception(v_error)),
-                    }
-            else:
-                validator_results[v_name] = {
-                    "tag": "value",
-                    "value": sanitize_output(v_value),
-                }
 
-    # Read coverage after execution: a failing or timing out input still covers lines
-    coverageData = {}
-    coverageArcs = {}
-    if coverage_enabled:
-        data = cov.get_data()
-        measured = data.measured_files()
-        for file in measured:
-            idx = _file_to_idx.get(file)
-            if idx is None:
-                try:
-                    norm_file = get_norm_path(file)
-                    idx = _file_to_idx.get(norm_file)
-                    if idx is not None:
-                        _file_to_idx[file] = idx
-                except Exception:
-                    pass
-            if idx is not None:
-                lines = data.lines(file)
-                if lines:
-                    coverageData[idx] = sorted(lines)
-                    arcs = data.arcs(file)
-                    if arcs:
-                        coverageArcs[idx] = sorted(
-                            [src, dest] for src, dest in arcs)
+        r_cov_map = take_sys_monitoring_coverage() if coverage_enabled else None
 
-    val_dict = validator_results if validator_results else {}
-    run_time = (time.perf_counter() - start_host_exec) * 1000.0
+        val_dict = validator_results if validator_results else {}
 
-    if repetitions == 1:
-        if is_timeout:
-            results = [{
+        if r_timeout:
+            item_res: RunnerResultItem = {
                 "tag": "timeout",
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
                 "validators": val_dict,
-            }]
-        elif skip is not None:
-            results = [{
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
+        elif r_skip is not None:
+            item_res: RunnerResultItem = {
                 "tag": "skip",
-                "message": str(skip),
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "message": str(r_skip),
                 "validators": val_dict,
-            }]
-        elif error is not None:
-            results = [{
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
+        elif r_error is not None:
+            item_res: RunnerResultItem = {
                 "tag": "error",
-                "name": error_name,
-                "message": str(error),
+                "name": r_error_name,
+                "message": str(r_error),
                 "source": "put",
-                "stack": "".join(traceback.format_exception(error)),
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "stack": "".join(traceback.format_exception(r_error)),
                 "validators": val_dict,
-            }]
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
         else:
-            results = [{
+            item_res: RunnerResultItem = {
                 "tag": "value",
-                "value": value,
-                "coverageData": coverageData,
-                "coverageArcs": coverageArcs,
+                "value": r_val,
                 "validators": val_dict,
-            }]
-    elif results:
-        # Attach coverage to the first result
-        results[0]["coverageData"] = coverageData
-        results[0]["coverageArcs"] = coverageArcs
+            }
+            if coverage_enabled and r_cov_map:
+                item_res["coverageData"] = r_cov_map
+            results.append(item_res)
 
+            run_time = (time.perf_counter() - start_host_exec) * 1000.0
     return {
         "results": results,
         "seq": input["seq"],
@@ -1223,19 +1378,25 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
 
 
 def put_result(result: RunnerResult) -> None:
+    """Serializes and sends a RunnerResult execution response to stdout."""
     logging.debug(f"[{pid}] Returning result")
     send_msg(result)
     logging.debug(f"[{pid}]  - Result returned")
 
 
-def send_msg(data: Union[Mapping[str, Any], str, RunnerResult]) -> None:
+def send_msg(data: Any) -> None:
+    """Packs and writes a message to stdout formatted as a 4-byte big-endian length prefix
+    followed by the msgpack payload.
+    """
     try:
         msg = cast(bytes, msgpack.packb(
             data, default=default_serializer, use_bin_type=True))
     except Exception as e:
         seq = -1
+        run_time = None
         if isinstance(data, dict):
             seq = data.get("seq", -1)
+            run_time = data.get("runTime")
         err_item = {
             "tag": "error",
             "name": type(e).__name__,
@@ -1247,6 +1408,7 @@ def send_msg(data: Union[Mapping[str, Any], str, RunnerResult]) -> None:
         err_res = {
             "results": [err_item],
             "seq": seq,
+            "runTime": run_time,
         }
         try:
             msg = cast(bytes, msgpack.packb(
@@ -1261,6 +1423,7 @@ def send_msg(data: Union[Mapping[str, Any], str, RunnerResult]) -> None:
                     "validators": {},
                 }],
                 "seq": seq,
+                "runTime": run_time,
             }, default=default_serializer, use_bin_type=True))
     logging.debug(f"[{pid}]  - Writing {len(msg)} bytes")
     real_stdout.write(struct.pack('>I', len(msg)))  # payload size
@@ -1362,6 +1525,7 @@ if __name__ == "__main__":
             covInfo = {}
             initialCoverage = {}
         elif collect_static:
+            assert init_cov is not None
             pgm_files = program_files(
                 filename, coverage_scope, direct_packages, source_root)
             cov = coverage.Coverage(
@@ -1375,10 +1539,8 @@ if __name__ == "__main__":
             initialCoverage = {}
             for file in pgm_files:
                 info = dict(covInfo[file])
-                lines = coverage_lines(
-                    init_cov, file) if init_cov is not None else []
-                arcs = coverage_arcs(
-                    init_cov, file) if init_cov is not None else []
+                lines = coverage_lines(init_cov, file)
+                arcs = coverage_arcs(init_cov, file)
                 if lines:
                     info["lines"] = lines
                 if arcs:
@@ -1399,21 +1561,24 @@ if __name__ == "__main__":
 
         init_file_to_idx(pgm_files)
 
-        # Pre-warm the coverage machinery. The first `cov.start()` installs the
-        # tracer, which costs far more than a steady-state call and can push the
-        # first test over `fnTimeout` on its own -- and because a timeout kills
-        # the host, the respawned host pays it again, cascading into a run where
-        # every test times out.
-        #
-        # This must happen *before* the handshake below, so the cost is charged to
-        # the caller's startup budget (seconds) rather than its per-test budget
-        # (~100ms). Nothing runs between start and stop, so no coverage is
-        # recorded, and the final erase leaves the data empty for the first test.
-        cov.get_data().erase()
-        cov.start()
-        cov.stop()
-        cov.get_data().erase()
-        logging.debug(f"[{pid}] Pre-warmed coverage tracer")
+        # Build FileCoverageSchema for each monitored file
+        schemas = {f: FileCoverageSchema(
+            f, covInfo.get(f, {})) for f in pgm_files}
+        init_sys_monitoring(schemas)
+        reset_sys_monitoring_hits()
+        coverage_file_map = build_coverage_file_map(schemas)
+
+        # If collect_static is enabled, stamp initial module-load line hits into coverage_file_map
+        if collect_static:
+            for file in pgm_files:
+                file_cov = coverage_file_map.get(file)
+                s = schemas.get(file)
+                if file_cov and s:
+                    lines = initialCoverage.get(file, {}).get("lines", [])
+                    for line in lines:
+                        sidx = s.line_to_sidx.get(line)
+                        if sidx is not None:
+                            file_cov["s"][sidx] = 1
     except Exception as e:
         _startup_hb.stop()
         err_res: RunnerErrorResult = {
@@ -1438,21 +1603,12 @@ if __name__ == "__main__":
     logging.debug(f"[{pid}] Sent READY message")
 
     # Send the initial coverage info once
-    send_msg({"covInfo": initialCoverage, "files": pgm_files})
+    send_msg(coverage_file_map)
     logging.debug(
-        f"[{pid}] Sent initialCoverage for {len(initialCoverage)} file(s)")
+        f"[{pid}] Sent initialCoverage for {len(coverage_file_map)} file(s)")
 
     # Start the run loop
     while True:
         logging.debug(f"[{pid}] Top of main loop")
-        try:
-            put_result(run_put(get_inputs(), filename, fnname, fn,
-                       cov, covInfo, pgm_files))  # Call the put
-        except PutTimeoutException:
-            logging.debug(
-                f"[{pid}] Caught late PutTimeoutException in main loop")
-            err_item = {
-                "tag": "timeout",
-                "validators": {},
-            }
-            send_msg({"results": [err_item], "seq": -1, "runTime": 0})
+        put_result(run_put(get_inputs(), filename, fnname, fn,
+                   cov, covInfo, pgm_files))  # Call the put

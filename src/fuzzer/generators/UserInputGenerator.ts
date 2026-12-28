@@ -5,7 +5,7 @@ import { FunctionDef } from "../analysis/FunctionDef";
 import { FuzzOptions, FuzzPinnedTest, InputAndSource } from "../Types";
 import { NextableStatus } from "./Types";
 import { AbstractRunner } from "../runners/AbstractRunner";
-import { RunnerResult } from "../runners/Types";
+import { CoverageHits, RunnerResult } from "../runners/Types";
 import { isError } from "../Util";
 
 /**
@@ -19,7 +19,10 @@ export class UserInputGenerator extends AbstractInputGenerator {
   protected _userGenRunner?: AbstractRunner; // Test runner for user generator function
   protected _active = false; // Whether generator is active for current run
   protected _exhausted = false; // Whether user generator returned undefined (exhausted)
-  protected _inputQueue: InputAndSource[] = []; // In-memory queue of generated inputs
+  protected _inputQueue: {
+    input: InputAndSource;
+    coverageData?: CoverageHits;
+  }[] = []; // In-memory queue of generated inputs and their execution coverage
   protected _callsPending = 0; // Number of in-flight runner calls
   protected _pendingError?: Error; // Uncaught error/exception from generator execution
   protected _tickCount = 0; // Iteration count for PRNG seeding
@@ -75,13 +78,25 @@ export class UserInputGenerator extends AbstractInputGenerator {
    * Returns the next input from the queue.
    */
   public override next(): InputAndSource {
+    return this.nextWithCoverage().input;
+  } // fn: next
+
+  /**
+   * Returns the next input with the coverage from its generating runner call.
+   *
+   * @returns generated input and its result-item coverage
+   */
+  public override nextWithCoverage(): {
+    input: InputAndSource;
+    coverageData?: CoverageHits;
+  } {
     if (this._pendingError) {
       const err = this._pendingError;
       this._pendingError = undefined;
       throw err;
     }
-    const item = this._inputQueue.shift();
-    if (item === undefined) {
+    const generated = this._inputQueue.shift();
+    if (generated === undefined) {
       throw new Error(`next() not allowed when nextable() is false`);
     }
     if (
@@ -93,8 +108,8 @@ export class UserInputGenerator extends AbstractInputGenerator {
     ) {
       this._getMoreInputs();
     }
-    return item;
-  } // fn: next
+    return generated;
+  } // fn: nextWithCoverage
 
   /**
    * Asynchronously waits until the pending runner execution completes.
@@ -292,7 +307,10 @@ export class UserInputGenerator extends AbstractInputGenerator {
               },
             };
 
-            this._inputQueue.push(candidate);
+            this._inputQueue.push({
+              input: candidate,
+              coverageData: item.coverageData,
+            });
             validCount++;
           } else {
             // Failure, skip, or timeout on individual iteration
