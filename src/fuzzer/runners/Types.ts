@@ -84,6 +84,7 @@ export type RunnerResultItem =
 export type RunnerResult = {
   results: RunnerResultItem[]; // array of `repetitions` results
   seq: number;
+  runTime: number;
   env: VmGlobals;
 };
 

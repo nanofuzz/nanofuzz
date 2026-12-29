@@ -655,6 +655,7 @@ function generateHarnessSource(
                         coverage_data: None,
                     }],
                     seq: input.seq,
+                    run_time: 0.0,
                 };
                 let _ = write_msg(&rmp_serde::to_vec_named(&resp).unwrap());
                 return Err(format!("Argument ${i} deserialization error: {}", e));

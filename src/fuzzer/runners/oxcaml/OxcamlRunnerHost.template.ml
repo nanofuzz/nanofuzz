@@ -1,5 +1,7 @@
 open Nanofuzz_runtime
 
+exception Put_timeout
+
 let read_exact ic len =
   let buf = Bytes.create len in
   really_input ic buf 0 len;
@@ -34,9 +36,11 @@ let send_msgpck oc (msg : Msgpck.t) =
   let bytes_buf = Msgpck.String.to_string msg in
   write_msg oc (Bytes.to_string bytes_buf)
 
-let manifest : (int * string * (int * int) list) list = [
+let manifest : (int * string * int * int * (int * int) list) list = [
   /* __NANOFUZZ_COVERAGE_MANIFEST__ */
 ]
+
+let () = Coverage.initialize manifest
 
 let cov_to_msgpck () : Msgpck.t =
   let map = Coverage.take_multi_hits manifest in
@@ -161,6 +165,7 @@ let () =
             (Msgpck.String "message", Msgpck.String ("Failed to parse payload: " ^ Printexc.to_string exn));
             (Msgpck.String "source", Msgpck.String "put");
             (Msgpck.String "seq", Msgpck.Int (-1));
+            (Msgpck.String "runTime", Msgpck.Float 0.0);
           ] in
           send_msgpck stdout err_resp;
           Msgpck.Nil
@@ -193,6 +198,7 @@ let () =
           | Msgpck.Int r -> max 1 r
           | _ -> 1
         in
+        let start_run = Unix.gettimeofday () in
         let results = ref [] in
         for _rep = 1 to repetitions do
           Coverage.reset ();
@@ -218,6 +224,34 @@ let () =
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ]]
             | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
+              let run_with_timeout fn =
+                if timeout_ms > 0 && not Sys.win32 then begin
+                  Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Put_timeout));
+                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = (float_of_int timeout_ms) /. 1000.0 })
+                end;
+                let res =
+                  try
+                    let r = fn () in
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    r
+                  with
+                  | Put_timeout ->
+                    if not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    Error `Timeout
+                  | Unsatisfied_assumption skip_msg ->
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    Error (`Skip skip_msg)
+                  | exn ->
+                    if timeout_ms > 0 && not Sys.win32 then
+                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+                    let bt = Printexc.get_backtrace () in
+                    Error (`Exn (Printexc.to_string exn, bt))
+                in
+                res
+              in
               let is_timeout = ref false in
               let call_res =
                 let use_alarm = timeout_ms > 0 && not Sys.win32 in
@@ -331,6 +365,7 @@ let () =
         let response = Msgpck.Map [
           (Msgpck.String "results", Msgpck.List (List.rev !results));
           (Msgpck.String "seq", Msgpck.Int seq);
+          (Msgpck.String "runTime", Msgpck.Float ((Unix.gettimeofday () -. start_run) *. 1000.0));
         ] in
         send_msgpck stdout response;
         loop ()

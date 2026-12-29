@@ -16,6 +16,23 @@ export function isRunnerResultItem(item: unknown): item is RunnerResultItem {
 } // fn: isRunnerResultItem
 
 /**
+ * Type guard for the raw result envelope returned by a runner host.
+ *
+ * @param payload - Candidate value to test.
+ * @returns True if payload matches the expected runner result schema.
+ **/
+export function isRunnerResult(
+  payload: unknown
+): payload is { results: unknown[]; seq?: number; runTime: number } {
+  return (
+    isRecord(payload) &&
+    Array.isArray(payload.results) &&
+    (payload.seq === undefined || typeof payload.seq === "number") &&
+    typeof payload.runTime === "number"
+  );
+} // fn: isRunnerResult
+
+/**
  * Normalizes an in-host validator execution outcome into a canonical ValidatorResult.
  *
  * @param raw - Raw validator result payload or returned value from host process.

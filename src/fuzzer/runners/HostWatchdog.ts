@@ -14,6 +14,7 @@ import type {
  */
 export class HostWatchdog {
   private static _hosts = new Map<number, AbstractHost>();
+  private static _memoryByPid = new Map<number, number>();
   private static _worker?: Worker;
 
   /**
@@ -42,6 +43,7 @@ export class HostWatchdog {
     const pid = host.pid;
     if (!pid) return;
     this._hosts.delete(pid);
+    this._memoryByPid.delete(pid);
     const msg: WatchdogCommandMessage = { cmd: "unwatch", pid };
     this._worker?.postMessage(msg);
     if (this._hosts.size === 0) {
@@ -55,7 +57,20 @@ export class HostWatchdog {
   public static reset(): void {
     this._stopWorker();
     this._hosts.clear();
+    this._memoryByPid.clear();
   } // fn: reset
+
+  /**
+   * Returns sampled RSS memory in MB for a given PID if available.
+   *
+   * @param pid Process ID to query
+   * @returns Memory in MB or undefined
+   */
+  public static getMemoryMb(pid?: number): number | undefined {
+    if (!pid) return undefined;
+    const bytes = this._memoryByPid.get(pid);
+    return bytes !== undefined ? Math.round(bytes / (1024 * 1024)) : undefined;
+  } // fn: getMemoryMb
 
   /**
    * Lazily spawns the background worker thread if not already running.
@@ -75,6 +90,10 @@ export class HostWatchdog {
           const host = this._hosts.get(msg.pid);
           if (host && host.isActive) {
             host.kill("SIGKILL", "maxRunnerMemory");
+          }
+        } else if (msg.event === "sample") {
+          for (const [pidStr, bytes] of Object.entries(msg.memory)) {
+            this._memoryByPid.set(Number(pidStr), bytes);
           }
         }
       });

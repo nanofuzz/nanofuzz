@@ -7,6 +7,7 @@ import { GoHost } from "./GoHost";
 import { RunnerFactory } from "../RunnerFactory";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
+import { FunctionRef } from "../../analysis/Types";
 import { FuzzEnv } from "../../Types";
 import { getDefaultFuzzExecutionOptions } from "../../FuzzerFactory";
 import { intOptions } from "../../FuzzerTestHelper";
@@ -14,10 +15,15 @@ import { intOptions } from "../../FuzzerTestHelper";
 function makeTestEnv(
   file: string,
   fn: string,
-  validators: FuzzEnv["validators"] = []
+  validatorNames: Array<string | FunctionRef> = []
 ): FuzzEnv {
   const pgm = ProgramFactory.fromFile(file, "go");
   const fnDef = pgm.functions[fn];
+  const validators = validatorNames.map((validator) =>
+    typeof validator === "string"
+      ? pgm.functions[validator].getRef()
+      : validator
+  );
   return {
     function: fnDef,
     options: intOptions,
@@ -116,6 +122,77 @@ func MustBePositive(n int) int {
     if (resOk.results[0].tag === "value") {
       expect(resOk.results[0].value).toBe(20);
     }
+    runner.killHost();
+  });
+
+  it("handles timeouts and recovers cleanly on subsequent calls without process restart", async () => {
+    const goFile = path.join(tempDir, "timeout_test.go");
+    fs.writeFileSync(
+      goFile,
+      `package timeouttest
+
+func LoopOrAdd(hang bool, a int) int {
+    if hang {
+        for {}
+    }
+    return a + 1
+}
+`
+    );
+
+    const env = makeTestEnv(goFile, "LoopOrAdd");
+    const runner = new GoRunner(goFile, "LoopOrAdd", env);
+    await runner.onRunStart();
+
+    const initialPid = runner.pid;
+    const timeoutRes = await runner.run([true, 10], 100);
+    expect(timeoutRes.results[0].tag).toBe("timeout");
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
+
+    const okRes = await runner.run([false, 10], 5000);
+    expect(okRes.results[0].tag).toBe("value");
+    if (okRes.results[0].tag === "value") {
+      expect(okRes.results[0].value).toBe(11);
+    }
+    runner.killHost();
+  });
+
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const goFile = path.join(tempDir, "reps_timeout_test.go");
+    fs.writeFileSync(
+      goFile,
+      `package repstimeouttest
+
+import "time"
+
+func SlowOrFast(hang bool, a int) int {
+    if hang {
+        for {}
+    }
+    time.Sleep(200 * time.Millisecond)
+    return a + 1
+}
+`
+    );
+
+    const env = makeTestEnv(goFile, "SlowOrFast");
+    const runner = new GoRunner(goFile, "SlowOrFast", env);
+    await runner.onRunStart();
+
+    const initialPid = runner.pid;
+    // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+    const res = await runner.run([false, 10], 500, [], undefined, 3);
+    expect(res.results.length).toBe(3);
+    for (const item of res.results) {
+      expect(item.tag).toBe("value");
+      if (item.tag === "value") {
+        expect(item.value).toBe(11);
+      }
+    }
+    expect(runner.restarts.length).toBe(0);
+    expect(runner.pid).toBe(initialPid);
+
     runner.killHost();
   });
 

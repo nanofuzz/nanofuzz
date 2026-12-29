@@ -429,4 +429,167 @@ describe("FuzzConfigStore", () => {
     );
     expect(fs.existsSync(jestFile)).toBe(false);
   });
+
+  describe("validate and file existence", () => {
+    it("throws explicit error when explicitConfigFile does not exist", () => {
+      const nonExistent = path.join(tmpDir, "missing.nano.json5");
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", nonExistent);
+      }).toThrowError(`Configuration file not found: ${nonExistent}`);
+    });
+
+    it("throws explicit error when config file has invalid structure missing functions", () => {
+      const badFile = path.join(tmpDir, "no_functions.nano.json5");
+      fs.writeFileSync(badFile, JSON.stringify({ version: CURR_FILE_FMT_VER }));
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile);
+      }).toThrowError(/missing 'functions' object/);
+    });
+
+    it("throws explicit error when a test in the config file is not an object", () => {
+      const badFile = path.join(tmpDir, "bad_test.nano.json5");
+      fs.writeFileSync(
+        badFile,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: { t1: "not an object" },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile);
+      }).toThrowError(/test "t1" must be an object/);
+    });
+
+    it("throws explicit error when a test input is not an array", () => {
+      const badFile = path.join(tmpDir, "bad_input.nano.json5");
+      fs.writeFileSync(
+        badFile,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: {
+                t1: { input: "not an array", output: [], pinned: true },
+              },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile);
+      }).toThrowError(/'input' must be an array/);
+    });
+
+    it("throws explicit error when a test input element is missing required fields", () => {
+      const badFile = path.join(tmpDir, "missing_fields.nano.json5");
+      fs.writeFileSync(
+        badFile,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: {
+                t1: {
+                  input: [{ name: "x" }],
+                  output: [],
+                  pinned: true,
+                },
+              },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile);
+      }).toThrowError(/missing required fields/);
+    });
+
+    it("throws explicit error when a test input element has an invalid or missing origin", () => {
+      const badFile = path.join(tmpDir, "bad_origin.nano.json5");
+      fs.writeFileSync(
+        badFile,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: {
+                t1: {
+                  input: [{ name: "x", offset: 0, value: 42 }],
+                  output: [],
+                  pinned: true,
+                },
+              },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile);
+      }).toThrowError(/missing a valid 'origin'/);
+    });
+
+    it("throws explicit error when test output is not an array or pinned is not boolean", () => {
+      const badFile1 = path.join(tmpDir, "bad_output.nano.json5");
+      fs.writeFileSync(
+        badFile1,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: {
+                t1: {
+                  input: [
+                    {
+                      name: "x",
+                      offset: 0,
+                      value: 42,
+                      origin: { type: "user" },
+                    },
+                  ],
+                  output: "not an array",
+                  pinned: true,
+                },
+              },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile1);
+      }).toThrowError(/'output' must be an array/);
+
+      const badFile2 = path.join(tmpDir, "bad_pinned.nano.json5");
+      fs.writeFileSync(
+        badFile2,
+        JSON.stringify({
+          version: CURR_FILE_FMT_VER,
+          functions: {
+            foo: {
+              tests: {
+                t1: {
+                  input: [
+                    {
+                      name: "x",
+                      offset: 0,
+                      value: 42,
+                      origin: { type: "user" },
+                    },
+                  ],
+                  output: [],
+                  pinned: "yes",
+                },
+              },
+            },
+          },
+        })
+      );
+      expect(() => {
+        FuzzConfigStore.loadForModule("src/foo.ts", badFile2);
+      }).toThrowError(/'pinned' must be a boolean/);
+    });
+  });
 });

@@ -224,107 +224,96 @@ module Coverage = struct
     b : (string, int list) Hashtbl.t;
   }
 
-  let hit_stmts : (int * int) list ref = ref []
-  let hit_fns : (int * int) list ref = ref []
-  let hit_branches : (int * int * int) list ref = ref []
+  type file_counters = {
+    stmts : int array;
+    fns : int array;
+    branches : int array array;
+  }
+
+  let files : file_counters array ref = ref [||]
+
+  let saturating_increment count =
+    if count < max_int then count + 1 else count
+
+  let initialize manifest =
+    let max_file_id =
+      List.fold_left (fun max_id (file_id, _, _, _, _) -> max max_id file_id) (-1) manifest
+    in
+    let empty_counters = { stmts = [||]; fns = [||]; branches = [||] } in
+    let counters = Array.make (max_file_id + 1) empty_counters in
+    List.iter
+      (fun (file_id, path, stmt_count, fn_count, branch_arms) ->
+        let branch_count =
+          List.fold_left (fun count (branch_id, _) -> max count (branch_id + 1)) 0 branch_arms
+        in
+        let branches = Array.make branch_count [||] in
+        List.iter
+          (fun (branch_id, arm_count) ->
+            branches.(branch_id) <- Array.make arm_count 0)
+          branch_arms;
+        counters.(file_id) <- {
+          stmts = Array.make stmt_count 0;
+          fns = Array.make fn_count 0;
+          branches;
+        })
+      manifest;
+    files := counters
 
   let hit_stmt file_id id =
-    hit_stmts := (file_id, id) :: !hit_stmts
+    let counts = (!files).(file_id).stmts in
+    counts.(id) <- saturating_increment counts.(id)
 
   let hit_fn file_id id =
-    hit_fns := (file_id, id) :: !hit_fns
+    let counts = (!files).(file_id).fns in
+    counts.(id) <- saturating_increment counts.(id)
 
   let hit_branch file_id branch_id arm_id =
-    hit_branches := (file_id, branch_id, arm_id) :: !hit_branches
+    let counts = (!files).(file_id).branches.(branch_id) in
+    counts.(arm_id) <- saturating_increment counts.(arm_id)
 
   let reset () =
-    hit_stmts := [];
-    hit_fns := [];
-    hit_branches := []
+    Array.iter
+      (fun counters ->
+        Array.fill counters.stmts 0 (Array.length counters.stmts) 0;
+        Array.fill counters.fns 0 (Array.length counters.fns) 0;
+        Array.iter
+          (fun branch -> Array.fill branch 0 (Array.length branch) 0)
+          counters.branches)
+      !files
 
   let take_multi_hits manifest =
-    let stmts = !hit_stmts in
-    let fns = !hit_fns in
-    let branches = !hit_branches in
-    reset ();
-
-    let stmts_by_file = Hashtbl.create 16 in
-    List.iter
-      (fun (fid, sid) ->
-        let tbl =
-          match Hashtbl.find_opt stmts_by_file fid with
-          | Some t -> t
-          | None ->
-            let t = Hashtbl.create 16 in
-            Hashtbl.add stmts_by_file fid t;
-            t
-        in
-        let key = string_of_int sid in
-        let cur = Option.value (Hashtbl.find_opt tbl key) ~default:0 in
-        Hashtbl.replace tbl key (cur + 1))
-      stmts;
-
-    let fns_by_file = Hashtbl.create 16 in
-    List.iter
-      (fun (fid, fnid) ->
-        let tbl =
-          match Hashtbl.find_opt fns_by_file fid with
-          | Some t -> t
-          | None ->
-            let t = Hashtbl.create 16 in
-            Hashtbl.add fns_by_file fid t;
-            t
-        in
-        let key = string_of_int fnid in
-        let cur = Option.value (Hashtbl.find_opt tbl key) ~default:0 in
-        Hashtbl.replace tbl key (cur + 1))
-      fns;
-
-    let branches_by_file = Hashtbl.create 16 in
-    List.iter
-      (fun (fid, bid, arm) ->
-        let lst = Option.value (Hashtbl.find_opt branches_by_file fid) ~default:[] in
-        Hashtbl.replace branches_by_file fid ((bid, arm) :: lst))
-      branches;
-
     let result = Hashtbl.create 16 in
     List.iter
-      (fun (fid, path, branch_arms) ->
-        let s =
-          Option.value (Hashtbl.find_opt stmts_by_file fid) ~default:(Hashtbl.create 0)
-        in
-        let f =
-          Option.value (Hashtbl.find_opt fns_by_file fid) ~default:(Hashtbl.create 0)
-        in
+      (fun (file_id, path, _, _, branch_arms) ->
+        let counters = (!files).(file_id) in
+        let s = Hashtbl.create 16 in
+        Array.iteri
+          (fun id count ->
+            if count > 0 then Hashtbl.add s (string_of_int id) count)
+          counters.stmts;
+        let f = Hashtbl.create 16 in
+        Array.iteri
+          (fun id count ->
+            if count > 0 then Hashtbl.add f (string_of_int id) count)
+          counters.fns;
         let b = Hashtbl.create 16 in
         List.iter
           (fun (bid, arm_count) ->
-            let init_slots = Array.to_list (Array.make arm_count 0) in
-            Hashtbl.add b (string_of_int bid) init_slots)
+            let arm_hits = counters.branches.(bid) in
+            assert (Array.length arm_hits = arm_count);
+            Hashtbl.add b (string_of_int bid) (Array.to_list arm_hits))
           branch_arms;
-
-        (match Hashtbl.find_opt branches_by_file fid with
-         | None -> ()
-         | Some hits ->
-           List.iter
-             (fun (bid, arm) ->
-               let key = string_of_int bid in
-               match Hashtbl.find_opt b key with
-               | None -> ()
-               | Some slots ->
-                 let arr = Array.of_list slots in
-                 if arm >= 0 && arm < Array.length arr then begin
-                   arr.(arm) <- arr.(arm) + 1;
-                   Hashtbl.replace b key (Array.to_list arr)
-                 end)
-             hits);
-
         Hashtbl.replace result path { path; s; f; b })
       manifest;
+    reset ();
     result
 
   let take_file_hits file_id path branch_arms =
-    let map = take_multi_hits [ (file_id, path, branch_arms) ] in
+    let counters = (!files).(file_id) in
+    let manifest =
+      [ (file_id, path, Array.length counters.stmts, Array.length counters.fns, branch_arms) ]
+    in
+    let map = take_multi_hits manifest in
     match Hashtbl.find_opt map path with
     | Some cov -> cov
     | None ->

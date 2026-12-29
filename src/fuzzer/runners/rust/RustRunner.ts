@@ -107,6 +107,7 @@ export class RustRunner extends AbstractRunner {
         repetitions
       );
       if (hasTimedOutResult(result.results)) {
+        this.recordRestart("timeout");
         this.killHost();
       }
       return result;
@@ -114,17 +115,20 @@ export class RustRunner extends AbstractRunner {
 
     const results: RunnerResult["results"] = [];
     let seq = -1;
+    let runTime = 0;
     for (let repetition = 0; repetition < repetitions; repetition++) {
       const result = await super.run(inputs, timeout, validators, env, 1);
       if (repetition === 0) {
         seq = result.seq;
       }
       results.push(...result.results);
+      runTime += result.runTime;
       if (hasTimedOutResult(result.results)) {
+        this.recordRestart("timeout");
         this.killHost();
       }
     }
-    return { results, seq, env: {} };
+    return { results, seq, runTime, env: {} };
   } // fn: run
 
   protected override _encodeRunInput(input: RunnerInput): Buffer {
@@ -135,16 +139,6 @@ export class RustRunner extends AbstractRunner {
   protected override _decodeRunOutput(buffer: Buffer): unknown {
     return JSONN.unpack<unknown>(buffer);
   } // fn: _decodeRunOutput
-
-  protected override _getHostTimeout(
-    timeout: number | undefined,
-    validators: string[],
-    repetitions: number
-  ): number {
-    return timeout && timeout > 0
-      ? timeout * (1 + validators.length) * repetitions + 500
-      : Infinity;
-  } // fn: _getHostTimeout
 
   protected override async _beforeSend(host: RustHost): Promise<void> {
     if (!this._abortSimulation) {
@@ -173,8 +167,10 @@ export class RustRunner extends AbstractRunner {
       throw error;
     }
     if (error.name === PutTimeoutName) {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
+    this.recordRestart("crash");
     const diag = getSanitizerAdapter(this._sanitizerName).parseAbort(
       hostStderr,
       hostExitCode
@@ -191,6 +187,7 @@ export class RustRunner extends AbstractRunner {
           },
         ],
         seq,
+        runTime: 0,
         env: {},
       };
     }
@@ -204,6 +201,7 @@ export class RustRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError
@@ -304,6 +302,13 @@ export class RustRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: killHost
+
+  /**
+   * Returns the PID of the spawned Rust host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 
   /**
    * Cleans up the host process after test execution finishes.

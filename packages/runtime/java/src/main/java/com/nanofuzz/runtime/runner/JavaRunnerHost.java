@@ -361,6 +361,7 @@ public class JavaRunnerHost {
 
     boolean collectCoverage = req.get("coverage") == null || Boolean.TRUE.equals(req.get("coverage"));
     List<Map<String, Object>> results = new ArrayList<>();
+    long startRun = System.nanoTime();
 
     for (int i = 0; i < finalReps; i++) {
       if (collectCoverage && runtimeData != null) {
@@ -460,6 +461,7 @@ public class JavaRunnerHost {
     }
 
     response.put("results", results);
+    response.put("runTime", (System.nanoTime() - startRun) / 1_000_000.0);
     return response;
   } // fn: handleRequest
 

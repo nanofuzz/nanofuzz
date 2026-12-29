@@ -82,6 +82,8 @@ export function buildOxcamlHarness(
     {
       fileId: 0,
       filePath: normTarget,
+      statementCount: Object.keys(targetCov.staticCov.s).length,
+      functionCount: Object.keys(targetCov.staticCov.f).length,
       branchArms: targetCov.branchArms,
     },
   ];
@@ -180,6 +182,8 @@ export function buildOxcamlHarness(
     manifestEntries.push({
       fileId,
       filePath: localFile,
+      statementCount: Object.keys(localCov.staticCov.s).length,
+      functionCount: Object.keys(localCov.staticCov.f).length,
       branchArms: localCov.branchArms,
     });
     const instPath = path.join(harnessDir, path.basename(localFile));
@@ -208,6 +212,8 @@ export function buildOxcamlHarness(
       manifestEntries.push({
         fileId,
         filePath: item.origPath,
+        statementCount: Object.keys(extCov.staticCov.s).length,
+        functionCount: Object.keys(extCov.staticCov.f).length,
         branchArms: extCov.branchArms,
       });
       vendoredFilesToWrite.push({
@@ -944,20 +950,30 @@ function generateHarnessSource(
             ~exception_details:exc_det
         in
         let vr =
-          try
-            let res = Target_module.${v.name} ftr in
-            let res_str = ${convertRes} in
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.String res_str)]
-          with
-          | Unsatisfied_assumption msg ->
+          match run_with_timeout (fun () ->
+            try
+              let res = Target_module.${v.name} ftr in
+              let res_str = ${convertRes} in
+              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.String res_str)])
+            with
+            | Put_timeout -> raise Put_timeout
+            | Unsatisfied_assumption msg -> Error (\`Skip msg)
+            | Assert_failure (file, line, col) ->
+              let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
+              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])])
+            | Assertion_failure msg ->
+              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])])
+            | exn ->
+              let bt = Printexc.get_backtrace () in
+              Error (\`Exn (Printexc.to_string exn, bt))
+          ) with
+          | Ok res -> res
+          | Error \`Timeout ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "timeout")]
+          | Error (\`Skip msg) ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
-          | Assert_failure (file, line, col) ->
-            let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
-          | Assertion_failure msg ->
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
-          | exn ->
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
+          | Error (\`Exn (msg, _)) ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String msg)]
         in
         val_results := (Msgpck.String "${v.name}", vr) :: !val_results
       end;`
@@ -967,7 +983,7 @@ function generateHarnessSource(
   // Coverage manifest entries
   const manifestLines = (manifestEntries ?? []).map((e) => {
     const armStrs = e.branchArms.map(([bid, c]) => `(${bid}, ${c})`);
-    return `  (${e.fileId}, "${e.filePath.replace(/\\/g, "/")}", [${armStrs.join("; ")}]);`;
+    return `  (${e.fileId}, "${e.filePath.replace(/\\/g, "/")}", ${e.statementCount}, ${e.functionCount}, [${armStrs.join("; ")}]);`;
   });
 
   const staticCovJson = JSON.stringify(staticCovMap ?? {});
@@ -2139,6 +2155,8 @@ function findMliFilesRecursive(dir: string): string[] {
 export type CoverageManifestEntry = {
   fileId: number;
   filePath: string;
+  statementCount: number;
+  functionCount: number;
   branchArms: Array<[number, number]>;
 };
 

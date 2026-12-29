@@ -130,17 +130,51 @@ let test_implicit_oracle _ =
   assert_equal false (Nanofuzz_runtime.implicit_oracle_value (`List [ `Int 1; `Null ]))
 
 let test_coverage _ =
-  Nanofuzz_runtime.Coverage.reset ();
+  let manifest =
+    [
+      (0, "foo.ml", 11, 2, [ (2, 2) ]);
+      (1, "bar.ml", 3, 1, [ (0, 1) ]);
+    ]
+  in
+  Nanofuzz_runtime.Coverage.initialize manifest;
+  Nanofuzz_runtime.Coverage.hit_fn 0 1;
   Nanofuzz_runtime.Coverage.hit_fn 0 1;
   Nanofuzz_runtime.Coverage.hit_stmt 0 10;
   Nanofuzz_runtime.Coverage.hit_stmt 0 10;
   Nanofuzz_runtime.Coverage.hit_branch 0 2 0;
+  Nanofuzz_runtime.Coverage.hit_branch 0 2 0;
+  Nanofuzz_runtime.Coverage.hit_stmt 1 2;
 
-  let file_cov = Nanofuzz_runtime.Coverage.take_file_hits 0 "foo.ml" [ (2, 2) ] in
-  assert_equal "foo.ml" file_cov.path;
-  assert_equal (Some 1) (Hashtbl.find_opt file_cov.f "1");
-  assert_equal (Some 2) (Hashtbl.find_opt file_cov.s "10");
-  assert_equal (Some [ 1; 0 ]) (Hashtbl.find_opt file_cov.b "2")
+  let coverage = Nanofuzz_runtime.Coverage.take_multi_hits manifest in
+  let foo_cov = Hashtbl.find coverage "foo.ml" in
+  let bar_cov = Hashtbl.find coverage "bar.ml" in
+  assert_equal "foo.ml" foo_cov.path;
+  assert_equal (Some 2) (Hashtbl.find_opt foo_cov.f "1");
+  assert_equal (Some 2) (Hashtbl.find_opt foo_cov.s "10");
+  assert_equal (Some [ 2; 0 ]) (Hashtbl.find_opt foo_cov.b "2");
+  assert_equal (Some 1) (Hashtbl.find_opt bar_cov.s "2");
+  assert_equal None (Hashtbl.find_opt bar_cov.s "1");
+  assert_equal (Some [ 0 ]) (Hashtbl.find_opt bar_cov.b "0");
+
+  let empty_coverage = Nanofuzz_runtime.Coverage.take_multi_hits manifest in
+  let empty_foo_cov = Hashtbl.find empty_coverage "foo.ml" in
+  assert_equal 0 (Hashtbl.length empty_foo_cov.s);
+  assert_equal 0 (Hashtbl.length empty_foo_cov.f);
+  assert_equal (Some [ 0; 0 ]) (Hashtbl.find_opt empty_foo_cov.b "2");
+
+  let invalid_index_raised =
+    try
+      Nanofuzz_runtime.Coverage.hit_stmt 1 3;
+      false
+    with Invalid_argument _ -> true
+  in
+  assert_bool "invalid site IDs raise an array bounds exception" invalid_index_raised
+
+let test_coverage_saturating_increment _ =
+  let increment = Nanofuzz_runtime.Coverage.saturating_increment in
+  assert_equal 2 (increment 1);
+  assert_equal max_int (increment (max_int - 1));
+  assert_equal max_int (increment max_int)
 
 let suite =
   "Nanofuzz_runtime_tests"
@@ -154,6 +188,7 @@ let suite =
          "test_assert" >:: test_assert;
          "test_implicit_oracle" >:: test_implicit_oracle;
          "test_coverage" >:: test_coverage;
+         "test_coverage_saturating_increment" >:: test_coverage_saturating_increment;
        ]
 
 let () = run_test_tt_main suite

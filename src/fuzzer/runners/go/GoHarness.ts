@@ -49,9 +49,15 @@ export function buildGoHarness(
     tmpDir ?? path.join(fs.realpathSync(os.tmpdir()), "nanofuzz", "go");
   fs.mkdirSync(baseTmp, { recursive: true });
 
+  const templateHash = crypto
+    .createHash("md5")
+    .update(getHarnessTemplate())
+    .digest("hex")
+    .slice(0, 8);
+
   const hash = crypto
     .createHash("sha256")
-    .update(`${normTarget}:${fnName}`)
+    .update(`${normTarget}:${fnName}:${templateHash}`)
     .digest("hex")
     .slice(0, 16);
   const harnessDir = path.join(baseTmp, `harness-${hash}`);
@@ -606,9 +612,9 @@ function generateGoHarnessSource(
 \t\t\t\t\t\t}
 \t\t\t\t\t}
 \t\t\t\t}()
-\t\t\t\tvRes := ${v.name}(ftr)
-\t\t\t\tif validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
-\t\t\t\tvalidatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: vRes}
+        vRes := ${v.name}(ftr)
+        if validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+        validatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: vRes}
 \t\t\t}()
 \t\t}`);
   }
