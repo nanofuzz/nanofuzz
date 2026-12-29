@@ -103,12 +103,15 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if ${validatorArgs.resultArgName}['timeout'] or ${validatorArgs.resultArgName}['exception']:\n    return "fail"`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  # Assert properties\n  # assert not ${validatorArgs.resultArgName}['exception'], "<message>"`
+      `\n  # Assert properties\n  # assert ${outVarName.name} == expected, "Unexpected output"`
     );
     bodyLines.push(`\n  return "pass"\n`);
 
@@ -156,12 +159,15 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if ${validatorArgs.resultArgName}.timeout || ${validatorArgs.resultArgName}.exception { return ValidatorResult::Fail; }`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Assert properties\n  // assert!(!${validatorArgs.resultArgName}.is_exception(), "<message>");`
+      `\n  // Assert properties\n  // nanofuzz_runtime::assert!(${outVarName.name} == expected, "Unexpected output");`
     );
     bodyLines.push(`\n  ValidatorResult::Pass\n}`);
 
@@ -195,12 +201,15 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if ${validatorArgs.resultArgName}.timeout || ${validatorArgs.resultArgName}.exception_ then Nanofuzz_runtime.Fail else`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  (* Assert properties *)\n  (* assert (not ${validatorArgs.resultArgName}.exception_thrown); *)`
+      `\n  (* Assert properties *)\n  (* assert (${outVarName.name} = expected) *)`
     );
     bodyLines.push(`\n  Nanofuzz_runtime.Pass`);
 
@@ -247,12 +256,15 @@ export function synthesizeValidator(
       },
     ];
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if (${validatorArgs.resultArgName}.isTimeout() || ${validatorArgs.resultArgName}.isException()) return ValidatorResult.FAIL;`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Assert properties\n  // assert !${validatorArgs.resultArgName}.isException() : "<message>";`
+      `\n  // Assert properties\n  // assert ${outVarName.name} == expected : "Unexpected output";`
     );
     bodyLines.push(`\n  return ValidatorResult.PASS;\n}`);
     const skeleton = `\n\npublic static ValidatorResult ${validatorName}(FuzzTestResult ${validatorArgs.resultArgName}) {\n${bodyLines.join("\n")}`;
@@ -291,12 +303,15 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `\tif ${validatorArgs.resultArgName}.Timeout || ${validatorArgs.resultArgName}.Exception { return runtime.Fail }`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n\t// Assert properties\n\t// runtime.Assert(!${validatorArgs.resultArgName}.Exception, "<message>")`
+      `\n\t// Assert properties\n\t// runtime.Assert(${outVarName.name} == expected, "Unexpected output")`
     );
     bodyLines.push(`\n\treturn runtime.Pass\n}`);
 
@@ -333,6 +348,9 @@ export function synthesizeValidator(
 
     const imports: { name: string; stmt: string }[] = [];
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if (${validatorArgs.resultArgName}.is_timeout() || ${validatorArgs.resultArgName}.is_exception()) { return false; }`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
@@ -377,12 +395,15 @@ export function synthesizeValidator(
     ];
 
     const bodyLines: string[] = [];
+    bodyLines.push(
+      `  if (${validatorArgs.resultArgName}.timeout || ${validatorArgs.resultArgName}.exception) return "fail";`
+    );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
     bodyLines.push(
-      `\n  // Assert properties\n  // assert(!${validatorArgs.resultArgName}.exception, "<message>");`
+      `\n  // Assert properties\n  // assert(${outVarName.name} === expected, "Unexpected output");`
     );
     bodyLines.push(`\n  return "pass";\n}`);
 

@@ -30,6 +30,18 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
       'export function testStandardVoidReturnUndefinedValidator(r: FuzzTestResult): "pass" | "fail" | "unknown"'
     );
     expect(result.skeleton).toContain("const _x: number = r.in[0];");
+    expect(result.skeleton).toContain(
+      '// assert(out === expected, "Unexpected output");'
+    );
+    expect(result.skeleton).toContain(
+      'if (r.timeout || r.exception) return "fail";'
+    );
+    expect(
+      result.skeleton.indexOf("if (r.timeout || r.exception)")
+    ).toBeLessThan(result.skeleton.indexOf("const out = r.out;"));
+    expect(
+      result.skeleton.indexOf("if (r.timeout || r.exception)")
+    ).toBeLessThan(result.skeleton.indexOf("const _x: number = r.in[0];"));
     expect(result.skeleton).toContain("const out = r.out;");
     expect(result.fullTemplate).toContain(
       'import { assert, FuzzTestResult } from "@nanofuzz/runtime";'
@@ -47,7 +59,19 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain(
       'def greeting_validator(r: FuzzTestResult) -> Literal["pass", "fail", "unknown"]:'
     );
+    expect(result.skeleton).toContain(
+      `if r['timeout'] or r['exception']:\n    return "fail"`
+    );
+    expect(
+      result.skeleton.indexOf("if r['timeout'] or r['exception']:")
+    ).toBeLessThan(result.skeleton.indexOf("out: a = r['out']"));
+    expect(
+      result.skeleton.indexOf("if r['timeout'] or r['exception']:")
+    ).toBeLessThan(result.skeleton.indexOf("name: a = r['in'][0]"));
     expect(result.skeleton).toContain("name: a = r['in'][0]");
+    expect(result.skeleton).toContain(
+      '# assert out == expected, "Unexpected output"'
+    );
     expect(result.skeleton).toContain("out: a = r['out']");
     expect(result.fullTemplate).toContain(
       "from nanofuzz_runtime import FuzzTestResult"
@@ -69,11 +93,23 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain(
       "pub fn add_validator(r: &FuzzTestResult) -> ValidatorResult {"
     );
+    expect(result.skeleton).toContain(
+      "if r.timeout || r.exception { return ValidatorResult::Fail; }"
+    );
+    expect(result.skeleton.indexOf("if r.timeout || r.exception")).toBeLessThan(
+      result.skeleton.indexOf("let out: i32 = r.get_out().unwrap();")
+    );
+    expect(result.skeleton.indexOf("if r.timeout || r.exception")).toBeLessThan(
+      result.skeleton.indexOf("let a: i32 = r.get_in(0).unwrap();")
+    );
     expect(result.skeleton).toContain("let a: i32 = r.get_in(0).unwrap();");
     expect(result.skeleton).toContain("let b: f64 = r.get_in(1).unwrap();");
     expect(result.skeleton).toContain("let out: i32 = r.get_out().unwrap();");
     expect(result.skeleton).toContain("ValidatorResult::Pass");
     expect(result.skeleton).toContain("// Assert properties");
+    expect(result.skeleton).toContain(
+      '// nanofuzz_runtime::assert!(out == expected, "Unexpected output");'
+    );
     expect(result.fullTemplate).toContain(
       "use nanofuzz_runtime::FuzzTestResult;\nuse nanofuzz_runtime::ValidatorResult;\n"
     );
@@ -108,7 +144,23 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain(
       "let add_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result ="
     );
+    expect(result.skeleton).toContain(
+      "if r.timeout || r.exception_ then Nanofuzz_runtime.Fail else"
+    );
+    expect(
+      result.skeleton.indexOf("if r.timeout || r.exception_")
+    ).toBeLessThan(
+      result.skeleton.indexOf("(* let out = Nanofuzz_runtime.get_out r in *)")
+    );
+    expect(
+      result.skeleton.indexOf("if r.timeout || r.exception_")
+    ).toBeLessThan(
+      result.skeleton.indexOf(
+        "(* let a : int = Nanofuzz_runtime.get_in 0 r in *)"
+      )
+    );
     expect(result.skeleton).toContain("Nanofuzz_runtime.Pass");
+    expect(result.skeleton).toContain("(* assert (out = expected) *)");
     expect(result.fullTemplate).toContain("open Nanofuzz_runtime\n");
   });
 
@@ -126,9 +178,21 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain(
       "public static ValidatorResult addValidator(FuzzTestResult r) {"
     );
+    expect(result.skeleton).toContain(
+      "if (r.isTimeout() || r.isException()) return ValidatorResult.FAIL;"
+    );
+    expect(
+      result.skeleton.indexOf("if (r.isTimeout() || r.isException())")
+    ).toBeLessThan(result.skeleton.indexOf("int out = r.getOut();"));
+    expect(
+      result.skeleton.indexOf("if (r.isTimeout() || r.isException())")
+    ).toBeLessThan(result.skeleton.indexOf("int a = r.getIn(0);"));
     expect(result.skeleton).toContain("int a = r.getIn(0);");
     expect(result.skeleton).toContain("double b = r.getIn(1);");
     expect(result.skeleton).toContain("int out = r.getOut();");
+    expect(result.skeleton).toContain(
+      '// assert out == expected : "Unexpected output";'
+    );
     expect(result.skeleton).toContain("return ValidatorResult.PASS;");
     expect(result.fullTemplate).toContain(
       "import com.nanofuzz.runtime.FuzzTestResult;\nimport com.nanofuzz.runtime.ValidatorResult;\n"
@@ -146,9 +210,21 @@ describe("src/fuzzer/synthesis/ValidatorSynthesizer", () => {
     expect(result.skeleton).toContain(
       "func AddValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {"
     );
+    expect(result.skeleton).toContain(
+      "if r.Timeout || r.Exception { return runtime.Fail }"
+    );
+    expect(result.skeleton.indexOf("if r.Timeout || r.Exception")).toBeLessThan(
+      result.skeleton.indexOf("out := r.Out.(int)")
+    );
+    expect(result.skeleton.indexOf("if r.Timeout || r.Exception")).toBeLessThan(
+      result.skeleton.indexOf("a := r.In[0].(int)")
+    );
     expect(result.skeleton).toContain("a := r.In[0].(int)");
     expect(result.skeleton).toContain("b := r.In[1].(float64)");
     expect(result.skeleton).toContain("out := r.Out.(int)");
+    expect(result.skeleton).toContain(
+      '// runtime.Assert(out == expected, "Unexpected output")'
+    );
     expect(result.skeleton).toContain("return runtime.Pass");
     expect(result.fullTemplate).toContain(
       'import "github.com/nanofuzz/runtime"'
@@ -184,6 +260,17 @@ func Process(u User, items []string, lookup map[string]int, ptr *int) *User {
     expect(result.skeleton).toContain(
       "def addValidator(r: FuzzTestResult) -> bool {"
     );
+    expect(result.skeleton).toContain(
+      "if (r.is_timeout() || r.is_exception()) { return false; }"
+    );
+    expect(
+      result.skeleton.indexOf("if (r.is_timeout() || r.is_exception())")
+    ).toBeLessThan(
+      result.skeleton.indexOf("var out: int = r.get_out_string();")
+    );
+    expect(
+      result.skeleton.indexOf("if (r.is_timeout() || r.is_exception())")
+    ).toBeLessThan(result.skeleton.indexOf("var a: int = r.get_in_string(0);"));
     expect(result.skeleton).toContain("var a: int = r.get_in_string(0);");
     expect(result.skeleton).toContain("var b: float = r.get_in_string(1);");
     expect(result.skeleton).toContain("var out: int = r.get_out_string();");
