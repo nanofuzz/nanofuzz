@@ -524,18 +524,18 @@ function generateGoHarnessSource(
 
   let fnCallCode: string;
   if (isVoid) {
-    fnCallCode = `\t\t\t${fnName}(${callArgs.join(", ")})\n\t\t\tsingleOut = nil`;
+    fnCallCode = `\t\t\t${fnName}(${callArgs.join(", ")})\n\t\t\treturn nil`;
   } else if (isTuple) {
     const childrenCount = returnArg?.getChildren().length ?? 2;
     const retVars = Array.from(
       { length: childrenCount },
       (_, idx) => `r${idx}`
     );
-    fnCallCode = `\t\t\t${retVars.join(", ")} := ${fnName}(${callArgs.join(", ")})\n\t\t\tsingleOut = []any{${retVars.join(", ")}}`;
+    fnCallCode = `\t\t\t${retVars.join(", ")} := ${fnName}(${callArgs.join(", ")})\n\t\t\treturn []any{${retVars.join(", ")}}`;
   } else if (isTransformer) {
-    fnCallCode = `\t\t\tsingleOut = []any{${fnName}(${callArgs.join(", ")})}`;
+    fnCallCode = `\t\t\treturn []any{${fnName}(${callArgs.join(", ")})}`;
   } else {
-    fnCallCode = `\t\t\tsingleOut = ${fnName}(${callArgs.join(", ")})`;
+    fnCallCode = `\t\t\treturn ${fnName}(${callArgs.join(", ")})`;
   }
 
   // Validators
@@ -574,7 +574,9 @@ function generateGoHarnessSource(
 \t\t\t\tTimeout: isTimeout,
 \t\t\t\tExceptionDetails: details,
 \t\t\t}
-\t\t\tfunc() {
+			vOutcome, vTimedOut := invokeWithTimeout(func() any {
+				validatorsRes := make(map[string]ValidatorResult)
+				func() {
 \t\t\t\tdefer func() {
 \t\t\t\t\tif r := recover(); r != nil {
 \t\t\t\t\t\tif u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
@@ -615,7 +617,19 @@ function generateGoHarnessSource(
         vRes := ${v.name}(ftr)
         if validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
         validatorsRes["${v.name}"] = ValidatorResult{Tag: "value", Value: vRes}
-\t\t\t}()
+				}()
+				return validatorsRes["${v.name}"]
+			}, input.Timeout)
+			if validatorsRes == nil { validatorsRes = make(map[string]ValidatorResult) }
+			if vTimedOut {
+				validatorsRes["${v.name}"] = ValidatorResult{Tag: "timeout"}
+			} else if vOutcome.panicked != nil {
+				validatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: fmt.Sprint(vOutcome.panicked)}
+			} else if result, ok := vOutcome.value.(ValidatorResult); ok {
+				validatorsRes["${v.name}"] = result
+			} else {
+				validatorsRes["${v.name}"] = ValidatorResult{Tag: "error", Message: "invalid validator outcome"}
+			}
 \t\t}`);
   }
 
