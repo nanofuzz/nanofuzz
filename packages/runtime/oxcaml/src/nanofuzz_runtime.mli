@@ -122,10 +122,12 @@ module Coverage : sig
   val hit_stmt : int -> int -> unit
   val hit_fn : int -> int -> unit
   val hit_branch : int -> int -> int -> unit
+  val saturating_increment : int -> int
+  val initialize : (int * string * int * int * (int * int) list) list -> unit
   val reset : unit -> unit
   val take_file_hits : int -> string -> (int * int) list -> file_coverage
   val take_multi_hits :
-    (int * string * (int * int) list) list -> (string, file_coverage) Hashtbl.t
+    (int * string * int * int * (int * int) list) list -> (string, file_coverage) Hashtbl.t
   val file_coverage_to_yojson : file_coverage -> Yojson.Safe.t
   val file_coverage_to_msgpck : file_coverage -> Msgpck.t
 end

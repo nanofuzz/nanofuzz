@@ -36,9 +36,11 @@ let send_msgpck oc (msg : Msgpck.t) =
   let bytes_buf = Msgpck.String.to_string msg in
   write_msg oc (Bytes.to_string bytes_buf)
 
-let manifest : (int * string * (int * int) list) list = [
+let manifest : (int * string * int * int * (int * int) list) list = [
   /* __NANOFUZZ_COVERAGE_MANIFEST__ */
 ]
+
+let () = Coverage.initialize manifest
 
 let cov_to_msgpck () : Msgpck.t =
   let map = Coverage.take_multi_hits manifest in
