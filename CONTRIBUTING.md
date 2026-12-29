@@ -29,6 +29,7 @@ Be sure you have these tools installed:
 - [python][] v3.13+
 - [Rust][] v1.80+ (cargo & rustc)
 - [Java][] JDK 17+ & [Maven][] v3.8+
+- OCaml compiler (`ocamlc`) v4.08.0+ & Dune v2.9+ (for OCaml/OxCaml)
 - [Go][] v1.22+ (go)
 - [Virgil][] (only on Linux and MacOS)
 
