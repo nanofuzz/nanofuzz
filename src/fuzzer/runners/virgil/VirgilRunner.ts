@@ -136,14 +136,13 @@ export class VirgilRunner extends AbstractRunner {
     }
     if (error.name === PutTimeoutName || error.message === "PutTimeout") {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     if (hostStderr.includes("UnsatisfiedAssumption")) {
       return {
         results: [{ tag: "skip", message: hostStderr.trim() }],
         seq,
         runTime: 0,
-        env: {},
       };
     }
     this.recordRestart("crash");
@@ -164,7 +163,6 @@ export class VirgilRunner extends AbstractRunner {
         ],
         seq,
         runTime: 0,
-        env: {},
       };
     }
     return {
@@ -178,7 +176,6 @@ export class VirgilRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

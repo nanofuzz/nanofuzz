@@ -1408,7 +1408,7 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     const runner = new TestableRustRunner("dummy.rs", "sample");
 
     // host returns empty results []
-    const mockHost1 = new MockRustHost({ seq: 0, results: [] });
+    const mockHost1 = new MockRustHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -1420,14 +1420,14 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockRustHost({ seq: 1 });
+    const mockHost2 = new MockRustHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "sample" did not return valid results array'
+        'Runner "sample" returned an invalid host response'
       );
     }
 

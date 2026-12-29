@@ -128,7 +128,7 @@ export class RustRunner extends AbstractRunner {
         this.killHost();
       }
     }
-    return { results, seq, runTime, env: {} };
+    return { results, seq, runTime };
   } // fn: run
 
   protected override _encodeRunInput(input: RunnerInput): Buffer {
@@ -168,7 +168,7 @@ export class RustRunner extends AbstractRunner {
     }
     if (error.name === PutTimeoutName) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     this.recordRestart("crash");
     const diag = getSanitizerAdapter(this._sanitizerName).parseAbort(
@@ -188,7 +188,6 @@ export class RustRunner extends AbstractRunner {
         ],
         seq,
         runTime: 0,
-        env: {},
       };
     }
     return {
@@ -202,7 +201,6 @@ export class RustRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

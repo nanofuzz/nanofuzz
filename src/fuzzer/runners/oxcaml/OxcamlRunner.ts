@@ -145,7 +145,7 @@ export class OxcamlRunner extends AbstractRunner {
     }
     if (error.name === PutTimeoutName) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     this.recordRestart("crash");
     return {
@@ -159,7 +159,6 @@ export class OxcamlRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

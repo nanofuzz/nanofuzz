@@ -1355,7 +1355,7 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     const runner = new TestableOxcamlRunner("dummy.ml", "double_fn");
 
     // host returns empty results []
-    const mockHost1 = new MockOxcamlHost({ seq: 0, results: [] });
+    const mockHost1 = new MockOxcamlHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -1367,20 +1367,21 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockOxcamlHost({ seq: 1 });
+    const mockHost2 = new MockOxcamlHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "double_fn" did not return valid results array'
+        'Runner "double_fn" returned an invalid host response'
       );
     }
 
     // host returns mismatched repetition count (requested 4, returned 2)
     const mockHost3 = new MockOxcamlHost({
       seq: 2,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },

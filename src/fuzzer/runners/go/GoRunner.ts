@@ -133,7 +133,7 @@ export class GoRunner extends AbstractRunner {
       (error.name === PutTimeoutName || error.message === "PutTimeout")
     ) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     const err = error instanceof Error ? error : new Error(String(error));
     this.recordRestart("crash");
@@ -149,7 +149,6 @@ export class GoRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

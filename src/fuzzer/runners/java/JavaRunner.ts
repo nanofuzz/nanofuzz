@@ -227,7 +227,7 @@ export class JavaRunner extends AbstractRunner {
       error.name === "PutTimeout" || error.message.includes("did not respond");
     if (isTimeout) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     this.recordRestart("crash");
     return {
@@ -241,7 +241,6 @@ export class JavaRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

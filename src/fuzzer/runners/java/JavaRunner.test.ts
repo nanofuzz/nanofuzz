@@ -1147,7 +1147,7 @@ public class PackagedGen {
     await runner.onRunEnd();
   });
 
-  it("error when host returns empty or undefined or mismatched results", async () => {
+  it("rejects malformed host responses and result items", async () => {
     class MockJavaHost extends JavaHost {
       private _payload: unknown;
 
@@ -1178,8 +1178,8 @@ public class PackagedGen {
 
     const runner = new TestableJavaRunner("Dummy.java", "compute");
 
-    // host returns empty results []
-    const mockHost1 = new MockJavaHost({ seq: 0, results: [] });
+    // Structurally valid response with the wrong result count is rejected
+    const mockHost1 = new MockJavaHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -1190,27 +1190,70 @@ public class PackagedGen {
       );
     }
 
-    // host returns results === undefined
-    const mockHost2 = new MockJavaHost({ seq: 1 });
+    // The response must include a sequence number.
+    const mockHost2 = new MockJavaHost({
+      runTime: 0,
+      results: [{ tag: "value", value: 1 }],
+    });
     runner.setMockHost(mockHost2);
-    const resUndefined = await runner.run([1], 2000);
-    expect(resUndefined.results.length).toBe(1);
-    expect(resUndefined.results[0].tag).toBe("error");
-    if (resUndefined.results[0].tag === "error") {
-      expect(resUndefined.results[0].message).toContain(
-        'Runner "compute" did not return valid results array'
+    const resMissingSeq = await runner.run([1], 2000);
+    expect(resMissingSeq.results[0].tag).toBe("error");
+    if (resMissingSeq.results[0].tag === "error") {
+      expect(resMissingSeq.results[0].message).toContain(
+        'Runner "compute" returned an invalid host response'
       );
     }
 
-    // host returns mismatched repetition count (requested 4, returned 2)
+    // The response must include a runtime.
     const mockHost3 = new MockJavaHost({
       seq: 2,
+      results: [{ tag: "value", value: 1 }],
+    });
+    runner.setMockHost(mockHost3);
+    const resMissingRunTime = await runner.run([1], 2000);
+    expect(resMissingRunTime.results[0].tag).toBe("error");
+    if (resMissingRunTime.results[0].tag === "error") {
+      expect(resMissingRunTime.results[0].message).toContain(
+        'Runner "compute" returned an invalid host response'
+      );
+    }
+
+    // The response must include a results array.
+    const mockHost4 = new MockJavaHost({ seq: 3, runTime: 0 });
+    runner.setMockHost(mockHost4);
+    const resMissingResults = await runner.run([1], 2000);
+    expect(resMissingResults.results[0].tag).toBe("error");
+    if (resMissingResults.results[0].tag === "error") {
+      expect(resMissingResults.results[0].message).toContain(
+        'Runner "compute" returned an invalid host response'
+      );
+    }
+
+    // A tagged item must include the fields required by its tag.
+    const mockHost5 = new MockJavaHost({
+      seq: 4,
+      runTime: 0,
+      results: [{ tag: "value" }],
+    });
+    runner.setMockHost(mockHost5);
+    const resMissingValue = await runner.run([1], 2000);
+    expect(resMissingValue.results[0].tag).toBe("error");
+    if (resMissingValue.results[0].tag === "error") {
+      expect(resMissingValue.results[0].message).toContain(
+        'Runner "compute" returned an invalid host response'
+      );
+    }
+
+    // A structurally valid response with mismatched repetitions is rejected.
+    const mockHost6 = new MockJavaHost({
+      seq: 5,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },
       ],
     });
-    runner.setMockHost(mockHost3);
+    runner.setMockHost(mockHost6);
     const resMismatched = await runner.run([1], 2000, [], {}, 4);
     expect(resMismatched.results.length).toBe(1);
     expect(resMismatched.results[0].tag).toBe("error");
@@ -1219,6 +1262,33 @@ public class PackagedGen {
         'Runner "compute" returned 2 results, expected 4'
       );
     }
+
+    const mockHost7 = new MockJavaHost({
+      seq: -2,
+      runTime: 0,
+      results: [{ tag: "value", value: 1 }],
+    });
+    runner.setMockHost(mockHost7);
+    const resNegativeSeq = await runner.run([1], 2000);
+    expect(resNegativeSeq.results[0].tag).toBe("error");
+    if (resNegativeSeq.results[0].tag === "error") {
+      expect(resNegativeSeq.results[0].message).toBe(
+        "Internal error: RunnerResult seq# does not match RunnerInput"
+      );
+    }
+
+    const mockHost8 = new MockJavaHost({
+      seq: -1,
+      runTime: 0,
+      results: [{ tag: "value", value: 1 }],
+    });
+    runner.setMockHost(mockHost8);
+    const resSentinelSeq = await runner.run([1], 2000);
+    expect(resSentinelSeq).toEqual({
+      results: [{ tag: "value", value: 1 }],
+      seq: -1,
+      runTime: 0,
+    });
   });
 });
 

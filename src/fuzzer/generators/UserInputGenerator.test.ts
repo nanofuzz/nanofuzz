@@ -32,7 +32,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -83,7 +82,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
       ],
       seq: 1,
       runTime: 0,
-      env: {},
     }));
     const gen = new UserInputGenerator(fnDef, "seed123", mockRunner);
     gen.onRunStart(
@@ -118,14 +116,12 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           ],
           seq: 1,
           runTime: 1,
-          env: {},
         };
       }
       return {
         results: [],
         seq: 2,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -163,7 +159,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         results: undefined!,
         seq: 1,
         runTime: 0,
-        env: {},
       };
     });
 
@@ -221,7 +216,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           ],
           seq: 1,
           runTime: 1,
-          env: {},
         };
       }
       // Generator voluntarily exhausts by returning undefined (or null)
@@ -234,7 +228,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 2,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -274,7 +267,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -318,7 +310,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
           ],
           seq: 1,
           runTime: 1,
-          env: {},
         };
       }
       return {
@@ -330,7 +321,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 2,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -362,7 +352,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -395,7 +384,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -427,7 +415,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -460,7 +447,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
@@ -505,7 +491,6 @@ describe("fuzzer/generators/UserInputGenerator:", () => {
         ],
         seq: 1,
         runTime: 1,
-        env: {},
       };
     });
 
