@@ -1046,9 +1046,13 @@ public class PackagedGen {
       const itemCov = batchRes.results[i].coverageData;
       expect(itemCov).toBeDefined();
       expect(itemCov).toEqual(firstCov);
+      if (i > 0) {
+        expect(itemCov).not.toBe(firstCov);
+      }
       expect(isCoverageHits(itemCov)).toBeTrue();
       if (isCoverageHits(itemCov)) {
         const fileCov = Object.values(itemCov)[0];
+        expect(Object.keys(fileCov).sort()).toEqual(["b", "f", "s"]);
         expect(fileCov.s["0"]).toBe(0);
         expect(fileCov.s["1"]).toBe(1);
       }
