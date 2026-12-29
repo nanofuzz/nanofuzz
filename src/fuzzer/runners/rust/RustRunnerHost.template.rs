@@ -89,6 +89,8 @@ enum RunnerResultItemPayload {
 struct RunnerResultPayload {
     results: Vec<RunnerResultItemPayload>,
     seq: i64,
+    #[serde(rename = "runTime")]
+    run_time: f64,
 }
 
 fn write_msg(msg: &[u8]) -> io::Result<()> {
@@ -300,6 +302,7 @@ fn main() -> io::Result<()> {
                         coverage_data: None,
                     }],
                     seq: -1,
+                    run_time: 0.0,
                 };
                 write_msg(&rmp_serde::to_vec_named(&resp).unwrap())?;
                 continue;
@@ -313,6 +316,7 @@ fn main() -> io::Result<()> {
             }
         }
 
+        let start_run = std::time::Instant::now();
         let reps = if input.repetitions < 1 {
             1
         } else {
@@ -322,7 +326,6 @@ fn main() -> io::Result<()> {
 
         for _ in 0..reps {
             reset_coverage();
-
             let thread_input = input.clone();
             let put_res = invoke_with_timeout(
                 move || -> Result<Vec<serde_json::Value>, String> {
@@ -413,10 +416,11 @@ fn main() -> io::Result<()> {
                 }
             }
         }
-
+        let run_time = start_run.elapsed().as_secs_f64() * 1000.0;
         let response = RunnerResultPayload {
             results,
             seq: input.seq,
+            run_time,
         };
 
         let msg_bytes = match rmp_serde::to_vec_named(&response) {
@@ -434,6 +438,7 @@ fn main() -> io::Result<()> {
                         coverage_data: None,
                     }],
                     seq: input.seq,
+                    run_time: 0.0,
                 };
                 rmp_serde::to_vec_named(&err_resp).unwrap_or_default()
             }

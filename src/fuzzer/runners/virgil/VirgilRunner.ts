@@ -135,15 +135,18 @@ export class VirgilRunner extends AbstractRunner {
       throw error;
     }
     if (error.name === PutTimeoutName || error.message === "PutTimeout") {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
     if (hostStderr.includes("UnsatisfiedAssumption")) {
       return {
         results: [{ tag: "skip", message: hostStderr.trim() }],
         seq,
+        runTime: 0,
         env: {},
       };
     }
+    this.recordRestart("crash");
     if (
       hostStderr.trim().length > 0 ||
       (hostExitCode !== null && hostExitCode !== 0)
@@ -160,6 +163,7 @@ export class VirgilRunner extends AbstractRunner {
           },
         ],
         seq,
+        runTime: 0,
         env: {},
       };
     }
@@ -173,6 +177,7 @@ export class VirgilRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError

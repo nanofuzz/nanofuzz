@@ -688,8 +688,10 @@ pub fn is_greater_than_ten(r: &FuzzTestResult) -> &'static str {
     // Call that times out
     const timeoutRes = await runner.run([true, 10], 100);
     expect(timeoutRes.results[0].tag).toBe("timeout");
+    expect(runner.restarts.length).toBe(1);
+    expect(runner.pid).toBeUndefined();
 
-    // Next call spawns a fresh host and succeeds
+    // Next call succeeds after the host restarts
     const okRes = await runner.run([false, 10], 5000);
     expect(okRes.results[0].tag).toBe("value");
     if (okRes.results[0].tag === "value") {
@@ -1297,6 +1299,8 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     // First call causes fatal process exit
     const crashRes = await runner.run([true], 5000);
     expect(crashRes.results[0].tag).toBe("error");
+    expect(runner.restarts.length).toBe(1);
+    expect(runner.restarts[0].reason).toBe("crash");
 
     // Second call should automatically respawn host and succeed
     const okRes = await runner.run([false], 5000);
@@ -1304,6 +1308,7 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     if (okRes.results[0].tag === "value") {
       expect(okRes.results[0].value).toBe("recovered");
     }
+    expect(runner.restarts.length).toBe(1);
 
     await runner.onRunEnd();
   });
@@ -1384,9 +1389,10 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     // RustRunner receives and preserves one host result per repetition.
     runner.setMockHost(
       new MockRustHost([
-        { seq: 2, results: [{ tag: "value", value: 1 }] },
+        { seq: 2, runTime: 1, results: [{ tag: "value", value: 1 }] },
         {
           seq: 3,
+          runTime: 1,
           results: [
             { tag: "value", value: 2 },
             { tag: "value", value: 3 },
@@ -1396,8 +1402,8 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     );
     runner.queueMockHosts([
       new MockRustHost([
-        { seq: 4, results: [{ tag: "value", value: 4 }] },
-        { seq: 5, results: [{ tag: "value", value: 5 }] },
+        { seq: 4, runTime: 1, results: [{ tag: "value", value: 4 }] },
+        { seq: 5, runTime: 1, results: [{ tag: "value", value: 5 }] },
       ]),
     ]);
     const resMismatched = await runner.run([1], 2000, [], {}, 4);

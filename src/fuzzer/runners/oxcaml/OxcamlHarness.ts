@@ -82,6 +82,8 @@ export function buildOxcamlHarness(
     {
       fileId: 0,
       filePath: normTarget,
+      statementCount: Object.keys(targetCov.staticCov.s).length,
+      functionCount: Object.keys(targetCov.staticCov.f).length,
       branchArms: targetCov.branchArms,
     },
   ];
@@ -180,6 +182,8 @@ export function buildOxcamlHarness(
     manifestEntries.push({
       fileId,
       filePath: localFile,
+      statementCount: Object.keys(localCov.staticCov.s).length,
+      functionCount: Object.keys(localCov.staticCov.f).length,
       branchArms: localCov.branchArms,
     });
     const instPath = path.join(harnessDir, path.basename(localFile));
@@ -208,6 +212,8 @@ export function buildOxcamlHarness(
       manifestEntries.push({
         fileId,
         filePath: item.origPath,
+        statementCount: Object.keys(extCov.staticCov.s).length,
+        functionCount: Object.keys(extCov.staticCov.f).length,
         branchArms: extCov.branchArms,
       });
       vendoredFilesToWrite.push({
@@ -970,7 +976,7 @@ function generateHarnessSource(
   // Coverage manifest entries
   const manifestLines = (manifestEntries ?? []).map((e) => {
     const armStrs = e.branchArms.map(([bid, c]) => `(${bid}, ${c})`);
-    return `  (${e.fileId}, "${e.filePath.replace(/\\/g, "/")}", [${armStrs.join("; ")}]);`;
+    return `  (${e.fileId}, "${e.filePath.replace(/\\/g, "/")}", ${e.statementCount}, ${e.functionCount}, [${armStrs.join("; ")}]);`;
   });
 
   const staticCovJson = JSON.stringify(staticCovMap ?? {});
@@ -2142,6 +2148,8 @@ function findMliFilesRecursive(dir: string): string[] {
 export type CoverageManifestEntry = {
   fileId: number;
   filePath: string;
+  statementCount: number;
+  functionCount: number;
   branchArms: Array<[number, number]>;
 };
 

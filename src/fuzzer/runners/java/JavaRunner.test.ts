@@ -900,6 +900,44 @@ public class PackagedIpc {
     await runner.onRunEnd();
   });
 
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const javaPath = path.join(tempDir, "RepsTimeoutTest.java");
+    fs.writeFileSync(
+      javaPath,
+      `public class RepsTimeoutTest {
+    public static int slowOrFast(boolean hang, int a) {
+        if (hang) {
+            while (true) {}
+        }
+        try {
+            Thread.sleep(200);
+        } catch (InterruptedException e) {}
+        return a + 1;
+    }
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(javaPath, "java");
+    const fnDef = program.functionsExported["slowOrFast"];
+    const env = createTestEnv(fnDef);
+
+    const runner = new JavaRunner(javaPath, "slowOrFast", env);
+    await runner.onRunStart();
+
+    // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+    const res = await runner.run([false, 10], 500, [], undefined, 3);
+    expect(res.results.length).toBe(3);
+    for (const item of res.results) {
+      expect(item.tag).toBe("value");
+      if (item.tag === "value") {
+        expect(item.value).toBe(11);
+      }
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("handles target functions that print to System.out without breaking protocol", async () => {
     const javaPath = path.join(tempDir, "PrintTest.java");
     fs.writeFileSync(

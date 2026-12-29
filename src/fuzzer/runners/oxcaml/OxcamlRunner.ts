@@ -144,8 +144,10 @@ export class OxcamlRunner extends AbstractRunner {
       throw error;
     }
     if (error.name === PutTimeoutName) {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
+    this.recordRestart("crash");
     return {
       results: [
         {
@@ -156,6 +158,7 @@ export class OxcamlRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError
@@ -240,6 +243,13 @@ export class OxcamlRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: killHost
+
+  /**
+   * Returns the PID of the spawned OCaml host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 
   /**
    * Cleans up the host process after test execution finishes.

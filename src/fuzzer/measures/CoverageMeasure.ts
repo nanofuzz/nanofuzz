@@ -44,6 +44,8 @@ export class CoverageMeasure extends AbstractMeasure {
   protected _slots: CoverageSlot[] = [];
   protected _globalHitCounts = new Uint32Array(8192);
   protected _currentTestHitSlots: number[] = [];
+  protected _branchesTotal = 0;
+  protected _branchesCovered = 0;
   protected _coverageMap?: CoverageHitsMap;
 
   /**
@@ -72,6 +74,8 @@ export class CoverageMeasure extends AbstractMeasure {
     this._slots = [];
     this._globalHitCounts = new Uint32Array(8192);
     this._currentTestHitSlots = [];
+    this._branchesTotal = 0;
+    this._branchesCovered = 0;
     this._coverageMap = undefined;
 
     const runnerList = Array.isArray(runners) ? runners : [runners];
@@ -247,6 +251,9 @@ export class CoverageMeasure extends AbstractMeasure {
       const slot = hitSlots[i];
       if (this._globalHitCounts[slot] === 0) {
         globalDelta++;
+        if (this._slots[slot]?.type === "b") {
+          this._branchesCovered++;
+        }
       }
       this._globalHitCounts[slot]++;
     }
@@ -391,6 +398,21 @@ export class CoverageMeasure extends AbstractMeasure {
     }
     throw new Error(`No coverage data for "${tick}"`);
   } // fn: getCoverage
+
+  /**
+   * Returns current branch coverage summary in O(1) time without building full CoverageMap.
+   *
+   * @returns number of branches covered and total branches
+   */
+  public getBranchCoverageSummary(): {
+    branchesCovered: number;
+    branchesTotal: number;
+  } {
+    return {
+      branchesCovered: this._branchesCovered,
+      branchesTotal: this._branchesTotal,
+    };
+  } // fn: getBranchCoverageSummary
 
   /**
    * Retrieves the deduplicated slot IDs reached by one test.
@@ -610,7 +632,7 @@ export class CoverageMeasure extends AbstractMeasure {
       b[bKey] = [...fileData.b[bKey]];
     }
     return { ...fileData, s: { ...fileData.s }, f: { ...fileData.f }, b };
-  } // fn: file_snapshot
+  } // fn: _fileSnapshot
 
   /**
    * Merges positive hit counters from another map into an accumulated map.
@@ -758,6 +780,9 @@ export class CoverageMeasure extends AbstractMeasure {
   ): number {
     const slot = this._slots.length;
     this._slots.push({ entry, type, id });
+    if (type === "b") {
+      this._branchesTotal++;
+    }
     if (slot >= this._globalHitCounts.length) {
       const nextCap = Math.max(this._globalHitCounts.length * 2, slot + 1);
       const newCounts = new Uint32Array(nextCap);

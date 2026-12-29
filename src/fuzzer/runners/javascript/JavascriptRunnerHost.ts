@@ -207,6 +207,7 @@ async function main() {
       continue;
     }
 
+    const startHostExec = performance.now();
     const repetitions = Math.max(1, input.repetitions);
 
     const results: Array<{
@@ -339,9 +340,12 @@ async function main() {
       }
     }
 
+    const runTime = performance.now() - startHostExec;
+
     sendMsg({
       results,
       seq: input.seq,
+      runTime,
     });
   }
 } // fn: main

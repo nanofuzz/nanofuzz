@@ -44,6 +44,7 @@ type RunnerResultItemPayload struct {
 type RunnerResultPayload struct {
 	Results []RunnerResultItemPayload `json:"results"`
 	Seq     int64                     `json:"seq"`
+	RunTime float64                   `json:"runTime"`
 }
 
 func writeMsg(payload any) error {
@@ -108,7 +109,8 @@ func main() {
 						Source:  "put",
 					},
 				},
-				Seq: -1,
+				Seq:     -1,
+				RunTime: 0,
 			}
 			_ = writeMsg(resp)
 			continue
@@ -125,6 +127,7 @@ func main() {
 
 		/* __NANOFUZZ_ARG_CONVERSIONS__ */
 
+		startRun := time.Now()
 		reps := input.Repetitions
 		if reps < 1 {
 			reps = 1
@@ -231,6 +234,7 @@ func main() {
 		resp := RunnerResultPayload{
 			Results: results,
 			Seq:     input.Seq,
+			RunTime: float64(time.Since(startRun).Microseconds()) / 1000.0,
 		}
 		_ = writeMsg(resp)
 	}

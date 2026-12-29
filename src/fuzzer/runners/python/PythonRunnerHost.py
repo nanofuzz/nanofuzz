@@ -86,6 +86,7 @@ import ctypes
 import sysconfig
 import inspect
 import asyncio
+import time
 
 
 # autopep8: on
@@ -207,6 +208,7 @@ class RunnerResultItem(TypedDict, total=False):
 class RunnerResult(TypedDict):
     results: List[RunnerResultItem]
     seq: int
+    runTime: float
 
 
 class RunnerErrorResult(TypedDict, total=False):
@@ -216,6 +218,7 @@ class RunnerErrorResult(TypedDict, total=False):
     stack: str
     source: Literal["put", "host"]
     seq: int
+    runTime: float
     coverageData: dict[str, CoverageHitsMap]
     validators: dict[str, Any]
 
@@ -1195,6 +1198,8 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
         error = e
         error_name = "ArgumentError"
 
+    start_host_exec = time.perf_counter()
+    run_time = 0.0
     repetitions = int(input.get("repetitions", 1))
     results: List[RunnerResultItem] = []
     req_validators = input.get("validators", [])
@@ -1364,9 +1369,11 @@ def run_put(input: RunnerInput, filename: str, fnname: str, fn: Any, cov: covera
                 item_res["coverageData"] = r_cov_map
             results.append(item_res)
 
+            run_time = (time.perf_counter() - start_host_exec) * 1000.0
     return {
         "results": results,
         "seq": input["seq"],
+        "runTime": run_time,
     }
 
 
@@ -1386,8 +1393,10 @@ def send_msg(data: Any) -> None:
             data, default=default_serializer, use_bin_type=True))
     except Exception as e:
         seq = -1
+        run_time = None
         if isinstance(data, dict):
             seq = data.get("seq", -1)
+            run_time = data.get("runTime")
         err_item = {
             "tag": "error",
             "name": type(e).__name__,
@@ -1399,6 +1408,7 @@ def send_msg(data: Any) -> None:
         err_res = {
             "results": [err_item],
             "seq": seq,
+            "runTime": run_time,
         }
         try:
             msg = cast(bytes, msgpack.packb(
@@ -1413,6 +1423,7 @@ def send_msg(data: Any) -> None:
                     "validators": {},
                 }],
                 "seq": seq,
+                "runTime": run_time,
             }, default=default_serializer, use_bin_type=True))
     logging.debug(f"[{pid}]  - Writing {len(msg)} bytes")
     real_stdout.write(struct.pack('>I', len(msg)))  # payload size

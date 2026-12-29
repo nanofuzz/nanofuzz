@@ -155,8 +155,10 @@ export class PythonRunner extends AbstractRunner {
       throw error;
     }
     if (error.name === PutTimeoutName) {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
+    this.recordRestart("crash");
     return {
       results: [
         {
@@ -167,6 +169,7 @@ export class PythonRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError
@@ -605,6 +608,13 @@ export class PythonRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: _killHost
+
+  /**
+   * Returns the PID of the spawned Python host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 } // class: PythonRunner
 
 /**

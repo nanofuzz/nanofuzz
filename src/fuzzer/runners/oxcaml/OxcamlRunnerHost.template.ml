@@ -1,5 +1,7 @@
 open Nanofuzz_runtime
 
+exception Put_timeout
+
 let read_exact ic len =
   let buf = Bytes.create len in
   really_input ic buf 0 len;
@@ -34,9 +36,11 @@ let send_msgpck oc (msg : Msgpck.t) =
   let bytes_buf = Msgpck.String.to_string msg in
   write_msg oc (Bytes.to_string bytes_buf)
 
-let manifest : (int * string * (int * int) list) list = [
+let manifest : (int * string * int * int * (int * int) list) list = [
   /* __NANOFUZZ_COVERAGE_MANIFEST__ */
 ]
+
+let () = Coverage.initialize manifest
 
 let cov_to_msgpck () : Msgpck.t =
   let map = Coverage.take_multi_hits manifest in
@@ -190,6 +194,7 @@ let () =
             (Msgpck.String "message", Msgpck.String ("Failed to parse payload: " ^ Printexc.to_string exn));
             (Msgpck.String "source", Msgpck.String "put");
             (Msgpck.String "seq", Msgpck.Int (-1));
+            (Msgpck.String "runTime", Msgpck.Float 0.0);
           ] in
           send_msgpck stdout err_resp;
           Msgpck.Nil
@@ -222,6 +227,7 @@ let () =
           | Msgpck.Int r -> max 1 r
           | _ -> 1
         in
+        let start_run = Unix.gettimeofday () in
         let results = ref [] in
         for _rep = 1 to repetitions do
           Coverage.reset ();
@@ -337,6 +343,7 @@ let () =
         let response = Msgpck.Map [
           (Msgpck.String "results", Msgpck.List (List.rev !results));
           (Msgpck.String "seq", Msgpck.Int seq);
+          (Msgpck.String "runTime", Msgpck.Float ((Unix.gettimeofday () -. start_run) *. 1000.0));
         ] in
         send_msgpck stdout response;
         loop ()

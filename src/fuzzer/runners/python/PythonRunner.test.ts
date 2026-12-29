@@ -3,18 +3,13 @@ import { PythonHost, PythonEnv } from "./PythonHost";
 import { pythonModuleFor } from "./PythonModule";
 import { RunnerResultItem } from "../Types";
 import * as JSONN from "../../../Jsonn";
-import {
-  FuzzEnv,
-  FuzzGeneratorStatsBase,
-  FuzzStopReason,
-  FuzzTestResult,
-  FuzzTestResults,
-} from "../../Types";
+import { FuzzEnv, FuzzTestResult } from "../../Types";
 import { FunctionDef } from "../../analysis/FunctionDef";
 import {
   CoverageMeasure,
   isCoverageHits,
 } from "../../measures/CoverageMeasure";
+import { resultsStub as makeResultsStub } from "../../measures/CoverageMeasureTestHelper";
 import { findInAncestor, normalizePathForKey } from "../../Util";
 import { ArgDef } from "../../analysis/ArgDef";
 import { ArgTag } from "../../analysis/Types";
@@ -671,6 +666,29 @@ def timeout_validator(r) -> str:
       );
     });
 
+    it("reports a PUT timeout when the PUT catches Exception", async () => {
+      const result = await runInProject(
+        {
+          "pkg/__init__.py": "",
+          "pkg/target.py": `def catches_timeout() -> int:
+    try:
+        while True:
+            pass
+    except Exception:
+        return 1
+`,
+        },
+        {
+          file: "pkg/target.py",
+          fn: "catches_timeout",
+          args: [],
+          timeout: 100,
+        }
+      );
+
+      expect(result.tag).toBe("timeout");
+    });
+
     it("captures unhandled exception and timeout in Python property validator", async () => {
       const result = await runInProject(
         {
@@ -1316,8 +1334,11 @@ def loop_timeout(n: int) -> int:
       await runner.onRunStart();
 
       // First run times out in-host
+      const initialPid = runner.pid;
       const timeoutRes = await runner.run([5], 100);
       expect(timeoutRes.results[0].tag).toBe("timeout");
+      expect(runner.restarts.length).toBe(0);
+      expect(runner.pid).toBe(initialPid);
       expect(runner.coverageInfo).toBeDefined();
 
       // Second run after timeout reuses same host and succeeds
@@ -1325,6 +1346,68 @@ def loop_timeout(n: int) -> int:
       expect(fastRes.results[0].tag).toBe("value");
 
       await runner.onRunEnd();
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("handles hanging property validator with in-host timeout without restarting process", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-val-timeout-");
+    const pyPath = path.join(tmpDir, "val_timeout_test.py");
+    const pyCode = `
+def add_one(n: int) -> int:
+    return n + 1
+
+def add_oneValidator(r) -> str:
+    while True:
+        pass
+    return "pass"
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def add_one(n: int) -> int:
+    pass
+
+def add_oneValidator(r) -> str:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["add_one"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "add_one", env);
+      await runner.onRunStart();
+
+      try {
+        const initialPid = runner.pid;
+        const res = await runner.run([5], 100, ["add_oneValidator"]);
+        expect(res.results[0].tag).toBe("value");
+        if (res.results[0].tag === "value") {
+          expect(res.results[0].value).toBe(6);
+        }
+        expect(res.results[0].validators?.["add_oneValidator"]).toEqual({
+          tag: "timeout",
+        });
+        expect(runner.restarts.length).toBe(0);
+        expect(runner.pid).toBe(initialPid);
+      } finally {
+        await runner.onRunEnd();
+      }
     } finally {
       try {
         fs.rmSync(tmpDir, {
@@ -1379,6 +1462,67 @@ def catches_timeout(n: int) -> int:
         if (fastResult.tag === "value") {
           expect(fastResult.value).toBe(7);
         }
+      } finally {
+        await runner.onRunEnd();
+      }
+    } finally {
+      try {
+        fs.rmSync(tmpDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  it("handles repeated executions where each repetition gets its own timeout", async () => {
+    const tmpDir = getTmpDir("nanofuzz-runner-reps-timeout-");
+    const pyPath = path.join(tmpDir, "reps_timeout_test.py");
+    const pyCode = `
+import time
+
+def slow_or_fast(hang: bool, a: int) -> int:
+    if hang:
+        while True:
+            pass
+    time.sleep(0.2)
+    return a + 1
+`;
+    fs.writeFileSync(pyPath, pyCode);
+
+    try {
+      const srcCode = `
+def slow_or_fast(hang: bool, a: int) -> int:
+    pass
+`;
+      const program = ProgramFactory.fromSource(
+        () => srcCode,
+        "python",
+        pyPath
+      );
+      const fnDef = program.functionsExported["slow_or_fast"];
+      const env = createFuzzEnv(fnDef);
+
+      const runner = new PythonRunner(pyPath, "slow_or_fast", env);
+      await runner.onRunStart();
+
+      try {
+        const initialPid = runner.pid;
+        // Each repetition sleeps 200ms; the 500ms timeout is per repetition, not for the 600ms batch.
+        const res = await runner.run([false, 10], 500, [], undefined, 3);
+        expect(res.results.length).toBe(3);
+        for (const item of res.results) {
+          expect(item.tag).toBe("value");
+          if (item.tag === "value") {
+            expect(item.value).toBe(11);
+          }
+        }
+        expect(runner.restarts.length).toBe(0);
+        expect(runner.pid).toBe(initialPid);
       } finally {
         await runner.onRunEnd();
       }
@@ -2238,79 +2382,7 @@ def x(val: int) -> int:
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env,
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-          },
-          measures: {},
-        },
-      };
+      const resultsStub = makeResultsStub(env);
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();
@@ -2497,79 +2569,7 @@ def x(val: int) -> int:
         );
       }
 
-      const dummyGenStats: FuzzGeneratorStatsBase = {
-        counters: { inputsGenerated: 0, dupesGenerated: 0, dupeTicks: [] },
-        timers: { run: 0, val: 0, gen: 0, measure: 0, transform: 0 },
-      };
-
-      const resultsStub: FuzzTestResults = {
-        toolVersion: "0.0.0",
-        env,
-        stopReason: FuzzStopReason.MAXTESTS,
-        interesting: { inputs: [] },
-        results: [],
-        stats: {
-          counters: {
-            testingRuns: 1,
-            inputsGenerated: 1,
-            dupesGenerated: 0,
-            inputsInjected: 0,
-            erroredTests: 0,
-            passedTests: 1,
-            inputsSkipped: 0,
-            inputsInterrupted: 0,
-            failedTests: 0,
-          },
-          timers: {
-            total: 10,
-            compile: 0,
-            instrument: 0,
-            put: 10,
-            val: 0,
-            gen: 0,
-            transform: 0,
-            measure: 0,
-          },
-          outcomes: {
-            total: 0,
-            oracles: {
-              heuristic: {
-                pass: 0,
-                fail: 0,
-                unknown: 0,
-              },
-              human: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-              property: {
-                fail: 0,
-                unknown: 0,
-                pass: 0,
-              },
-            },
-            exceptions: 0,
-            timeouts: 0,
-            categories: {
-              ok: 0,
-              badValue: 0,
-              timeout: 0,
-              exception: 0,
-              skip: 0,
-              disagree: 0,
-              failure: 0,
-            },
-          },
-          generators: {
-            RandomInputGenerator: dummyGenStats,
-            MutationInputGenerator: dummyGenStats,
-            AiInputGenerator: dummyGenStats,
-            UserInputGenerator: dummyGenStats,
-          },
-          measures: {},
-        },
-      };
+      const resultsStub = makeResultsStub(env);
 
       measure.onRunEnd(resultsStub);
       const stats = await resultsStub.stats.measures.CodeCoverageMeasure!();
@@ -2764,6 +2764,7 @@ def return_huge_int() -> int:
       const res = await runner.run([], 5000);
       await runner.onRunEnd();
 
+      expect(res.runTime).toBeGreaterThan(0);
       expect(res.results[0].tag).toBe("error");
       if (res.results[0].tag === "error") {
         expect(["OverflowError", "TypeError"]).toContain(res.results[0].name);
@@ -3146,7 +3147,8 @@ print(json.dumps(out))
  */
 function createFuzzEnv(
   fnDef: FunctionDef,
-  optionsOverrides?: Record<string, unknown>
+  optionsOverrides?: Record<string, unknown>,
+  validators: FuzzEnv["validators"] = []
 ): FuzzEnv {
   const env: FuzzEnv = {
     function: fnDef,
@@ -3173,7 +3175,7 @@ function createFuzzEnv(
       },
     },
     executionOptions: getDefaultFuzzExecutionOptions(),
-    validators: [],
+    validators,
     transformers: [],
     userGenerators: [],
   };

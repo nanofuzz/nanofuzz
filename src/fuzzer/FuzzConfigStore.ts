@@ -5,6 +5,7 @@ import { getIoKey } from "./Util";
 import {
   removeTickFromOrigin,
   isKeyedObject,
+  isRecord,
   decodeEscapeSequences,
 } from "../Util";
 import {
@@ -488,17 +489,91 @@ export class FuzzConfigStore {
       explicitConfigFile ?? FuzzConfigStore.getNanoFilename(sourcePath);
 
     if (!fs.existsSync(jsonFile)) {
+      if (explicitConfigFile !== undefined) {
+        throw new Error(`Configuration file not found: ${explicitConfigFile}`);
+      }
       return FuzzConfigStore.createEmptyFuzzTests();
     }
 
-    try {
-      const raw = fs.readFileSync(jsonFile, "utf8");
-      const parsed = JSONN.parse<unknown>(raw);
-      return FuzzConfigStore.upgrade(parsed, jsonFile);
-    } catch (_e: unknown) {
-      return FuzzConfigStore.createEmptyFuzzTests();
-    }
+    const raw = fs.readFileSync(jsonFile, "utf8");
+    const parsed = JSONN.parse<unknown>(raw);
+    FuzzConfigStore.validate(parsed, jsonFile);
+    const upgraded = FuzzConfigStore.upgrade(parsed, jsonFile);
+    FuzzConfigStore.validate(upgraded, jsonFile);
+    return upgraded;
   } // fn: loadForModule
+
+  /**
+   * Validates that all functions and tests in a FuzzTests structure conform to the schema.
+   * Rejects invalid test inputs with an explicit Error.
+   *
+   * @param testSet The test set to validate
+   * @param jsonFile The file path for diagnostic error messages
+   */
+  public static validate(
+    testSet: unknown,
+    jsonFile: string
+  ): asserts testSet is FuzzTests {
+    if (!isRecord(testSet) || !isRecord(testSet.functions)) {
+      throw new Error(
+        `Invalid test file structure in ${jsonFile}: missing 'functions' object`
+      );
+    }
+    for (const [fnName, fnObj] of Object.entries(testSet.functions)) {
+      if (!isRecord(fnObj) || !("tests" in fnObj) || !fnObj.tests) {
+        continue;
+      }
+      if (!isRecord(fnObj.tests)) {
+        throw new Error(
+          `Invalid test file structure in ${jsonFile} for function "${fnName}": 'tests' must be an object`
+        );
+      }
+      for (const [testKey, test] of Object.entries(fnObj.tests)) {
+        if (!isRecord(test)) {
+          throw new Error(
+            `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" must be an object`
+          );
+        }
+        if (!Array.isArray(test.input)) {
+          throw new Error(
+            `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" 'input' must be an array`
+          );
+        }
+        for (let i = 0; i < test.input.length; i++) {
+          const el = test.input[i];
+          if (!isRecord(el)) {
+            throw new Error(
+              `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" input element at index ${i} must be an object`
+            );
+          }
+          if (
+            typeof el.name !== "string" ||
+            typeof el.offset !== "number" ||
+            !("value" in el)
+          ) {
+            throw new Error(
+              `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" input element at index ${i} is missing required fields (name, offset, value)`
+            );
+          }
+          if (!isRecord(el.origin) || typeof el.origin.type !== "string") {
+            throw new Error(
+              `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" input element at index ${i} is missing a valid 'origin'`
+            );
+          }
+        }
+        if (!Array.isArray(test.output)) {
+          throw new Error(
+            `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" 'output' must be an array`
+          );
+        }
+        if (typeof test.pinned !== "boolean") {
+          throw new Error(
+            `Invalid test in ${jsonFile} for function "${fnName}": test "${testKey}" 'pinned' must be a boolean`
+          );
+        }
+      }
+    }
+  } // fn: validate
 
   /**
    * Loads the configuration and pinned tests for a specific function within a module.

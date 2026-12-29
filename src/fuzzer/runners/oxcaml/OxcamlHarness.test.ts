@@ -147,6 +147,11 @@ let add (a : int) (b : int) : int =
     expect(harnessResult.harnessDir).toBeDefined();
     expect(harnessResult.staticCov).toBeDefined();
     expect(harnessResult.staticCovMap).toBeDefined();
+    const generatedHarness = fs.readFileSync(
+      path.join(harnessResult.harnessDir, "harness.ml"),
+      "utf8"
+    );
+    expect(generatedHarness).toMatch(/\(0, "[^"]+", 1, 1, \[\]\);/);
 
     // Verify cache reuse on second call
     const cachedResult = buildOxcamlHarness(

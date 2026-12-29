@@ -132,9 +132,11 @@ export class GoRunner extends AbstractRunner {
       error instanceof Error &&
       (error.name === PutTimeoutName || error.message === "PutTimeout")
     ) {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
     const err = error instanceof Error ? error : new Error(String(error));
+    this.recordRestart("crash");
     return {
       results: [
         {
@@ -146,6 +148,7 @@ export class GoRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError
@@ -304,4 +307,11 @@ export class GoRunner extends AbstractRunner {
       this._host = undefined;
     }
   } // fn: killHost
+
+  /**
+   * Returns the PID of the spawned Go host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 } // class: GoRunner

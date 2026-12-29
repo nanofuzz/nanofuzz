@@ -210,8 +210,10 @@ export class JavaRunner extends AbstractRunner {
     const isTimeout =
       error.name === "PutTimeout" || error.message.includes("did not respond");
     if (isTimeout) {
-      return { results: [{ tag: "timeout" }], seq, env: {} };
+      this.recordRestart("timeout");
+      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
     }
+    this.recordRestart("crash");
     return {
       results: [
         {
@@ -222,6 +224,7 @@ export class JavaRunner extends AbstractRunner {
         },
       ],
       seq,
+      runTime: 0,
       env: {},
     };
   } // fn: _handleRunError
@@ -371,6 +374,13 @@ export class JavaRunner extends AbstractRunner {
       h.kill();
     }
   } // fn: killHost
+
+  /**
+   * Returns the PID of the spawned Java host process if running.
+   */
+  public override get pid(): number | undefined {
+    return this._host?.pid;
+  } // get: pid
 
   /**
    * Cleans up runner resources at the end of a fuzz campaign.

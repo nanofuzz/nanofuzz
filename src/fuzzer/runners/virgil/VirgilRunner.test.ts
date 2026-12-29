@@ -154,6 +154,7 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
       await runner.onRunStart();
       const result = await runner.run([5], 1000);
       expect(result).toBeDefined();
+      expect(result.runTime).toBeGreaterThan(0);
       await runner.onRunEnd();
     }
   );
@@ -293,6 +294,7 @@ def targetGenerator(prng: () -> float) -> (int,) {
         const packed = JSONN.pack({
           results: [{ tag: "value", value: "ok" }],
           seq: 0,
+          runTime: 1,
         });
         return Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
       }
