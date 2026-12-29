@@ -4,6 +4,7 @@ import {
   removeTickFromOrigin,
   deepFreeze,
   isRecord,
+  hexToBytes,
 } from "./Util";
 import { getDisplayPath } from "./fuzzer/Util";
 import { FuzzValueOrigin } from "./fuzzer/Types";
@@ -65,6 +66,49 @@ describe("src/Util escape sequence encoder/decoder", () => {
     expect(isRecord("string")).toBeFalse();
     expect(isRecord(123)).toBeFalse();
     expect(isRecord(true)).toBeFalse();
+  });
+});
+
+describe("src/Util hexToBytes", () => {
+  it("matches Buffer hex decoding with and without global Buffer", () => {
+    const cases = [
+      { input: "C4A1", expected: [0xc4, 0xa1] },
+      { input: "C4a", expected: [0xc4] },
+      { input: "C4xA1", expected: [0xc4] },
+      { input: "xC4", expected: [] },
+      { input: "C4A1xz", expected: [0xc4, 0xa1] },
+      { input: "", expected: [] },
+    ];
+    const bufferResults = cases.map(({ input }) =>
+      Array.from(hexToBytes(input))
+    );
+    const bufferDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "Buffer"
+    );
+    if (!bufferDescriptor) {
+      throw new Error("Expected global Buffer in the Node.js test environment");
+    }
+
+    let nonBufferResults: number[][];
+    try {
+      Object.defineProperty(globalThis, "Buffer", {
+        configurable: true,
+        value: undefined,
+      });
+      if (typeof globalThis.Buffer !== "undefined") {
+        throw new Error("Expected global Buffer to be unavailable");
+      }
+      nonBufferResults = cases.map(({ input }) =>
+        Array.from(hexToBytes(input))
+      );
+    } finally {
+      Object.defineProperty(globalThis, "Buffer", bufferDescriptor);
+    }
+
+    const expectedResults = cases.map(({ expected }) => expected);
+    expect(bufferResults).toEqual(expectedResults);
+    expect(nonBufferResults).toEqual(expectedResults);
   });
 });
 
