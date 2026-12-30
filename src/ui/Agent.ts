@@ -1504,13 +1504,14 @@ export function buildSummaryMarkdown(
 ): string {
   const parts: string[] = [];
   const toolName = getToolName();
+  const inputWord = (count: number) => (count === 1 ? "input" : "inputs");
 
   if (result.status === "counterexample_found") {
     parts.push(
       `### ❌ ${toolName} Counterexample Discovered in \`${result.functionName}\``
     );
     parts.push(
-      `Fuzzing identified **${result.failedTests}** failing input(s) out of **${result.totalTests}** tests.`
+      `Fuzzing identified **${result.failedTests}** failing ${inputWord(result.failedTests)} out of **${result.totalTests}** tests.`
     );
 
     if (result.primaryCounterexample) {
@@ -1577,7 +1578,7 @@ export function buildSummaryMarkdown(
       `### ✅ ${toolName} Passed: No Counterexamples Found in \`${result.functionName}\``
     );
     parts.push(
-      `Executed **${result.totalTests}** test input(s) without encountering exceptions, timeouts, or oracle failures.`
+      `Executed **${result.totalTests}** test ${inputWord(result.totalTests)} without encountering exceptions, timeouts, or oracle failures.`
     );
   } else if (result.status === "timeout") {
     parts.push(
@@ -1598,7 +1599,7 @@ export function buildSummaryMarkdown(
         ? Math.round((result.skippedTests / totalAttempted) * 100)
         : 0;
     parts.push(
-      `\n**Precondition Filtering (assume/skip)**: **${result.skippedTests}** input(s) rejected (${skipPct}%)`
+      `\n**Precondition Filtering (assume/skip)**: **${result.skippedTests}** ${inputWord(result.skippedTests)} rejected (${skipPct}%)`
     );
     if (skipPct >= 80) {
       parts.push(
@@ -1610,23 +1611,36 @@ export function buildSummaryMarkdown(
   if (result.generators) {
     const g = result.generators;
     const partsList: string[] = [];
-    if (g.aiInputs > 0 || g.aiQueriesSent > 0) {
+    const duplicateText = (duplicates: number) =>
+      duplicates === 1
+        ? `**${duplicates}** was a duplicate`
+        : `**${duplicates}** were duplicates`;
+    if (g.seedInputs && g.seedInputs > 0) {
       partsList.push(
-        `- 🤖 **AI Generator**: **${g.aiInputs}** input(s) generated (${g.aiQueriesSent} model query/queries)`
+        `- 🌱 **Seed Inputs**: **${g.seedInputs}** ${inputWord(g.seedInputs)}`
+      );
+    }
+    if (g.aiInputs > 0 || g.aiQueriesSent > 0) {
+      const queryLabel =
+        g.aiQueriesSent === 1 ? "model query" : "model queries";
+      partsList.push(
+        `- 🤖 **AI Generator**: **${g.aiInputs}** ${inputWord(g.aiInputs)} (${duplicateText(g.aiDuplicates ?? 0)}; **${g.aiQueriesSent}** ${queryLabel})`
       );
     }
     if (g.mutationInputs > 0) {
       partsList.push(
-        `- 🧬 **Mutation Generator**: **${g.mutationInputs}** input(s)`
+        `- 🧬 **Mutation Generator**: **${g.mutationInputs}** ${inputWord(g.mutationInputs)} (${duplicateText(g.mutationDuplicates ?? 0)})`
       );
     }
     if (g.randomInputs > 0) {
       partsList.push(
-        `- 🎲 **Random Generator**: **${g.randomInputs}** input(s)`
+        `- 🎲 **Random Generator**: **${g.randomInputs}** ${inputWord(g.randomInputs)} (${duplicateText(g.randomDuplicates ?? 0)})`
       );
     }
     if (g.userInputs && g.userInputs > 0) {
-      partsList.push(`- 👤 **User Generator**: **${g.userInputs}** input(s)`);
+      partsList.push(
+        `- 👤 **User Generator**: **${g.userInputs}** ${inputWord(g.userInputs)} (${duplicateText(g.userDuplicates ?? 0)})`
+      );
     }
     if (partsList.length > 0) {
       parts.push(`\n**Generator Breakdown**:`, ...partsList);
@@ -1766,7 +1780,14 @@ export async function formatFuzzResult(
       genStats?.MutationInputGenerator?.counters?.inputsGenerated ?? 0,
     aiInputs: genStats?.AiInputGenerator?.counters?.inputsGenerated ?? 0,
     aiQueriesSent: genStats?.AiInputGenerator?.gen?.calls?.sent ?? 0,
+    aiDuplicates: genStats?.AiInputGenerator?.counters?.dupesGenerated ?? 0,
+    mutationDuplicates:
+      genStats?.MutationInputGenerator?.counters?.dupesGenerated ?? 0,
+    randomDuplicates:
+      genStats?.RandomInputGenerator?.counters?.dupesGenerated ?? 0,
+    userDuplicates: genStats?.UserInputGenerator?.counters?.dupesGenerated ?? 0,
     userInputs: genStats?.UserInputGenerator?.counters?.inputsGenerated ?? 0,
+    seedInputs: results.stats.counters.inputsInjected ?? 0,
   };
 
   const diagnostics: string[] = [];
@@ -2024,7 +2045,12 @@ export type AgentGeneratorSummary = {
   mutationInputs: number;
   aiInputs: number;
   aiQueriesSent: number;
+  aiDuplicates?: number;
+  mutationDuplicates?: number;
+  randomDuplicates?: number;
+  userDuplicates?: number;
   userInputs?: number;
+  seedInputs?: number;
 };
 
 /**
@@ -2223,9 +2249,10 @@ function buildShrinkSummaryMarkdown(
   functionName: string,
   shrunkInputs: AgentShrunkInput[]
 ): string {
+  const inputWord = (count: number) => (count === 1 ? "input" : "inputs");
   const parts: string[] = [
     `### 🔬 NaNofuzz Input Shrinking on \`${functionName}\``,
-    `Processed **${shrunkInputs.length}** input(s).`,
+    `Processed **${shrunkInputs.length}** ${inputWord(shrunkInputs.length)}.`,
   ];
 
   shrunkInputs.forEach((item, idx) => {
