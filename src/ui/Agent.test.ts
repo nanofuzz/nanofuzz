@@ -339,6 +339,26 @@ describe("Agent", () => {
     expect(normalizedLongTimeout.maxTests).toBe(Number.MAX_SAFE_INTEGER);
   });
 
+  it("shrinkInputs: leaves zero-argument inputs unchanged without execution", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentZeroArg",
+      inputs: [[]],
+      maxSteps: 5,
+      fnTimeout: 500,
+    });
+
+    const item = res.shrunkInputs[0];
+    expect(item.shrunkenInput).toEqual([]);
+    expect(item.outcome).toBeUndefined();
+    expect(item.status).toBe("unchanged");
+    expect(item.shrinkSteps).toBe(0);
+    expect(res.summaryText).not.toContain("**Outcome**:");
+    expect(res.summaryText).not.toContain(
+      "zero-argument target should not execute"
+    );
+  });
+
   it("shrinkInputs: shrinks failing input", async () => {
     const res = await shrinkInputs({
       filePath: tsFixture,
@@ -361,6 +381,7 @@ describe("Agent", () => {
       expect(Number(item.shrunkenInput["_x"])).toBeLessThan(9999999);
     }
     expect(res.summaryText).toContain("NaNofuzz Input Shrinking");
+    expect(res.summaryText).toContain("Processed **1** input.");
   });
 
   it("shrinkInputs: shrinks failing input on validator assertion failure", async () => {
@@ -377,13 +398,59 @@ describe("Agent", () => {
     expect(res.totalInputs).toBe(1);
     expect(res.shrunkInputs.length).toBe(1);
     const item = res.shrunkInputs[0];
-    expect(item.outcome).toBe("validator_fail");
+    expect(item.outcome).toBe("badValue");
+    expect(item.failingValidator).toBe("testAssertionFailureTargetValidator");
     expect(item.shrinkSteps).toBeGreaterThan(0);
     expect(item.status).toBe("shrunk");
     expect(isKeyedObject(item.shrunkenInput)).toBe(true);
     if (isKeyedObject(item.shrunkenInput)) {
       expect(Number(item.shrunkenInput["x"])).toBeLessThan(9999999);
     }
+  });
+
+  it("shrinkInputs: preserves a passing validator trace while shrinking", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testPositiveInput",
+      inputs: [{ x: 5 }],
+      maxSteps: 50,
+      fnTimeout: 500,
+    });
+
+    const item = res.shrunkInputs[0];
+    expect(item.outcome).toBe("ok");
+    expect(item.status).toBe("shrunk");
+    expect(isKeyedObject(item.shrunkenInput)).toBe(true);
+    if (isKeyedObject(item.shrunkenInput)) {
+      const value = Number(item.shrunkenInput["x"]);
+      expect(value).toBeGreaterThan(0);
+      expect(value).toBeLessThan(5);
+    }
+  });
+
+  it("shrinkInputs: reports harness errors and skipped executions", async () => {
+    const harnessResult = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentShrinkHarnessError",
+      inputs: [{ x: 5 }],
+      maxSteps: 0,
+      fnTimeout: 500,
+    });
+    const harnessItem = harnessResult.shrunkInputs[0];
+    expect(harnessItem.outcome).toBe("failure");
+    expect(harnessItem.errorMessage).toContain("shrink validator crashed");
+    expect(harnessResult.summaryText).toContain("shrink validator crashed");
+
+    const skipResult = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentShrinkSkip",
+      inputs: [{ x: 5 }],
+      maxSteps: 0,
+      fnTimeout: 500,
+    });
+    const skipItem = skipResult.shrunkInputs[0];
+    expect(skipItem.outcome).toBe("skip");
+    expect(skipItem.errorMessage).toContain("skip shrink input");
   });
 
   it("reproducer: jest output", () => {
@@ -1045,6 +1112,11 @@ def py_double(x: int) -> int:
     mockResults.stopReason = FuzzStopReason.MAXTESTS;
     mockResults.stats.counters.passedTests = 99;
     mockResults.stats.counters.failedTests = 1;
+    mockResults.stats.counters.inputsInjected = 4;
+    mockResults.stats.generators.AiInputGenerator.counters.dupesGenerated = 4;
+    mockResults.stats.generators.MutationInputGenerator.counters.dupesGenerated = 2;
+    mockResults.stats.generators.RandomInputGenerator.counters.dupesGenerated = 3;
+    mockResults.stats.generators.UserInputGenerator.counters.dupesGenerated = 1;
     mockResults.stats.outcomes.total = 100;
     mockResults.stats.outcomes.categories.ok = 99;
     mockResults.stats.outcomes.categories.exception = 1;
@@ -1085,16 +1157,21 @@ def py_double(x: int) -> int:
       tsFixture,
       "testStandardVoidReturnUndefined"
     );
-
     expect(formatted.totalTests).toBe(100);
     expect(formatted.passedTests).toBe(99);
     expect(formatted.failedTests).toBe(1);
     expect(formatted.exceptions).toBe(1);
     expect(formatted.status).toBe("counterexample_found");
     expect(formatted.counterexamples.length).toBe(1);
+    expect(formatted.generators?.seedInputs).toBe(4);
+    expect(formatted.generators?.aiDuplicates).toBe(4);
+    expect(formatted.generators?.mutationDuplicates).toBe(2);
+    expect(formatted.generators?.randomDuplicates).toBe(3);
+    expect(formatted.generators?.userDuplicates).toBe(1);
     expect(formatted.summaryText).toContain(
-      "failing input(s) out of **100** tests"
+      "failing input out of **100** tests"
     );
+    expect(formatted.summaryText).toContain("**Seed Inputs**: **4** inputs");
   });
 
   it("summary: diagnostics guidance", () => {
@@ -1117,6 +1194,9 @@ def py_double(x: int) -> int:
     });
 
     expect(summary).toContain("Diagnostics & Guidance");
+    expect(summary).toContain(
+      "Executed **10** test inputs without encountering exceptions, timeouts, or oracle failures."
+    );
     expect(summary).toContain("AI input generation is enabled");
   });
 
@@ -1148,13 +1228,46 @@ def py_double(x: int) -> int:
       generators: {
         aiInputs: 20,
         aiQueriesSent: 1,
+        aiDuplicates: 3,
         mutationInputs: 30,
+        mutationDuplicates: 2,
         randomInputs: 50,
+        randomDuplicates: 4,
+        userInputs: 1,
+        userDuplicates: 1,
+        seedInputs: 1,
       },
     });
 
     expect(summary).toContain("Generator Breakdown");
-    expect(summary).toContain("AI Generator");
+    expect(summary).toContain(
+      "Fuzzing identified **1** failing input out of **100** tests."
+    );
+    expect(summary).toContain("- 🌱 **Seed Inputs**: **1** input");
+    expect(summary).toContain(
+      "- 🤖 **AI Generator**: **20** inputs (**3** were duplicates; **1** model query)"
+    );
+    expect(summary).toContain(
+      "- 🧬 **Mutation Generator**: **30** inputs (**2** were duplicates)"
+    );
+    expect(summary).toContain(
+      "- 🎲 **Random Generator**: **50** inputs (**4** were duplicates)"
+    );
+    expect(summary).toContain(
+      "- 👤 **User Generator**: **1** input (**1** was a duplicate)"
+    );
+    expect(summary.indexOf("Seed Inputs")).toBeLessThan(
+      summary.indexOf("AI Generator")
+    );
+    expect(summary.indexOf("AI Generator")).toBeLessThan(
+      summary.indexOf("Mutation Generator")
+    );
+    expect(summary.indexOf("Mutation Generator")).toBeLessThan(
+      summary.indexOf("Random Generator")
+    );
+    expect(summary.indexOf("Random Generator")).toBeLessThan(
+      summary.indexOf("User Generator")
+    );
     expect(summary).toContain("Input Source");
     expect(summary).toContain("AI (copilot)");
   });

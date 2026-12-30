@@ -173,6 +173,45 @@ export function isSameJudgments(a: FuzzTestResult, b: FuzzTestResult): boolean {
 } // fn: isSameJudgments
 
 /**
+ * Checks whether a candidate reproduces the baseline behavior required for a
+ * shrink. The comparison includes every oracle verdict, result category,
+ * timeout state, and exception state. When both results are exceptions, their
+ * names, messages, panic markers, and normalized causes must also match.
+ * Exception stack traces are intentionally excluded because equivalent runs
+ * can have different runtime frames.
+ *
+ * @param baseline The canonical result for the input currently being shrunk.
+ * @param candidate The canonical result for a proposed smaller input.
+ * @returns True only when both executions preserve the same shrink behavior.
+ */
+export function isSameShrinkResult(
+  baseline: FuzzTestResult,
+  candidate: FuzzTestResult
+): boolean {
+  if (
+    !isSameJudgments(baseline, candidate) ||
+    baseline.category !== candidate.category ||
+    baseline.exception !== candidate.exception ||
+    baseline.timeout !== candidate.timeout
+  ) {
+    return false;
+  }
+
+  if (!baseline.exception) return true;
+
+  const baselineDetails = baseline.exceptionDetails;
+  const candidateDetails = candidate.exceptionDetails;
+  return (
+    baselineDetails?.name === candidateDetails?.name &&
+    baselineDetails?.message === candidateDetails?.message &&
+    baselineDetails?.isPanic === candidateDetails?.isPanic &&
+    baselineDetails?.cause?.name === candidateDetails?.cause?.name &&
+    baselineDetails?.cause?.message === candidateDetails?.cause?.message &&
+    baselineDetails?.cause?.isPanic === candidateDetails?.cause?.isPanic
+  );
+} // fn: isSameShrinkResult
+
+/**
  * Categorizes the result of a fuzz test according to the available
  * categories defined in ResultType.
  * @param result of the test

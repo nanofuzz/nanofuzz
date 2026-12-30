@@ -121,7 +121,7 @@ nanofuzz src/lib.rs::my_unsafe_fn --rust-sanitizer borrow
 | `--max-failures <n>`          |     `1`      | Max failing inputs to find before stopping (`0` = no limit)                |
 | `--max-tests <n>`             |    `1000`    | Maximum number of tests to execute (`0` = no limit)                        |
 | `--max-runtime <ms>`          |    `3000`    | Maximum suite runtime in ms (`0` = no limit)                               |
-| `--max-dupe-inputs <n>`       |    `1000`    | Maximum consecutive duplicate input streak                                 |
+| `--max-dupe-inputs <n>`       |    `1000`    | Maximum consecutive duplicate input streak (`0` = no limit)                |
 | `--fn-timeout <ms>`           |    `500`     | Maximum execution time in ms allowed per single test run                   |
 | `--host-startup-timeout <ms>` |   `20000`    | Runner startup timeout (ms)                                                |
 | `--seed <string>`             |              | PRNG seed for deterministic test generation                                |

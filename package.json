@@ -139,6 +139,11 @@
               "minimum": 0,
               "description": "Maximum number of test cases to generate and execute. Set to 0 for unlimited / continuous fuzzing until timeoutMs (REQUIRED for deep fuzzing). Avoid setting a low cap like 1000."
             },
+            "maxDupeInputs": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Maximum sequential duplicate inputs before stopping. Set to 0 for no limit. Default: configured value."
+            },
             "timeoutMs": {
               "type": "integer",
               "minimum": 100,
@@ -383,7 +388,7 @@
             "type": "integer",
             "default": 500,
             "minimum": 0,
-            "description": "Default maximum number of duplicate inputs the fuzzer should generate before stopping."
+            "description": "Default maximum sequential duplicate input streak before stopping; 0=no limit."
           },
           "nanofuzz.fuzzer.maxFailures": {
             "title": "Maximum number of failures (0=no limit)",

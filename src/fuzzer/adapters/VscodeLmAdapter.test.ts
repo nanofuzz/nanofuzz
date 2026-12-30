@@ -115,6 +115,32 @@ describe("VscodeLmAdapter", () => {
     expect(getTextContent(result)).toContain("✅ NaNofuzz Passed");
   });
 
+  it("fuzz: invoke forwards the per-run maxDupeInputs override", async () => {
+    const functionName = "testBoolean";
+    Config.override("nanofuzz.fuzzer.maxDupeInputs", 0);
+    const tool = new FuzzFunctionTool();
+    const token = new vscode.CancellationTokenSource().token;
+    const result = await tool.invoke(
+      {
+        input: {
+          filePath: tsFixture,
+          functionName,
+          maxTests: 10,
+          maxDupeInputs: 1,
+          timeoutMs: 2000,
+          model: "gemini-3.7-flash",
+          vendor: "google",
+        },
+        toolInvocationToken: undefined,
+      },
+      token
+    );
+
+    const output = getTextContent(result);
+    expect(output).toContain("NaNofuzz Passed");
+    expect(output).not.toContain("Executed **10** tests");
+  });
+
   it("fuzz: invoke fail", async () => {
     const tool = new FuzzFunctionTool();
     const token = new vscode.CancellationTokenSource().token;

@@ -96,7 +96,7 @@ function createProgram(): Commander.Command {
     )
     .option(
       `--max-dupe-inputs <integer>`,
-      `Max duplicate input streak`,
+      `Max duplicate input streak (0=no limit)`,
       parseIntArgGeZero,
       1000
     )

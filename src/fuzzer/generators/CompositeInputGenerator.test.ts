@@ -870,6 +870,76 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
     }
   });
 
+  it("does not suppress generators when maxDupeInputs is zero", () => {
+    class DuplicateThenUniqueGenerator extends AbstractInputGenerator {
+      private _nextIndex = 0;
+
+      public constructor(specs: ArgDef[], rngSeed?: string) {
+        super(specs, rngSeed);
+      }
+      public override nextable(): NextableStatus {
+        return "now";
+      }
+      public override next(): InputAndSource {
+        const value =
+          this._nextIndex < 2 ? "same_input" : `unique_${this._nextIndex}`;
+        this._nextIndex++;
+        return {
+          tick: 0,
+          value: [{ tag: "ArgValueTypeWrapped", value }],
+          source: { type: "generator", generator: "RandomInputGenerator" },
+        };
+      }
+    }
+
+    class TestZeroMaxDupesCompositeInputGenerator extends CompositeInputGenerator {
+      public constructor(
+        fnDef: FunctionDef,
+        genStats: FuzzTestStats["generators"],
+        allInputs: Map<string, unknown>,
+        src: string
+      ) {
+        super(
+          createGenOptions(),
+          fnDef,
+          "test-seed",
+          [],
+          new Leaderboard<InputAndSource>(),
+          genStats,
+          allInputs,
+          src
+        );
+        this._subgens = [
+          new DuplicateThenUniqueGenerator(this._specs, this._rngSeed),
+        ];
+        this._activeSubgens = [true];
+      }
+    }
+
+    const program = ProgramFactory.fromSource(
+      () => `export function dummyFn(x: string) {}`,
+      "typescript"
+    );
+    const fnDef = program.functionsExported["dummyFn"];
+    const cig = new TestZeroMaxDupesCompositeInputGenerator(
+      fnDef,
+      createGenStats(),
+      new Map<string, unknown>(),
+      program.src
+    );
+    cig.onRunStart(
+      true,
+      [],
+      undefined,
+      createTestFuzzOptions({ maxDupeInputs: 0 })
+    );
+
+    expect<unknown>(cig.next().value[0].value).toBe("same_input");
+    expect<unknown>(cig.next().value[0].value).toBe("unique_2");
+    expect(cig.dupesGenerated).toBe(1);
+    expect(cig.nextable()).not.toBe(false);
+  });
+
   it("suppresses generators when sequential duplicates reach maxDupeInputs", () => {
     class ConstantGenerator extends AbstractInputGenerator {
       public constructor(specs: ArgDef[], rngSeed?: string) {

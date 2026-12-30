@@ -346,7 +346,10 @@ export class FuzzStats {
     }
 
     // Max Sequential Duplicates
-    if (this._currentRun.counters.dupesSequential >= options.maxDupeInputs) {
+    if (
+      options.maxDupeInputs > 0 &&
+      this._currentRun.counters.dupesSequential >= options.maxDupeInputs
+    ) {
       return FuzzStopReason.MAXDUPES;
     }
 

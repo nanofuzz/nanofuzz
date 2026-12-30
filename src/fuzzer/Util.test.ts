@@ -1,5 +1,11 @@
-import { CpuSampler, isError, getIoKey, resolveFullProvenance } from "./Util";
-import { FuzzValueOrigin } from "./Types";
+import {
+  CpuSampler,
+  isError,
+  getIoKey,
+  isSameShrinkResult,
+  resolveFullProvenance,
+} from "./Util";
+import { FuzzTestResult, FuzzValueOrigin } from "./Types";
 
 describe("fuzzer/Util: CpuSampler", () => {
   it("initializes and returns a valid CPU percentage between 0 and 100", () => {
@@ -127,5 +133,107 @@ describe("fuzzer/Util: resolveFullProvenance", () => {
     expect(resolveFullProvenance(origin)).toBe(
       "RandomInputGenerator->Transformer[myInputTransformer]"
     );
+  });
+});
+
+describe("fuzzer/Util: isSameShrinkResult", () => {
+  const makeResult = (
+    overrides: Partial<FuzzTestResult> = {}
+  ): FuzzTestResult => ({
+    pinned: false,
+    inputGenerated: { tick: 0, value: [], source: { type: "user" } },
+    input: [],
+    output: [],
+    exception: false,
+    timeout: false,
+    passedImplicit: "pass",
+    passedHuman: "unknown",
+    passedValidator: "pass",
+    passedValidators: [["pass"]],
+    harnessErrors: [],
+    timers: { gen: 0, transform: 0, run: 0 },
+    category: "ok",
+    interestingReasons: [],
+    ...overrides,
+  }); // fn: makeResult
+
+  it("requires identical judgment vectors and timeout outcomes", () => {
+    const baseline = makeResult();
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({ passedValidators: [["fail"]], passedValidator: "fail" })
+      )
+    ).toBeFalse();
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({ passedImplicit: "fail", category: "badValue" })
+      )
+    ).toBeFalse();
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({
+          timeout: true,
+          passedImplicit: "fail",
+          category: "timeout",
+        })
+      )
+    ).toBeFalse();
+  });
+
+  it("requires matching exception identity and cause", () => {
+    const baseline = makeResult({
+      exception: true,
+      category: "exception",
+      exceptionDetails: {
+        name: "Error",
+        message: "failure",
+        cause: { name: "RootError", message: "root failure" },
+      },
+    });
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({
+          exception: true,
+          category: "exception",
+          exceptionDetails: {
+            name: "TypeError",
+            message: "failure",
+            cause: { name: "RootError", message: "root failure" },
+          },
+        })
+      )
+    ).toBeFalse();
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({
+          exception: true,
+          category: "exception",
+          exceptionDetails: {
+            name: "Error",
+            message: "different failure",
+            cause: { name: "RootError", message: "root failure" },
+          },
+        })
+      )
+    ).toBeFalse();
+    expect(
+      isSameShrinkResult(
+        baseline,
+        makeResult({
+          exception: true,
+          category: "exception",
+          exceptionDetails: {
+            name: "Error",
+            message: "failure",
+            cause: { name: "RootError", message: "different root" },
+          },
+        })
+      )
+    ).toBeFalse();
   });
 });

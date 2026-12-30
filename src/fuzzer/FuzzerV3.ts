@@ -37,7 +37,7 @@ import {
   collectWorkerTelemetry,
   getIoKey,
   isError,
-  isSameJudgments,
+  isSameShrinkResult,
   determineWorkerCount,
   resolveFullProvenance,
 } from "./Util";
@@ -1107,15 +1107,7 @@ export class FuzzerV3 {
     if (this._fuzzerFocus.mode === "shrink" && this._failingResultToShrink) {
       const targetFailure = this._failingResultToShrink;
 
-      const sameJudgments = isSameJudgments(result, targetFailure);
-      const sameCategory = result.category === targetFailure.category;
-      const sameException =
-        result.exception === targetFailure.exception &&
-        (!result.exception ||
-          result.exceptionDetails?.message ===
-            targetFailure.exceptionDetails?.message);
-
-      if (sameJudgments && sameCategory && sameException) {
+      if (isSameShrinkResult(result, targetFailure)) {
         this._fuzzerFocus = deepFreeze({
           mode: "shrink",
           target: result.inputGenerated,
