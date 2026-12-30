@@ -139,6 +139,11 @@
               "minimum": 0,
               "description": "Maximum number of test cases to generate and execute. Set to 0 for unlimited / continuous fuzzing until timeoutMs (REQUIRED for deep fuzzing). Avoid setting a low cap like 1000."
             },
+            "maxDupeInputs": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Maximum sequential duplicate inputs before stopping. Default: configured value."
+            },
             "timeoutMs": {
               "type": "integer",
               "minimum": 100,

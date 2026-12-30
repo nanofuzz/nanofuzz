@@ -162,6 +162,7 @@ export class FuzzFunctionTool implements vscode.LanguageModelTool<FuzzFunctionIn
       filePath,
       functionName,
       maxTests,
+      maxDupeInputs,
       timeoutMs,
       maxFailures,
       seed,
@@ -235,6 +236,7 @@ export class FuzzFunctionTool implements vscode.LanguageModelTool<FuzzFunctionIn
           filePath,
           functionName,
           maxTests,
+          maxDupeInputs,
           fnTimeout,
           suiteTimeout: timeoutMs,
           maxFailures,
@@ -400,6 +402,7 @@ export type FuzzFunctionInput = {
   filePath: string;
   functionName: string;
   maxTests?: number;
+  maxDupeInputs?: number;
   timeoutMs?: number;
   maxFailures?: number;
   seed?: string;
