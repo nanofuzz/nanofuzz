@@ -170,7 +170,7 @@ export class VirgilTestAdapter extends AbstractTestAdapter {
             }
             out.push(`    ftr.set_in_bytes(inBytesList);`);
             out.push(
-              `    t.assert(${validator}(ftr), "Property validator ${validator} failed");`
+              `    t.assert(${validator}(ftr) == ValidatorResult.Pass, "Property validator ${validator} failed");`
             );
             out.push(`}`);
             out.push(``);

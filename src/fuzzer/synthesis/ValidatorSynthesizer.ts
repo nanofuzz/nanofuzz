@@ -349,15 +349,17 @@ export function synthesizeValidator(
     const imports: { name: string; stmt: string }[] = [];
     const bodyLines: string[] = [];
     bodyLines.push(
-      `  if (${validatorArgs.resultArgName}.is_timeout() || ${validatorArgs.resultArgName}.is_exception()) { return false; }`
+      `  if (${validatorArgs.resultArgName}.is_timeout() || ${validatorArgs.resultArgName}.is_exception()) { return ValidatorResult.Fail; }`
     );
     if (inArgLines.length > 0) {
       bodyLines.push(...inArgLines);
     }
     bodyLines.push(outArgLine);
-    bodyLines.push(`\n  return true;\n}`);
+    bodyLines.push(
+      `\n  return ValidatorResult.Pass;\n} // fn: ${validatorName}`
+    );
 
-    const skeleton = `\n\ndef ${validatorName}(${validatorArgs.resultArgName}: FuzzTestResult) -> bool {\n${bodyLines.join("\n")}`;
+    const skeleton = `\n\ndef ${validatorName}(${validatorArgs.resultArgName}: FuzzTestResult) -> ValidatorResult {\n${bodyLines.join("\n")}`;
     const fullTemplate = skeleton.trimStart();
 
     return {

@@ -258,10 +258,10 @@ func Process(u User, items []string, lookup map[string]int, ptr *int) *User {
     const result = synthesizeValidator(fnDef, "virgil");
     expect(result.name).toBe("addValidator");
     expect(result.skeleton).toContain(
-      "def addValidator(r: FuzzTestResult) -> bool {"
+      "def addValidator(r: FuzzTestResult) -> ValidatorResult {"
     );
     expect(result.skeleton).toContain(
-      "if (r.is_timeout() || r.is_exception()) { return false; }"
+      "if (r.is_timeout() || r.is_exception()) { return ValidatorResult.Fail; }"
     );
     expect(
       result.skeleton.indexOf("if (r.is_timeout() || r.is_exception())")
@@ -274,7 +274,7 @@ func Process(u User, items []string, lookup map[string]int, ptr *int) *User {
     expect(result.skeleton).toContain("var a: int = r.get_in_string(0);");
     expect(result.skeleton).toContain("var b: float = r.get_in_string(1);");
     expect(result.skeleton).toContain("var out: int = r.get_out_string();");
-    expect(result.skeleton).toContain("return true;");
+    expect(result.skeleton).toContain("return ValidatorResult.Pass;");
   });
 
   it("disambiguates validator name when existing names conflict", () => {

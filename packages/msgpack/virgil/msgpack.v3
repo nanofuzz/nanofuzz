@@ -546,17 +546,17 @@ def decode(src: Array<byte>) -> Msgpck {
 // ----------------------------------------------------------------------------
 
 // Validates that an encoded MessagePack byte array decodes and re-encodes identically.
-def encodeValidator(r: FuzzTestResult) -> bool {
+def encodeValidator(r: FuzzTestResult) -> ValidatorResult {
     var outBytes = r.get_out_bytes();
     var v = decode(outBytes);
-    if (v == null) return false;
+    if (v == null) return ValidatorResult.Fail;
     var reEncoded = encode(v);
-    if (reEncoded.length != outBytes.length) return false;
+    if (reEncoded.length != outBytes.length) return ValidatorResult.Fail;
     for (i < outBytes.length) {
-        if (reEncoded[i] != outBytes[i]) return false;
+        if (reEncoded[i] != outBytes[i]) return ValidatorResult.Fail;
     }
-    return true;
-}
+    return ValidatorResult.Pass;
+} // fn: encodeValidator
 
 // Helper function to synthesize a string of specified length.
 def makeGenString(len: int) -> string {
@@ -751,21 +751,21 @@ def decodeGenerator(prng: () -> float) -> Array<byte> {
 // NaNofuzz property validator for decode(src: Array<byte>).
 // Verifies that decoding any input byte stream produces a value that,
 // when re-encoded, round-trips stably through the codec.
-def decodeValidator(r: FuzzTestResult) -> bool {
+def decodeValidator(r: FuzzTestResult) -> ValidatorResult {
     var inBytes = r.get_in_bytes(0);
     var v = decode(inBytes);
-    if (v == null) return false;
+    if (v == null) return ValidatorResult.Fail;
     var b1 = MsgpackBuffer.new(32);
     MsgpckCodec.encode(v, b1);
     var enc1 = b1.to_array();
     var v2 = decode(enc1);
-    if (v2 == null) return false;
+    if (v2 == null) return ValidatorResult.Fail;
     var b2 = MsgpackBuffer.new(32);
     MsgpckCodec.encode(v2, b2);
     var enc2 = b2.to_array();
-    if (enc1.length != enc2.length) return false;
+    if (enc1.length != enc2.length) return ValidatorResult.Fail;
     for (i < enc1.length) {
-        if (enc1[i] != enc2[i]) return false;
+        if (enc1[i] != enc2[i]) return ValidatorResult.Fail;
     }
-    return true;
-}
+    return ValidatorResult.Pass;
+} // fn: decodeValidator

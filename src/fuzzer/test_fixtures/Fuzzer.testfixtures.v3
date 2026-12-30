@@ -12,18 +12,18 @@ def greeting(name: string) -> string {
     return res;
 }
 
-def greetingValidator(r: FuzzTestResult) -> bool {
+def greetingValidator(r: FuzzTestResult) -> ValidatorResult {
     var inStr = r.get_in_string(0);
     var outStr = r.get_out_string();
     if (outStr.length >= inStr.length) {
         var start = outStr.length - inStr.length;
         for (k < inStr.length) {
-            if (outStr[start + k] != inStr[k]) return false;
+            if (outStr[start + k] != inStr[k]) return ValidatorResult.Fail;
         }
-        return true;
+        return ValidatorResult.Pass;
     }
-    return false;
-}
+    return ValidatorResult.Fail;
+} // fn: greetingValidator
 
 def throws(n: int) -> int {
     if (n > 10) {

@@ -17,6 +17,7 @@ import { findInAncestor, getErrorMessageOrJson } from "../../Util";
 import * as JSONN from "../../../Jsonn";
 import * as Parser from "../../adapters/ParserAdapter";
 import { ArgDef } from "../ArgDef";
+import { VirgilCompiler } from "../../compilers/virgil/VirgilCompiler";
 
 export class VirgilProgram extends AbstractProgram {
   public static readonly lang: ProgramLanguage = "virgil";
@@ -152,7 +153,15 @@ export class VirgilProgram extends AbstractProgram {
       }
       case ArgTag.DICTIONARY:
       case ArgTag.SET:
-      case ArgTag.UNION:
+      case ArgTag.UNION: {
+        const typeRef = arg.getTypeRef();
+        if (typeRef && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(typeRef)) {
+          return typeRef;
+        }
+        throw new Error(
+          `Unsupported Virgil union type in parameter '${arg.getName()}'`
+        );
+      }
       case ArgTag.BYTES:
       case ArgTag.LITERAL:
       case ArgTag.UNRESOLVED:
@@ -192,15 +201,6 @@ export class VirgilProgram extends AbstractProgram {
     }
 
     const name = typeRef.typeRefName;
-    if (name === "FuzzTestResult") {
-      typeRef.type = {
-        type: ArgTag.OBJECT,
-        dims: 0,
-        children: [],
-        resolved: true,
-      };
-      return typeRef;
-    }
 
     if (name.includes("->")) {
       throw new Error(`Unsupported function/closure type '${name}'`);
@@ -297,37 +297,92 @@ export class VirgilProgram extends AbstractProgram {
       return types;
     }
 
-    try {
-      const query = Parser.query(
+    const runtimePath = VirgilCompiler.resolveVirgilRuntime();
+    const isRuntimeFile =
+      runtimePath !== undefined &&
+      this._filename !== "" &&
+      path.resolve(runtimePath) === path.resolve(this._filename);
+    const sources: {
+      ast: Parser.Tree;
+      filename: string;
+      isRuntime: boolean;
+    }[] = [
+      { ast: this._ast, filename: this._filename, isRuntime: isRuntimeFile },
+    ];
+
+    if (runtimePath && !isRuntimeFile) {
+      const runtimeAst = Parser.parse(
         VirgilProgram.lang,
-        `
+        fs.readFileSync(runtimePath, "utf8")
+      );
+      if (!runtimeAst) {
+        throw new Error(`Unable to parse Virgil runtime '${runtimePath}'`);
+      }
+      sources.push({ ast: runtimeAst, filename: runtimePath, isRuntime: true });
+    }
+
+    const query = Parser.query(
+      VirgilProgram.lang,
+      `
 (class_decl (ident_param name: (identifier) @type.name))
 (component_decl name: (identifier) @type.name)
+(enum_decl
+  name: (identifier) @type.enum
+  cases: (enum_cases (enum_case name: (identifier) @type.enumCase)+))
 `
-      );
-      const matches = query.matches(this._ast.rootNode);
+    );
+    for (const source of sources) {
+      const matches = query.matches(source.ast.rootNode);
       for (const m of matches) {
-        const nameCap = m.captures.find((c) => c.name === "type.name");
-        if (nameCap) {
-          const typeName = nameCap.node.text.trim();
-          types[typeName] = {
-            name: typeName,
-            typeRefName: typeName,
-            dims: 0,
-            optional: false,
-            isExported: true,
-            module: this._filename,
-            type: {
-              type: ArgTag.OBJECT,
-              dims: 0,
-              children: [],
-              resolved: true,
-            },
-          };
+        const nameCap = m.captures.find(
+          (c) => c.name === "type.name" || c.name === "type.enum"
+        );
+        if (!nameCap) {
+          continue;
         }
+
+        const typeName = nameCap.node.text.trim();
+        const isEnum = nameCap.name === "type.enum";
+        const enumCaseCaptures = m.captures.filter(
+          (c) => c.name === "type.enumCase"
+        );
+        const enumCases = [
+          ...new Set([
+            ...(types[typeName]?.type?.children.map((c) => c.name ?? "") ?? []),
+            ...enumCaseCaptures.map((c) => c.node.text.trim()),
+          ]),
+        ].filter(Boolean);
+        types[typeName] = {
+          name: typeName,
+          typeRefName: typeName,
+          dims: 0,
+          optional: false,
+          isExported: !source.isRuntime,
+          module: source.filename,
+          type: {
+            type: isEnum ? ArgTag.UNION : ArgTag.OBJECT,
+            dims: 0,
+            children: isEnum
+              ? enumCases.map((caseName) => ({
+                  name: caseName,
+                  typeRefName: caseName,
+                  module: source.filename,
+                  optional: false,
+                  dims: 0,
+                  isExported: false,
+                  type: {
+                    type: ArgTag.LITERAL,
+                    dims: 0,
+                    children: [],
+                    value: caseName,
+                    resolved: true,
+                  },
+                }))
+              : [],
+            resolved: true,
+          },
+        };
       }
-    } catch {
-      // fallback if query is not supported
     }
 
     return types;
