@@ -676,7 +676,10 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
     this._recordDupe(candidate, genCost);
     this.onInputFeedback([], genCost, candidate);
 
-    if (this._dupesSequential >= this._maxDupeInputs) {
+    if (
+      this._maxDupeInputs > 0 &&
+      this._dupesSequential >= this._maxDupeInputs
+    ) {
       this.suppressGenerators();
       return true;
     }

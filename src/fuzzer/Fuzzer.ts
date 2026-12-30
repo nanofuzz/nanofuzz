@@ -1491,7 +1491,10 @@ const _checkStopCondition = (
   }
 
   // End testing if we exceed the maximum number of sequential duplicates generated
-  if (stats.counters.dupesSequential >= options.maxDupeInputs) {
+  if (
+    options.maxDupeInputs > 0 &&
+    stats.counters.dupesSequential >= options.maxDupeInputs
+  ) {
     return FuzzStopReason.MAXDUPES;
   }
   // We don't do a pct because one non-dupe resets this counter

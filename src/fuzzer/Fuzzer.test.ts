@@ -930,6 +930,44 @@ describe("fuzzer: general & parameterized engine tests", () => {
         }
       });
 
+      it("maxDupeInputs=0 does not stop before the first generated input", async () => {
+        const tmpdir = fs.mkdtempSync(
+          path.join(os.tmpdir(), `nanofuzz-zero-dupes-${engine}-`)
+        );
+        const tsFile = path.join(tmpdir, "boolTarget.ts");
+        fs.writeFileSync(
+          tsFile,
+          `
+          export function boolFn(x: boolean): boolean {
+            return !x;
+          }
+          `
+        );
+
+        try {
+          const tester = FuzzerFactory(
+            tsFile,
+            "boolFn",
+            { ...intOptions, maxTests: 1, maxDupeInputs: 0 },
+            { engine }
+          );
+          const result = await tester.test();
+          expect(result.stopReason).toBe(FuzzStopReason.MAXTESTS);
+          expect(result.stats.counters.inputsGenerated).toBeGreaterThan(0);
+        } finally {
+          try {
+            fs.rmSync(tmpdir, {
+              recursive: true,
+              force: true,
+              maxRetries: 10,
+              retryDelay: 100,
+            });
+          } catch {
+            // Ignore
+          }
+        }
+      });
+
       it("resuming after maxDupes resets sequential duplicate counter per run", async () => {
         const tmpdir = fs.mkdtempSync(
           path.join(os.tmpdir(), `nanofuzz-dupes-parity-${engine}-`)
