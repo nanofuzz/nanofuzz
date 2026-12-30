@@ -85,6 +85,16 @@ export class PythonRunner extends AbstractRunner {
         this._env.options.measures.CoverageMeasure.enabled;
     }
     this._pythonEnv = PythonRunner.envFor(this._filename);
+    const pythonVersion = this._getPythonVersion(
+      this._pythonEnv.interpreter,
+      this._pythonEnv.env
+    );
+    const [pythonMajor, pythonMinor] = pythonVersion.split(".").map(Number);
+    if (pythonMajor < 3 || (pythonMajor === 3 && pythonMinor < 13)) {
+      throw new Error(
+        `Python runner requires Python 3.13 or later; selected interpreter ${this._pythonEnv.interpreter} is Python ${pythonVersion}.`
+      );
+    }
     await this._getHost();
     if (!this._coverageEnabled) {
       this._coverageInfo = undefined;
@@ -614,6 +624,30 @@ export class PythonRunner extends AbstractRunner {
   public override get pid(): number | undefined {
     return this._host?.pid;
   } // get: pid
+
+  /**
+   * Reads the major and minor version of the interpreter selected for the runner.
+   * The probe runs through that interpreter with the same environment used to
+   * start the host, so the reported version matches the eventual host process.
+   *
+   * @param interpreter Executable path or command resolved for the target.
+   * @param env Environment variables passed to the interpreter process.
+   * @returns The interpreter version as `major.minor`.
+   * @throws If the interpreter cannot be launched or the version probe fails.
+   */
+  protected _getPythonVersion(
+    interpreter: string,
+    env: PythonEnv["env"]
+  ): string {
+    return ChildProcess.execFileSync(
+      interpreter,
+      [
+        "-c",
+        "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
+      ],
+      { encoding: "utf8", env }
+    ).trim();
+  } // fn: _getPythonVersion
 } // class: PythonRunner
 
 /**

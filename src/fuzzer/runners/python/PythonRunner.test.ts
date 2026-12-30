@@ -56,6 +56,32 @@ describe("fuzzer/runners/PythonRunner", () => {
     expect(PythonRunner.resolveInterpreter("python3")).toBe("python3");
   });
 
+  /**
+   * Verifies startup rejects an interpreter older than the supported minimum
+   * before attempting to create the Python runner host.
+   */
+  it("rejects Python interpreters older than 3.13 before starting the host", async () => {
+    const target = path.resolve("target.py");
+    const pythonEnv = PythonRunner.envFor(target);
+    spyOn(PythonRunner, "envFor").and.returnValue(pythonEnv);
+
+    const runner = new (class extends PythonRunner {
+      /**
+       * Supplies a deterministic older version so the test does not depend on
+       * which Python interpreters are installed on the machine.
+       *
+       * @returns The simulated interpreter version.
+       */
+      protected override _getPythonVersion(): string {
+        return "3.12";
+      }
+    })(target, "fn");
+
+    await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+      /Python runner requires Python 3\.13 or later.*Python 3\.12/
+    );
+  });
+
   it("runs programs with the interpreter selected in VS Code", () => {
     // A made-up interpreter, which `canExecute` accepts
     const selected = path.resolve("venv", "bin", "python");
