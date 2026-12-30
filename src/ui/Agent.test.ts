@@ -339,6 +339,26 @@ describe("Agent", () => {
     expect(normalizedLongTimeout.maxTests).toBe(Number.MAX_SAFE_INTEGER);
   });
 
+  it("shrinkInputs: leaves zero-argument inputs unchanged without execution", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentZeroArg",
+      inputs: [[]],
+      maxSteps: 5,
+      fnTimeout: 500,
+    });
+
+    const item = res.shrunkInputs[0];
+    expect(item.shrunkenInput).toEqual([]);
+    expect(item.outcome).toBeUndefined();
+    expect(item.status).toBe("unchanged");
+    expect(item.shrinkSteps).toBe(0);
+    expect(res.summaryText).not.toContain("**Outcome**:");
+    expect(res.summaryText).not.toContain(
+      "zero-argument target should not execute"
+    );
+  });
+
   it("shrinkInputs: shrinks failing input", async () => {
     const res = await shrinkInputs({
       filePath: tsFixture,
@@ -378,13 +398,59 @@ describe("Agent", () => {
     expect(res.totalInputs).toBe(1);
     expect(res.shrunkInputs.length).toBe(1);
     const item = res.shrunkInputs[0];
-    expect(item.outcome).toBe("validator_fail");
+    expect(item.outcome).toBe("badValue");
+    expect(item.failingValidator).toBe("testAssertionFailureTargetValidator");
     expect(item.shrinkSteps).toBeGreaterThan(0);
     expect(item.status).toBe("shrunk");
     expect(isKeyedObject(item.shrunkenInput)).toBe(true);
     if (isKeyedObject(item.shrunkenInput)) {
       expect(Number(item.shrunkenInput["x"])).toBeLessThan(9999999);
     }
+  });
+
+  it("shrinkInputs: preserves a passing validator trace while shrinking", async () => {
+    const res = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testPositiveInput",
+      inputs: [{ x: 5 }],
+      maxSteps: 50,
+      fnTimeout: 500,
+    });
+
+    const item = res.shrunkInputs[0];
+    expect(item.outcome).toBe("ok");
+    expect(item.status).toBe("shrunk");
+    expect(isKeyedObject(item.shrunkenInput)).toBe(true);
+    if (isKeyedObject(item.shrunkenInput)) {
+      const value = Number(item.shrunkenInput["x"]);
+      expect(value).toBeGreaterThan(0);
+      expect(value).toBeLessThan(5);
+    }
+  });
+
+  it("shrinkInputs: reports harness errors and skipped executions", async () => {
+    const harnessResult = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentShrinkHarnessError",
+      inputs: [{ x: 5 }],
+      maxSteps: 0,
+      fnTimeout: 500,
+    });
+    const harnessItem = harnessResult.shrunkInputs[0];
+    expect(harnessItem.outcome).toBe("failure");
+    expect(harnessItem.errorMessage).toContain("shrink validator crashed");
+    expect(harnessResult.summaryText).toContain("shrink validator crashed");
+
+    const skipResult = await shrinkInputs({
+      filePath: tsFixture,
+      functionName: "testAgentShrinkSkip",
+      inputs: [{ x: 5 }],
+      maxSteps: 0,
+      fnTimeout: 500,
+    });
+    const skipItem = skipResult.shrunkInputs[0];
+    expect(skipItem.outcome).toBe("skip");
+    expect(skipItem.errorMessage).toContain("skip shrink input");
   });
 
   it("reproducer: jest output", () => {

@@ -6,7 +6,13 @@ import seedrandom from "seedrandom";
 import * as Config from "../Config";
 import * as JSONN from "../Jsonn";
 import { getToolVersion } from "../ToolVersion";
-import { getIoKey, isError, normalizePathForKey } from "../fuzzer/Util";
+import {
+  categorizeResult,
+  getIoKey,
+  isError,
+  isSameShrinkResult,
+  normalizePathForKey,
+} from "../fuzzer/Util";
 import { isKeyedObject } from "../Util";
 import { isArgValueType } from "../fuzzer/analysis/Util";
 import * as ParserAdapter from "../fuzzer/adapters/ParserAdapter";
@@ -18,7 +24,6 @@ import { CompanionManager } from "../fuzzer/analysis/CompanionManager";
 import * as CompilerFactory from "../fuzzer/compilers/CompilerFactory";
 import { RunnerFactory } from "../fuzzer/runners/RunnerFactory";
 import { AbstractRunner } from "../fuzzer/runners/AbstractRunner";
-import { RunnerResult, ValidatorResult } from "../fuzzer/runners/Types";
 import {
   ArgOptions,
   ArgTag,
@@ -44,6 +49,7 @@ import {
   HarnessError,
 } from "../fuzzer/Types";
 import { FuzzerFactory } from "../fuzzer/FuzzerFactory";
+import { FuzzExecutor } from "../fuzzer/FuzzExecutor";
 import { Judgment } from "../fuzzer/oracles/Types";
 import * as TestAdapterFactory from "../fuzzer/adapters/TestAdapterFactory";
 import {
@@ -359,7 +365,6 @@ export async function shrinkInputs(
   const prng = seedrandom(options.seed ?? "shrink-inputs-seed");
 
   const validators = CompanionManager.getValidators(program, targetFnDef);
-  const validatorNames = validators.map((v) => v.name);
 
   // Prepare a dedicated environment for shrinking
   const shrinkEnv: FuzzEnv = {
@@ -395,6 +400,31 @@ export async function shrinkInputs(
   try {
     runner = RunnerFactory(shrinkEnv, targetMod, targetFnDef.getName());
     await runner.onRunStart();
+    const shrinkWorker = { id: 0, runner };
+    const executor = new FuzzExecutor(
+      [shrinkWorker],
+      undefined,
+      undefined,
+      [],
+      shrinkEnv.options,
+      targetFnDef,
+      validators,
+      new Map(),
+      () => Infinity
+    );
+    const runInput = async (
+      values: ArgValueTypeWrapped[]
+    ): Promise<FuzzTestResult> => {
+      const execution = await executor.runTestOnWorker(
+        { tick: 0, value: values, source: { type: "user" } },
+        shrinkWorker
+      );
+      if (!execution) {
+        throw new Error("Input execution was interrupted");
+      }
+      execution.result.category = categorizeResult(execution.result);
+      return execution.result;
+    }; // fn: runInput
 
     for (let i = 0; i < pinnedTests.length; i++) {
       const pTest = pinnedTests[i];
@@ -406,7 +436,6 @@ export async function shrinkInputs(
           shrunkenInput: origInput,
           shrinkSteps: 0,
           status: "unchanged",
-          outcome: "ok",
         });
         continue;
       }
@@ -417,26 +446,21 @@ export async function shrinkInputs(
       }));
 
       // Execute baseline run to establish reference behavior
-      let baselineRes: RunnerResult;
+      let baselineRes: FuzzTestResult;
       try {
-        baselineRes = await runner.run(
-          currentValues.map((w) => w.value),
-          Math.max(fnTimeout, 100),
-          validatorNames
-        );
+        baselineRes = await runInput(currentValues);
       } catch (e: unknown) {
         shrunkInputs.push({
           originalInput: origInput,
           shrunkenInput: origInput,
           shrinkSteps: 0,
           status: "error",
-          outcome: "unknown",
           errorMessage: isError(e) ? e.message : String(e),
         });
         continue;
       }
 
-      const outcome = determineRunnerOutcome(baselineRes);
+      const outcomeDetails = getShrinkResultDetails(baselineRes, validators);
 
       let shrinkSteps = 0;
       const startTime = performance.now();
@@ -476,13 +500,9 @@ export async function shrinkInputs(
           freshShrinkers[sIdx].fn();
 
           try {
-            const testRes = await runner.run(
-              testValues.map((w) => w.value),
-              Math.max(fnTimeout, 100),
-              validatorNames
-            );
+            const testRes = await runInput(testValues);
 
-            if (isSameRunnerOutcome(baselineRes, testRes)) {
+            if (isSameShrinkResult(baselineRes, testRes)) {
               currentValues = testValues;
               improved = true;
               shrinkSteps++;
@@ -511,9 +531,8 @@ export async function shrinkInputs(
         shrunkenInput: finalShrunkenInput,
         shrinkSteps,
         status: shrinkSteps > 0 ? "shrunk" : "unchanged",
-        outcome: outcome.outcome,
-        exceptionMessage: outcome.exceptionMessage,
-        failingValidator: outcome.failingValidator,
+        outcome: baselineRes.category,
+        ...outcomeDetails,
       });
     }
   } finally {
@@ -2141,7 +2160,7 @@ export type AgentShrunkInput = {
   shrunkenInput: Record<string, unknown> | unknown[];
   shrinkSteps: number;
   status: "shrunk" | "unchanged" | "error";
-  outcome: "exception" | "timeout" | "validator_fail" | "ok" | "unknown";
+  outcome?: FuzzResultCategory;
   exceptionMessage?: string;
   failingValidator?: string;
   errorMessage?: string;
@@ -2168,78 +2187,54 @@ function cast(val: unknown): unknown {
 } // fn: cast()
 
 /**
- * Categorizes a runner execution result into an outcome summary for shrinking baseline.
+ * Extracts diagnostic details without translating the fuzzer's result category.
+ * The canonical category remains the outcome; this helper only attaches context
+ * useful in Agent summaries, such as a failing validator or harness error.
+ *
+ * @param res An executed result after oracle evaluation and categorization.
+ * @param validators Validators in the same order used for `passedValidators`.
+ * @returns Additional diagnostic fields for the shrink result.
  */
-function determineRunnerOutcome(res: RunnerResult): {
-  outcome: "exception" | "timeout" | "validator_fail" | "ok" | "unknown";
-  exceptionMessage?: string;
-  failingValidator?: string;
-} {
-  const primary = res.results[0];
-  if (!primary) {
-    return { outcome: "unknown" };
-  }
-  if (primary.tag === "error") {
-    return {
-      outcome: "exception",
-      exceptionMessage: primary.message ?? primary.name,
-    };
-  }
-  if (primary.tag === "timeout") {
-    return { outcome: "timeout" };
-  }
-  if (primary.validators) {
-    for (const [vName, vRes] of Object.entries(primary.validators)) {
-      if (vRes.tag === "value" && vRes.value[0] === "fail") {
-        return { outcome: "validator_fail", failingValidator: vName };
+function getShrinkResultDetails(
+  res: FuzzTestResult,
+  validators: FunctionRef[]
+): Pick<
+  AgentShrunkInput,
+  "exceptionMessage" | "failingValidator" | "errorMessage"
+> {
+  switch (res.category) {
+    case "failure": {
+      const details = res.harnessErrors.map(
+        (error) => `${error.fnName}: ${error.message}`
+      );
+      return { errorMessage: details.join("; ") || "Harness execution failed" };
+    }
+    case "skip":
+      return { errorMessage: res.skipReason };
+    case "exception":
+      return {
+        exceptionMessage:
+          res.exceptionDetails?.message ?? res.exceptionDetails?.name,
+      };
+    case "badValue": {
+      const failedValidatorIndex = res.passedValidators.findIndex(
+        ([judgment]) => judgment === "fail"
+      );
+      if (failedValidatorIndex >= 0) {
+        return {
+          failingValidator:
+            validators[failedValidatorIndex]?.name ??
+            `validator_${failedValidatorIndex}`,
+        };
       }
+      return {};
     }
+    case "timeout":
+    case "disagree":
+    case "ok":
+      return {};
   }
-  if (primary.tag === "value") {
-    return { outcome: "ok" };
-  }
-  return { outcome: "unknown" };
-} // fn: determineRunnerOutcome
-
-/**
- * Returns whether a candidate run reproduces the same failure/outcome as the baseline run.
- */
-function isSameRunnerOutcome(
-  baseline: RunnerResult,
-  candidate: RunnerResult
-): boolean {
-  const basePrimary = baseline.results[0];
-  const candPrimary = candidate.results[0];
-  if (!basePrimary || !candPrimary) return false;
-
-  if (basePrimary.tag === "error") {
-    if (candPrimary.tag !== "error") return false;
-    if (basePrimary.name && candPrimary.name) {
-      return basePrimary.name === candPrimary.name;
-    }
-    return true;
-  }
-  if (basePrimary.tag === "timeout") {
-    return candPrimary.tag === "timeout";
-  }
-  const isValFail = (r: ValidatorResult) => {
-    return r.tag === "value" && r.value[0] === "fail";
-  };
-
-  const baseValFails = Object.entries(basePrimary.validators ?? {})
-    .filter(([_, r]) => isValFail(r))
-    .map(([k]) => k);
-  if (baseValFails.length > 0) {
-    const candValFails = Object.entries(candPrimary.validators ?? {})
-      .filter(([_, r]) => isValFail(r))
-      .map(([k]) => k);
-    return baseValFails.some((v) => candValFails.includes(v));
-  }
-  if (basePrimary.tag === "value") {
-    return candPrimary.tag === "value";
-  }
-  return false;
-} // fn: isSameRunnerOutcome
+} // fn: getShrinkResultDetails
 
 /**
  * Builds formatted markdown summary of shrunken inputs.
@@ -2257,12 +2252,17 @@ function buildShrinkSummaryMarkdown(
 
   shrunkInputs.forEach((item, idx) => {
     parts.push(`\n#### Input #${idx + 1} (${item.status})`);
-    parts.push(`- **Outcome**: \`${item.outcome}\``);
+    if (item.outcome !== undefined) {
+      parts.push(`- **Outcome**: \`${item.outcome}\``);
+    }
     if (item.exceptionMessage) {
       parts.push(`- **Exception**: \`${item.exceptionMessage}\``);
     }
     if (item.failingValidator) {
       parts.push(`- **Failing Validator**: \`${item.failingValidator}\``);
+    }
+    if (item.errorMessage) {
+      parts.push(`- **Details**: \`${item.errorMessage}\``);
     }
     parts.push(`- **Shrink Steps**: ${item.shrinkSteps}`);
     parts.push(

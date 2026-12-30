@@ -40,7 +40,7 @@ import {
   collectWorkerTelemetry,
   getIoKey,
   isError,
-  isSameJudgments,
+  isSameShrinkResult,
   resolveFullProvenance,
 } from "./Util";
 import { isArgValueType, isOptionValid } from "./analysis/Util";
@@ -1173,15 +1173,7 @@ export class Tester {
           const targetFailure = this._failingResultToShrink;
 
           // Check if candidate input reproduced the exact same failure
-          const sameJudgments = isSameJudgments(result, targetFailure);
-          const sameCategory = result.category === targetFailure.category;
-          const sameException =
-            result.exception === targetFailure.exception &&
-            (!result.exception ||
-              result.exceptionDetails?.message ===
-                targetFailure.exceptionDetails?.message);
-
-          if (sameJudgments && sameCategory && sameException) {
+          if (isSameShrinkResult(result, targetFailure)) {
             // Adopt smaller input as new shrink target
             this._fuzzerFocus = deepFreeze({
               mode: "shrink",

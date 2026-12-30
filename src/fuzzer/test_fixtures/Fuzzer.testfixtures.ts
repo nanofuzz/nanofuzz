@@ -394,6 +394,35 @@ export function testAssertionFailureTargetValidator(
   return "pass";
 } // fn: testAssertionFailureTargetValidator
 
+export function testPositiveInput(x: number): number {
+  return x;
+} // fn: testPositiveInput
+
+export function testPositiveInputValidator(
+  r: FuzzTestResult
+): "pass" | "fail" | "unknown" {
+  return typeof r.in[0] === "number" && r.in[0] > 0 ? "pass" : "fail";
+} // fn: testPositiveInputValidator
+
+export function testAgentZeroArg(): number {
+  throw new Error("zero-argument target should not execute");
+} // fn: testAgentZeroArg
+
+export function testAgentShrinkHarnessError(x: number): number {
+  return x;
+} // fn: testAgentShrinkHarnessError
+
+export function testAgentShrinkHarnessErrorValidator(
+  _r: FuzzTestResult
+): "pass" | "fail" | "unknown" {
+  throw new Error("shrink validator crashed");
+} // fn: testAgentShrinkHarnessErrorValidator
+
+export function testAgentShrinkSkip(x: number): number {
+  if (x >= 0) throw new UnsatisfiedAssumption("skip shrink input");
+  return x;
+} // fn: testAgentShrinkSkip
+
 export function testReturnNaN(_x: number): number {
   return NaN;
 } // fn: testReturnNaN
