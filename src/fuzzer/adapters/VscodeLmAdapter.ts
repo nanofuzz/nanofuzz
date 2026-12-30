@@ -12,6 +12,7 @@ import {
   AgentTestCase,
 } from "../../ui/Agent";
 import { CoverageScope } from "../measures/Types";
+import type { FuzzStatusUpdater } from "../Types";
 import { findBugs, FindBugsOptions, FindBugsPhase } from "../../ui/FindBugs";
 import { getDisplayPath } from "../Util";
 
@@ -176,32 +177,88 @@ export class FuzzFunctionTool implements vscode.LanguageModelTool<FuzzFunctionIn
     } = options.input;
 
     const resolved = await resolveMatchingModel(vendor, model);
+    const toolName = getToolName();
+    const target = `'${getDisplayPath(filePath)}::${functionName}'`;
+    const statusBarItem =
+      vscode.window && vscode.StatusBarAlignment
+        ? vscode.window.createStatusBarItem(
+            vscode.StatusBarAlignment.Left,
+            10000
+          )
+        : undefined;
+    if (statusBarItem) {
+      statusBarItem.name = `${toolName} Progress`;
+      statusBarItem.text = `$(beaker) ${toolName}: ${functionName}`;
+      statusBarItem.tooltip = `Fuzzing ${target} with ${toolName}`;
+      statusBarItem.show();
+    }
 
-    const result = await runFuzz(
-      {
-        filePath,
-        functionName,
-        maxTests,
-        fnTimeout,
-        suiteTimeout: timeoutMs,
-        maxFailures,
-        seed,
-        model: resolved.model,
-        vendor: resolved.vendor,
-        inputs,
-        tests,
-        exportSuite,
-        exportFilePath,
-        coverageScope,
-        useTransformer,
-        isAgentCall: true,
-      },
-      () => token.isCancellationRequested
-    );
+    const updateStatusBar = (detail: string) => {
+      if (!statusBarItem) {
+        return;
+      }
+      statusBarItem.text = `$(beaker) ${toolName}: ${functionName} ${detail}`;
+      statusBarItem.tooltip = `${target}\n${detail}`;
+    }; // fn: updateStatusBar
 
-    return new vscode.LanguageModelToolResult([
-      new vscode.LanguageModelTextPart(result.summaryText),
-    ]);
+    const updateStatus: FuzzStatusUpdater = (status) => {
+      switch (status.type) {
+        case "compiling":
+          updateStatusBar("(compiling...)");
+          break;
+        case "instrumenting":
+          updateStatusBar("(instrumenting...)");
+          break;
+        case "waiting-for-generator":
+          updateStatusBar("(waiting for AI...)");
+          break;
+        case "testing":
+        case "progress-tick": {
+          const testsCount = status.stats.outcomes.total;
+          const formattedTests =
+            testsCount >= 1000
+              ? testsCount.toLocaleString("en-US")
+              : `${testsCount}`;
+          const pct = Math.min(100, Math.max(0, Math.round(status.pct)));
+          updateStatusBar(`(${formattedTests} tests, ${pct}%)`);
+          break;
+        }
+        case "testing-complete":
+          updateStatusBar("(done)");
+          break;
+      }
+    }; // fn: updateStatus
+
+    try {
+      const result = await runFuzz(
+        {
+          filePath,
+          functionName,
+          maxTests,
+          fnTimeout,
+          suiteTimeout: timeoutMs,
+          maxFailures,
+          seed,
+          model: resolved.model,
+          vendor: resolved.vendor,
+          inputs,
+          tests,
+          exportSuite,
+          exportFilePath,
+          coverageScope,
+          useTransformer,
+          isAgentCall: true,
+        },
+        () => token.isCancellationRequested,
+        updateStatus
+      );
+
+      return new vscode.LanguageModelToolResult([
+        new vscode.LanguageModelTextPart(result.summaryText),
+      ]);
+    } finally {
+      statusBarItem?.dispose();
+    }
   }
 }
 
