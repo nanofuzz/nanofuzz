@@ -62,6 +62,51 @@ describe("fuzzer/runners/rust/RustRunner: ", () => {
     await runner.onRunEnd();
   });
 
+  it("reports exact hot-loop branch counts through the runner", async () => {
+    const rsPath = path.join(tempDir, "coverage.rs");
+    fs.writeFileSync(
+      rsPath,
+      `pub fn count_positive(n: i32) -> i32 {
+    let mut count = 0;
+    for _ in 0..n.abs() {
+        if n > 0 {
+            count += 1;
+        } else {
+            count -= 1;
+        }
+    }
+    count
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(rsPath, "rust");
+    const fnDef = program.functionsExported["count_positive"];
+    const env = createTestEnv(fnDef);
+    const runner = new RustRunner(rsPath, "count_positive", env);
+    await runner.onRunStart();
+
+    const positiveRes = await runner.run([10_000], 5000);
+    expect(positiveRes.results[0].tag).toBe("value");
+    const positiveCoverage = positiveRes.results[0].coverageData;
+    expect(isCoverageHits(positiveCoverage)).toBeTrue();
+    if (isCoverageHits(positiveCoverage)) {
+      const fileCoverage = Object.values(positiveCoverage)[0];
+      expect(fileCoverage.b["0"]).toEqual([10_000, 0]);
+    }
+
+    const negativeRes = await runner.run([-7], 5000);
+    expect(negativeRes.results[0].tag).toBe("value");
+    const negativeCoverage = negativeRes.results[0].coverageData;
+    expect(isCoverageHits(negativeCoverage)).toBeTrue();
+    if (isCoverageHits(negativeCoverage)) {
+      const fileCoverage = Object.values(negativeCoverage)[0];
+      expect(fileCoverage.b["0"]).toEqual([0, 7]);
+    }
+
+    await runner.onRunEnd();
+  });
+
   it("executes functions with strings, booleans, and vectors", async () => {
     const rsPath = path.join(tempDir, "compound.rs");
     fs.writeFileSync(
@@ -1363,7 +1408,7 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     const runner = new TestableRustRunner("dummy.rs", "sample");
 
     // host returns empty results []
-    const mockHost1 = new MockRustHost({ seq: 0, results: [] });
+    const mockHost1 = new MockRustHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -1375,14 +1420,14 @@ pub fn hanging_val(_r: &FuzzTestResult) -> &'static str {
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockRustHost({ seq: 1 });
+    const mockHost2 = new MockRustHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "sample" did not return valid results array'
+        'Runner "sample" returned an invalid host response'
       );
     }
 

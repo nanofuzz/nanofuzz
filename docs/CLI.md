@@ -267,7 +267,7 @@ To test arbitrary invariants and behaviors across generated inputs, define `<fn>
 Property validators support multiple validation styles across languages:
 
 1. **Assertions**: Use native or runtime assertion helpers (`assert` in Python/TypeScript, `runtime.Assert()` in Go, `assert!` in Rust, JUnit/Java `assert`). If an assertion fails, the validator automatically records a `"fail"` judgment with the assertion error message.
-2. **Verdict Returns**: Return `"pass"`, `"fail"`, or `"unknown"` (or language enums like `ValidatorResult.PASS` / `ValidatorResult.FAIL`; Virgil uses `bool`).
+2. **Verdict Returns**: Return `"pass"`, `"fail"`, or `"unknown"` (or language enums like `ValidatorResult.PASS` / `ValidatorResult.FAIL`; Virgil uses `ValidatorResult.Pass`, `ValidatorResult.Fail`, or `ValidatorResult.Unknown`).
 3. **Validating Expected Exceptions**: Inspect `r.exception` and `r.exceptionDetails` to verify that invalid inputs correctly throw expected error types and messages.
 
 #### Language Examples

@@ -128,31 +128,6 @@ export class JavascriptRunner extends AbstractRunner {
     return deserialize(buffer);
   } // fn: _decodeRunOutput
 
-  protected override _extractHostResults(
-    payload: unknown,
-    fallbackSeq: number
-  ): {
-    rawResults: unknown[];
-    resultSeq: number;
-  } {
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      !("results" in payload) ||
-      !Array.isArray(payload.results)
-    ) {
-      const resultSeq =
-        typeof payload === "object" &&
-        payload !== null &&
-        "seq" in payload &&
-        typeof payload.seq === "number"
-          ? payload.seq
-          : fallbackSeq;
-      return { rawResults: [], resultSeq };
-    }
-    return super._extractHostResults(payload, fallbackSeq);
-  } // fn: _extractHostResults
-
   protected override async _handleRunError(
     error: unknown,
     seq: number,
@@ -166,7 +141,7 @@ export class JavascriptRunner extends AbstractRunner {
     }
     if (error.name === PutTimeoutName) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     this.recordRestart("crash");
     return {
@@ -180,7 +155,6 @@ export class JavascriptRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 

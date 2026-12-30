@@ -137,6 +137,35 @@ let get_map = function
   | Msgpck.Map m -> m
   | _ -> []
 
+exception NanofuzzTimeoutSignal
+
+type 'a nanofuzz_timed_result =
+  | NanofuzzTimedOut
+  | NanofuzzReturned of 'a
+  | NanofuzzRaised of exn * string
+
+let run_with_timeout timeout_ms fn =
+  let use_alarm = timeout_ms > 0 && not Sys.win32 in
+  let old_handler =
+    if use_alarm then
+      Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise NanofuzzTimeoutSignal))
+    else Sys.Signal_default
+  in
+  if use_alarm then begin
+    let sec = float_of_int timeout_ms /. 1000.0 in
+    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = sec })
+  end;
+  let result =
+    try NanofuzzReturned (fn ()) with
+    | NanofuzzTimeoutSignal -> NanofuzzTimedOut
+    | exn -> NanofuzzRaised (exn, Printexc.get_backtrace ())
+  in
+  if use_alarm then begin
+    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
+    Sys.set_signal Sys.sigalrm old_handler
+  end;
+  result
+
 let () =
   Random.self_init ();
   set_binary_mode_in stdin true;
@@ -224,65 +253,14 @@ let () =
                 (Msgpck.String "coverageData", cov_to_msgpck ());
               ]]
             | Ok (/* __NANOFUZZ_CALL_ARGS_PAT__ */) ->
-              let run_with_timeout fn =
-                if timeout_ms > 0 && not Sys.win32 then begin
-                  Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Put_timeout));
-                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = (float_of_int timeout_ms) /. 1000.0 })
-                end;
-                let res =
-                  try
-                    let r = fn () in
-                    if timeout_ms > 0 && not Sys.win32 then
-                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-                    r
-                  with
-                  | Put_timeout ->
-                    if not Sys.win32 then
-                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-                    Error `Timeout
-                  | Unsatisfied_assumption skip_msg ->
-                    if timeout_ms > 0 && not Sys.win32 then
-                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-                    Error (`Skip skip_msg)
-                  | exn ->
-                    if timeout_ms > 0 && not Sys.win32 then
-                      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-                    let bt = Printexc.get_backtrace () in
-                    Error (`Exn (Printexc.to_string exn, bt))
-                in
-                res
-              in
-              let is_timeout = ref false in
               let call_res =
-                let use_alarm = timeout_ms > 0 && not Sys.win32 in
-                let old_handler =
-                  if use_alarm then
-                    Sys.signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise (Failure "Nanofuzz_PUT_Timeout")))
-                  else Sys.Signal_default
-                in
-                let () =
-                  if use_alarm then begin
-                    let sec = float_of_int timeout_ms /. 1000.0 in
-                    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = sec })
-                  end
-                in
-                let res =
-                  try
-                    /* __NANOFUZZ_FN_CALL__ */
-                  with
-                  | Failure msg when msg = "Nanofuzz_PUT_Timeout" ->
-                    is_timeout := true;
-                    Error (`Timeout)
-                  | Unsatisfied_assumption skip_msg -> Error (`Skip skip_msg)
-                  | exn ->
-                    let bt = Printexc.get_backtrace () in
-                    Error (`Exn (Printexc.to_string exn, bt))
-                in
-                if use_alarm then begin
-                  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; Unix.it_value = 0.0 });
-                  Sys.set_signal Sys.sigalrm old_handler
-                end;
-                res
+                match run_with_timeout timeout_ms (fun () ->
+                  /* __NANOFUZZ_FN_CALL__ */
+                ) with
+                | NanofuzzTimedOut -> Error `Timeout
+                | NanofuzzReturned res -> res
+                | NanofuzzRaised (Unsatisfied_assumption skip_msg, _) -> Error (`Skip skip_msg)
+                | NanofuzzRaised (exn, bt) -> Error (`Exn (Printexc.to_string exn, bt))
               in
 
               match call_res with

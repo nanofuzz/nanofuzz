@@ -82,6 +82,52 @@ private def private_helper(flag: bool) -> void {
     expect(returnArg?.getOptions().numInteger).toBeFalse();
   });
 
+  it("resolves nullary and parameterized enum parameter and return types", () => {
+    const src = `
+enum Direction { North, South }
+enum Priority(level: int) { Low(0), High(1) }
+
+def direction() -> Direction {
+    return Direction.North;
+} // fn: direction
+
+def validator(r: FuzzTestResult) -> ValidatorResult {
+    return ValidatorResult.Pass;
+} // fn: validator
+
+def move(direction: Direction) -> int {
+    return 1;
+} // fn: move
+
+def priority(priority: Priority) -> Priority {
+  return priority;
+} // fn: priority
+`;
+    const program = ProgramFactory.fromSource(() => src, "virgil");
+
+    expect(program.functions["direction"].getReturnArg()?.getType()).toBe(
+      ArgTag.UNION
+    );
+    expect(
+      program.types["Direction"].type?.children.map((c) => c.type?.value)
+    ).toEqual(["North", "South"]);
+    expect(program.types["ValidatorResult"].module).toContain(
+      "nanofuzz_runtime.v3"
+    );
+    expect(program.functions["validator"].getRef().returnType?.type?.type).toBe(
+      ArgTag.UNION
+    );
+    expect(program.functions["move"].getArgDefs()[0].getType()).toBe(
+      ArgTag.UNION
+    );
+    expect(program.functions["priority"].getArgDefs()[0].getType()).toBe(
+      ArgTag.UNION
+    );
+    expect(
+      program.types["Priority"].type?.children.map((c) => c.type?.value)
+    ).toEqual(["Low", "High"]);
+  });
+
   it("parses integer widths correctly: u8/byte, i8, u16, i16, u32, i64, u64", () => {
     const src = `
 def process_nums(

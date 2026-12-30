@@ -237,7 +237,7 @@ function toJavascriptValue(text: string): unknown {
         const text = node.text;
         let bytes: number[] | undefined;
 
-        // 1. Uint8Array.fromHex("000f7fff")
+        // Uint8Array.fromHex("000f7fff")
         const fromHexMatch = text.match(
           /^Uint8Array\.fromHex\s*\(\s*["']([0-9a-fA-F]*)["']\s*\)/i
         );
@@ -245,7 +245,7 @@ function toJavascriptValue(text: string): unknown {
           bytes = Array.from(hexToBytes(fromHexMatch[1]));
         }
 
-        // 2. Buffer.from("000f7fff", "hex")
+        // Buffer.from("000f7fff", "hex")
         if (!bytes) {
           const bufferHexMatch = text.match(
             /^Buffer\.from\s*\(\s*["']([0-9a-fA-F]*)["']\s*,\s*["']hex["']\s*\)/i
@@ -255,7 +255,7 @@ function toJavascriptValue(text: string): unknown {
           }
         }
 
-        // 3. new Uint8Array([1, 2, 3]), Uint8Array.from([1, 2, 3]), Buffer.from([1, 2, 3]), new Buffer([1, 2, 3])
+        // new Uint8Array([1, 2, 3]), Uint8Array.from([1, 2, 3]), Buffer.from([1, 2, 3]), new Buffer([1, 2, 3])
         if (!bytes) {
           if (
             /^(new\s+Uint8Array|Uint8Array\.from|Buffer\.from|new\s+Buffer)\s*\(\s*\[/.test(

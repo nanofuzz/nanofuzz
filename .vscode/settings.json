@@ -11,6 +11,9 @@
   "search.exclude": {
     "build": true // set this to false to include build folder in search results
   },
+  "python.analysis.exclude": [
+    "src/fuzzer/test_fixtures/Fuzzer.testfixtures2.py"
+  ],
   // Turn off tsc task auto detection since we have the necessary tasks as npm scripts
   "js/ts.tsc.autoDetect": "off",
   "js/ts.tsdk.path": "./node_modules/typescript/lib",

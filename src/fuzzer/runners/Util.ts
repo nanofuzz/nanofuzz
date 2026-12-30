@@ -1,5 +1,5 @@
 import { isRecord } from "../../Util";
-import { RunnerResultItem, ValidatorResult } from "./Types";
+import { RunnerResult, RunnerResultItem, ValidatorResult } from "./Types";
 
 /**
  * Type guard for RunnerResultItem.
@@ -8,11 +8,19 @@ import { RunnerResultItem, ValidatorResult } from "./Types";
  * @returns True if item matches the RunnerResultItem schema.
  */
 export function isRunnerResultItem(item: unknown): item is RunnerResultItem {
-  if (typeof item !== "object" || item === null) return false;
-  const tag = Reflect.get(item, "tag");
-  return (
-    tag === "value" || tag === "error" || tag === "skip" || tag === "timeout"
-  );
+  if (!isRecord(item)) return false;
+  switch (item.tag) {
+    case "value":
+      return "value" in item;
+    case "error":
+      return typeof item.name === "string" && typeof item.message === "string";
+    case "skip":
+      return typeof item.message === "string";
+    case "timeout":
+      return true;
+    default:
+      return false;
+  }
 } // fn: isRunnerResultItem
 
 /**
@@ -21,14 +29,13 @@ export function isRunnerResultItem(item: unknown): item is RunnerResultItem {
  * @param payload - Candidate value to test.
  * @returns True if payload matches the expected runner result schema.
  **/
-export function isRunnerResult(
-  payload: unknown
-): payload is { results: unknown[]; seq?: number; runTime: number } {
+export function isRunnerResult(payload: unknown): payload is RunnerResult {
   return (
     isRecord(payload) &&
     Array.isArray(payload.results) &&
-    (payload.seq === undefined || typeof payload.seq === "number") &&
-    typeof payload.runTime === "number"
+    typeof payload.seq === "number" &&
+    typeof payload.runTime === "number" &&
+    payload.results.every(isRunnerResultItem)
   );
 } // fn: isRunnerResult
 

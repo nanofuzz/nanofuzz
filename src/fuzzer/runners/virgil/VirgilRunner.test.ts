@@ -9,6 +9,7 @@ import { VirgilHost } from "./VirgilHost";
 import { FuzzEnv } from "../../Types";
 import { ArgDef } from "../../analysis/ArgDef";
 import { FunctionDef } from "../../analysis/FunctionDef";
+import { RandomInputGenerator } from "../../generators/RandomInputGenerator";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as JSONN from "../../../Jsonn";
 
@@ -72,7 +73,7 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
     }
   });
 
-  it("RunnerFactory returns VirgilRunner for .v3 modules", () => {
+  it("RunnerFactory returns VirgilRunner for .v3 modules", async () => {
     const v3File = path.join(tempDir, "test.v3");
     fs.writeFileSync(
       v3File,
@@ -155,6 +156,90 @@ describe("fuzzer/runners/virgil/VirgilRunner: ", () => {
       const result = await runner.run([5], 1000);
       expect(result).toBeDefined();
       expect(result.runTime).toBeGreaterThan(0);
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
+    "round-trips nullary enum arguments and return values",
+    async () => {
+      const v3File = path.join(tempDir, "enum_roundtrip.v3");
+      fs.writeFileSync(
+        v3File,
+        `enum Direction(rank: int) { North(1), South(2) }
+
+def reverse(direction: Direction) -> Direction {
+    if (direction == Direction.North) return Direction.South;
+    return Direction.North;
+} // fn: reverse
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["reverse"];
+      expect(fnDef).toBeDefined();
+      const runner = new VirgilRunner(
+        v3File,
+        "reverse",
+        createRunnerTestEnv(fnDef)
+      );
+      await runner.onRunStart();
+
+      const result = await runner.run(["North"], 1000);
+      expect(result.results[0].tag).toBe("value");
+      if (result.results[0].tag === "value") {
+        expect(result.results[0].value).toEqual("South");
+      }
+
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
+    "fuzzes generated enum arguments through the compiled runner",
+    async () => {
+      const v3File = path.join(tempDir, "enum_fuzzing.v3");
+      fs.writeFileSync(
+        v3File,
+        `enum Direction { North, South }
+
+def reverse(direction: Direction) -> Direction {
+    if (direction == Direction.North) return Direction.South;
+    return Direction.North;
+} // fn: reverse
+`
+      );
+
+      const program = ProgramFactory.fromFile(v3File, "virgil");
+      const fnDef = program.functionsExported["reverse"];
+      expect(fnDef).toBeDefined();
+      const inputGenerator = new RandomInputGenerator(
+        fnDef.getArgDefs(),
+        "enum-fuzz-regression"
+      );
+      const generatedInputs = Array.from(
+        { length: 16 },
+        () => inputGenerator.next().value[0].value
+      );
+
+      expect(generatedInputs.includes("North")).toBeTrue();
+      expect(generatedInputs.includes("South")).toBeTrue();
+
+      const runner = new VirgilRunner(
+        v3File,
+        "reverse",
+        createRunnerTestEnv(fnDef)
+      );
+      await runner.onRunStart();
+      for (const direction of generatedInputs) {
+        const result = await runner.run([direction], 1000);
+        expect(result.results[0].tag).toBe("value");
+        if (result.results[0].tag === "value") {
+          expect(result.results[0].value).toBe(
+            direction === "North" ? "South" : "North"
+          );
+        }
+      }
       await runner.onRunEnd();
     }
   );
@@ -419,9 +504,10 @@ def targetGenerator(prng: () -> float) -> (int,) {
     while (true) {}
 }
 
-def hangingValidator(r: FuzzTestResult) -> bool {
-    return r.is_timeout();
-}
+def hangingValidator(r: FuzzTestResult) -> ValidatorResult {
+    if (r.is_timeout()) return ValidatorResult.Pass;
+    return ValidatorResult.Fail;
+} // fn: hangingValidator
 `
       );
 
@@ -459,25 +545,39 @@ def hangingValidator(r: FuzzTestResult) -> bool {
     return res;
 }
 
-def greetingValidator(r: FuzzTestResult) -> bool {
+def greetingValidator(r: FuzzTestResult) -> ValidatorResult {
     var inStr = r.get_in_string(0);
     var outStr = r.get_out_string();
     if (outStr.length >= inStr.length) {
         var start = outStr.length - inStr.length;
         for (k < inStr.length) {
-            if (outStr[start + k] != inStr[k]) return false;
+            if (outStr[start + k] != inStr[k]) return ValidatorResult.Fail;
         }
-        return true;
+        return ValidatorResult.Pass;
     }
-    return false;
-}
+    return ValidatorResult.Fail;
+} // fn: greetingValidator
+
+def failValidator(r: FuzzTestResult) -> ValidatorResult {
+    return ValidatorResult.Fail;
+} // fn: failValidator
+
+def unknownValidator(r: FuzzTestResult) -> ValidatorResult {
+    return ValidatorResult.Unknown;
+} // fn: unknownValidator
 `
       );
 
       const program = ProgramFactory.fromFile(v3File, "virgil");
       const fnDef = program.functionsExported["greeting"];
       const validatorDef = program.functionsExported["greetingValidator"];
-      const env = createRunnerTestEnv(fnDef, [validatorDef.getRef()]);
+      const failValidatorDef = program.functionsExported["failValidator"];
+      const unknownValidatorDef = program.functionsExported["unknownValidator"];
+      const env = createRunnerTestEnv(fnDef, [
+        validatorDef.getRef(),
+        failValidatorDef.getRef(),
+        unknownValidatorDef.getRef(),
+      ]);
 
       const runner = new VirgilRunner(v3File, "greeting", env);
       await runner.onRunStart();
@@ -485,7 +585,7 @@ def greetingValidator(r: FuzzTestResult) -> bool {
       const batchRes = await runner.run(
         ["Alice"],
         5000,
-        ["greetingValidator"],
+        ["greetingValidator", "failValidator", "unknownValidator"],
         {},
         3
       );
@@ -497,6 +597,14 @@ def greetingValidator(r: FuzzTestResult) -> bool {
           expect(v["greetingValidator"]).toEqual({
             tag: "value",
             value: ["pass"],
+          });
+          expect(v["failValidator"]).toEqual({
+            tag: "value",
+            value: ["fail"],
+          });
+          expect(v["unknownValidator"]).toEqual({
+            tag: "value",
+            value: ["unknown"],
           });
         }
       }
@@ -523,18 +631,18 @@ def greeting(name: string) -> string {
     return "Wrong";
 }
 
-def greetingValidator(r: FuzzTestResult) -> bool {
+def greetingValidator(r: FuzzTestResult) -> ValidatorResult {
     var inStr = r.get_in_string(0);
     var outStr = r.get_out_string();
     if (outStr.length >= inStr.length) {
         var start = outStr.length - inStr.length;
         for (k < inStr.length) {
-            if (outStr[start + k] != inStr[k]) return false;
+            if (outStr[start + k] != inStr[k]) return ValidatorResult.Fail;
         }
-        return true;
+        return ValidatorResult.Pass;
     }
-    return false;
-}
+      return ValidatorResult.Fail;
+    } // fn: greetingValidator
 `
       );
 
@@ -611,10 +719,10 @@ def greetingValidator(r: FuzzTestResult) -> bool {
     return x;
 }
 
-def hangingVal(r: FuzzTestResult) -> bool {
+def hangingVal(r: FuzzTestResult) -> ValidatorResult {
     while (true) {}
-    return true;
-}
+    return ValidatorResult.Pass;
+} // fn: hangingVal
 `
     );
 
@@ -647,10 +755,10 @@ def hangingVal(r: FuzzTestResult) -> bool {
     return x + 1;
 }
 
-def crashingVal(r: FuzzTestResult) -> bool {
+def crashingVal(r: FuzzTestResult) -> ValidatorResult {
     System.error("ValError", "crashing validator\\n");
-    return true;
-}
+    return ValidatorResult.Pass;
+} // fn: crashingVal
 `
     );
 
@@ -708,7 +816,11 @@ def crashingVal(r: FuzzTestResult) -> bool {
     const runner = new TestableVirgilRunner("dummy.v3", "compute");
 
     // host returns empty results []
-    const mockHost1 = new MockVirgilHostPayload({ seq: 0, results: [] });
+    const mockHost1 = new MockVirgilHostPayload({
+      seq: 0,
+      runTime: 0,
+      results: [],
+    });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -720,20 +832,21 @@ def crashingVal(r: FuzzTestResult) -> bool {
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockVirgilHostPayload({ seq: 1 });
+    const mockHost2 = new MockVirgilHostPayload({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "compute" did not return valid results array'
+        'Runner "compute" returned an invalid host response'
       );
     }
 
     // host returns mismatched repetition count (requested 4, returned 2)
     const mockHost3 = new MockVirgilHostPayload({
       seq: 2,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },

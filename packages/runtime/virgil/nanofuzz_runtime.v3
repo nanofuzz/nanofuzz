@@ -1,7 +1,15 @@
 // NaNofuzz runtime library for Virgil
 
+enum ValidatorResult { Pass, Fail, Unknown }
+
 component NanofuzzRuntime {
     def version: string = "0.4.3";
+
+    def validator_result_to_string(result: ValidatorResult) -> string {
+        if (result == ValidatorResult.Pass) return "pass";
+        if (result == ValidatorResult.Fail) return "fail";
+        return "unknown";
+    } // fn: validator_result_to_string
 
     def assume(cond: bool, msg: string) -> bool {
         if (!cond) {

@@ -1,5 +1,5 @@
 import { FileCoverageData } from "istanbul-lib-coverage";
-import { ExceptionDetails, ValidatorJudgment, VmGlobals } from "../Types";
+import { ExceptionDetails, ValidatorJudgment } from "../Types";
 
 /**
  * Coverage hits for statements, branches, and functions plus mapping to source
@@ -85,7 +85,6 @@ export type RunnerResult = {
   results: RunnerResultItem[]; // array of `repetitions` results
   seq: number;
   runTime: number;
-  env: VmGlobals;
 };
 
 export type TypeHint =

@@ -182,7 +182,7 @@ def do_nothing() -> void {}
     fs.writeFileSync(
       v3File,
       `def inc(x: int) -> int { return x + 1; }
-def incValidator(r: FuzzTestResult) -> bool { return true; }
+    def incValidator(r: FuzzTestResult) -> ValidatorResult { return ValidatorResult.Pass; }
 `
     );
 
@@ -219,7 +219,9 @@ def incValidator(r: FuzzTestResult) -> bool { return true; }
     const code = adapter.toString();
 
     expect(code).toContain("test_inc_0_prop_incValidator");
-    expect(code).toContain("t.assert(incValidator(ftr)");
+    expect(code).toContain(
+      "t.assert(incValidator(ftr) == ValidatorResult.Pass"
+    );
     expect(code).toContain("UnitTests.register");
   });
 });

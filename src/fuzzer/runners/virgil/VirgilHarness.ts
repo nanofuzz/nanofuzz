@@ -13,7 +13,7 @@ import { VirgilProgram } from "../../analysis/virgil/VirgilProgram";
 import * as ProgramFactory from "../../analysis/ProgramFactory";
 import { CompanionManager } from "../../analysis/CompanionManager";
 import { FuzzEnv } from "../../Types";
-import { TypeRef } from "../../analysis/Types";
+import { ArgTag, TypeRef } from "../../analysis/Types";
 import * as Parser from "../../adapters/ParserAdapter";
 import * as Config from "../../../Config";
 import { findInAncestor } from "../../Util";
@@ -245,7 +245,15 @@ export function buildVirgilHarness(
   }
   for (let vi = 0; vi < validators.length; vi++) {
     const v = validators[vi];
-    shimSrc += `    def invoke_val_${vi}(r: FuzzTestResult) -> bool {\n        return ${v.name}(r);\n    }\n`;
+    const validatorReturnType = v.returnType
+      ? getTypeRefAnnotation(v.returnType)
+      : "void";
+    if (validatorReturnType !== "ValidatorResult") {
+      throw new Error(
+        `Virgil property validator '${v.name}' must return ValidatorResult`
+      );
+    }
+    shimSrc += `    def invoke_val_${vi}(r: FuzzTestResult) -> ValidatorResult {\n        return ${v.name}(r);\n    }\n`;
   }
   shimSrc += `}\n`;
 
@@ -775,7 +783,8 @@ function splitVirgilTypeArgs(text: string): string[] {
  */
 function getVirgilTypeCodec(
   typeAnnot: string,
-  helpers: Map<string, string> = new Map()
+  helpers: Map<string, string> = new Map(),
+  enumCasesByType: Map<string, string[]> = new Map()
 ): VirgilTypeCodec {
   let norm = typeAnnot.trim();
   while (norm.startsWith("(") && norm.endsWith(")")) {
@@ -784,6 +793,57 @@ function getVirgilTypeCodec(
       break;
     }
     norm = inner;
+  }
+
+  const enumCases = enumCasesByType.get(norm);
+  if (enumCases?.length) {
+    const suffix = sanitizeVirgilTypeName(norm);
+    const decodeFn = `decode_${suffix}`;
+    const encodeFn = `encode_${suffix}`;
+    if (!helpers.has(decodeFn)) {
+      const decodeCases = enumCases
+        .map(
+          (caseName) =>
+            `        if (str_eq(caseName, "${caseName}")) return ${norm}.${caseName};`
+        )
+        .join("\n");
+      helpers.set(
+        decodeFn,
+        `    def ${decodeFn}(m: Msgpck) -> ${norm} {\n` +
+          `        if (m == null || m.isNil()) return ${norm}.${enumCases[0]};\n` +
+          `        var caseName = m.asString();\n` +
+          `${decodeCases}\n` +
+          `        System.error("InvalidEnumValue", caseName);\n` +
+          `        return ${norm}.${enumCases[0]};\n` +
+          `    }`
+      );
+    }
+    if (!helpers.has(encodeFn)) {
+      const encodeCases = enumCases
+        .slice(0, -1)
+        .map(
+          (caseName) =>
+            `        if (value == ${norm}.${caseName}) return MsgpckString.new("${caseName}");`
+        )
+        .join("\n");
+      helpers.set(
+        encodeFn,
+        `    def ${encodeFn}(value: ${norm}) -> Msgpck {\n` +
+          `${encodeCases}${encodeCases ? "\n" : ""}` +
+          `        return MsgpckString.new("${enumCases[enumCases.length - 1]}");\n` +
+          `    }`
+      );
+    }
+    return {
+      defaultValue: `${norm}.${enumCases[0]}`,
+      decodeFn,
+      encodeFn,
+      readExpr: (a) =>
+        typeof a === "number"
+          ? `${decodeFn}(if (argsList.length > ${a}, argsList[${a}], MsgpckNil.new()))`
+          : `${decodeFn}(${a})`,
+      wrapExpr: (v) => `${encodeFn}(${v})`,
+    };
   }
 
   if (
@@ -907,7 +967,9 @@ function getVirgilTypeCodec(
     const parts = splitVirgilTypeArgs(inner);
     if (parts.length > 1) {
       const suffix = sanitizeVirgilTypeName(norm);
-      const childCodecs = parts.map((p) => getVirgilTypeCodec(p, helpers));
+      const childCodecs = parts.map((p) =>
+        getVirgilTypeCodec(p, helpers, enumCasesByType)
+      );
       const defVal = `(${childCodecs.map((c) => c.defaultValue).join(", ")})`;
       const decodeFn = `decode_${suffix}`;
       const encodeFn = `encode_${suffix}`;
@@ -947,7 +1009,7 @@ function getVirgilTypeCodec(
   if (norm.startsWith("Array<") && norm.endsWith(">")) {
     const elemType = norm.slice(6, -1).trim();
     const suffix = sanitizeVirgilTypeName(norm);
-    const elemCodec = getVirgilTypeCodec(elemType, helpers);
+    const elemCodec = getVirgilTypeCodec(elemType, helpers, enumCasesByType);
     const defVal = `${norm}.new(0)`;
     const decodeFn = `decode_${suffix}`;
     const encodeFn = `encode_${suffix}`;
@@ -1027,6 +1089,23 @@ function generateVirgilHarnessHost(
 
   const helpers = new Map<string, string>();
   const rawArgs = targetFnRef?.args ?? [];
+  const enumCasesByType = new Map<string, string[]>();
+  const pendingTypeRefs = [
+    ...rawArgs,
+    ...(targetFnRef?.returnType ? [targetFnRef.returnType] : []),
+  ];
+  while (pendingTypeRefs.length > 0) {
+    const typeRef = pendingTypeRefs.pop()!;
+    if (typeRef.type?.type === ArgTag.UNION && typeRef.typeRefName) {
+      const caseNames = typeRef.type.children
+        .map((child) => child.type?.value)
+        .filter((value): value is string => typeof value === "string");
+      if (caseNames.length > 0) {
+        enumCasesByType.set(typeRef.typeRefName, caseNames);
+      }
+    }
+    pendingTypeRefs.push(...(typeRef.type?.children ?? []));
+  }
   const argConversions: string[] = [];
   const callArgs: string[] = [];
 
@@ -1058,7 +1137,7 @@ function generateVirgilHarnessHost(
       continue;
     }
 
-    const codec = getVirgilTypeCodec(typeAnnot, helpers);
+    const codec = getVirgilTypeCodec(typeAnnot, helpers, enumCasesByType);
     argConversions.push(`            var ${argVar} = ${codec.readExpr(i)};`);
     callArgs.push(argVar);
   }
@@ -1085,12 +1164,14 @@ function generateVirgilHarnessHost(
 
     const vCalls = validators.map((v, vi) => {
       return (
+        `                var vResult_${vi} = NanofuzzTargetShim.invoke_val_${vi}(ftr);\n` +
+        `                var vVerdict_${vi} = NanofuzzRuntime.validator_result_to_string(vResult_${vi});\n` +
         `                var vItemKeys_${vi} = Array<string>.new(2);\n` +
         `                var vItemVals_${vi} = Array<Msgpck>.new(2);\n` +
         `                vItemKeys_${vi}[0] = "tag";\n` +
         `                vItemVals_${vi}[0] = MsgpckString.new("value");\n` +
         `                vItemKeys_${vi}[1] = "value";\n` +
-        `                vItemVals_${vi}[1] = MsgpckString.new(if (NanofuzzTargetShim.invoke_val_${vi}(ftr), "pass", "fail"));\n` +
+        `                vItemVals_${vi}[1] = MsgpckString.new(vVerdict_${vi});\n` +
         `                vKeys[${vi}] = "${v.name}";\n` +
         `                vVals[${vi}] = MsgpckMap.new(vItemKeys_${vi}, vItemVals_${vi});`
       );
@@ -1156,7 +1237,7 @@ function generateVirgilHarnessHost(
       const children = retTypeRef.type.children;
       const wrapElements = children.map((c, ci) => {
         const cAnnot = getTypeRefAnnotation(c);
-        const cCodec = getVirgilTypeCodec(cAnnot, helpers);
+        const cCodec = getVirgilTypeCodec(cAnnot, helpers, enumCasesByType);
         return `listItems[${ci}] = ${cCodec.wrapExpr(`singleOut.${ci}`)};`;
       });
 
@@ -1170,7 +1251,7 @@ function generateVirgilHarnessHost(
         `                itemKeys[1] = "value"; itemVals[1] = MsgpckList.new(listItems);\n` +
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     } else {
-      const retCodec = getVirgilTypeCodec(retType, helpers);
+      const retCodec = getVirgilTypeCodec(retType, helpers, enumCasesByType);
       const wrapResult = retCodec.wrapExpr("singleOut");
 
       fnCallCode =
@@ -1184,7 +1265,7 @@ function generateVirgilHarnessHost(
         `                resultsList[r] = MsgpckMap.new(itemKeys, itemVals);`;
     }
   } else {
-    const retCodec = getVirgilTypeCodec(retType, helpers);
+    const retCodec = getVirgilTypeCodec(retType, helpers, enumCasesByType);
     const wrapResult = retCodec.wrapExpr("singleOut");
 
     if (validators.length > 0) {

@@ -1057,7 +1057,6 @@ export class Tester {
                 ],
                 seq: -1,
                 runTime: 0, // Host process died or communication failed; no productive run time
-                env: {},
               };
             } else {
               exeOutput = {
@@ -1071,7 +1070,6 @@ export class Tester {
                 ],
                 seq: -1,
                 runTime: 0, // Host process died or communication failed; no productive run time
-                env: {},
               };
             }
           }

@@ -8,11 +8,7 @@ import {
   RunnerResultItem,
   TypeHint,
 } from "./Types";
-import {
-  isRunnerResult,
-  isRunnerResultItem,
-  normalizeValidatorsMap,
-} from "./Util";
+import { isRunnerResult, normalizeValidatorsMap } from "./Util";
 
 /**
  * Abstract test runner class
@@ -163,50 +159,34 @@ export abstract class AbstractRunner {
         this._getHostTimeout(timeout, validators, repetitions)
       );
       const payload = this._decodeRunOutput(responseBuffer);
-      await this._ingestHostPayload(payload);
-      const { rawResults, resultSeq } = this._extractHostResults(payload, seq);
-      const results = rawResults.map((item, index) => {
-        if (!isRunnerResultItem(item)) {
-          let resultData: string;
-          try {
-            resultData = JSON.stringify(item);
-          } catch {
-            resultData = String(item);
-          }
-          return {
-            tag: "error" as const,
-            name: "RunnerError",
-            message: `Runner "${this.name}" returned invalid result at index ${index}: ${resultData}`,
-            source: "host" as const,
-          };
-        }
-        return this._transformRunResult(item);
-      });
-
-      if (results.length !== repetitions) {
-        throw new Error(
-          `Runner "${this.name}" returned ${results.length} results, expected ${repetitions}`
-        );
-      }
-
       if (!isRunnerResult(payload)) {
         throw new Error(
           `Runner "${this.name}" returned an invalid host response`
         );
       }
-      const runTime = payload.runTime;
-      const result: RunnerResult = {
-        results,
-        seq: resultSeq,
-        runTime,
-        env: {},
-      };
-      this.recordBusyTime(result.runTime);
-      if (result.seq >= 0 && result.seq !== seq) {
+      if (payload.results.length !== repetitions) {
+        throw new Error(
+          `Runner "${this.name}" returned ${payload.results.length} results, expected ${repetitions}`
+        );
+      }
+      // seq=-1 is used by hosts when the request seq could not be determined,
+      // such as a request unpack failed
+      if (payload.seq !== -1 && payload.seq !== seq) {
         throw new Error(
           "Internal error: RunnerResult seq# does not match RunnerInput"
         );
       }
+      await this._ingestHostPayload(payload);
+      const results = payload.results.map((item) =>
+        this._transformRunResult(item)
+      );
+      const runTime = payload.runTime;
+      const result: RunnerResult = {
+        results,
+        seq: payload.seq,
+        runTime,
+      };
+      this.recordBusyTime(result.runTime);
       await this._afterRunResult(result);
       return result;
     } catch (error: unknown) {
@@ -305,31 +285,6 @@ export abstract class AbstractRunner {
   protected async _ingestHostPayload(_payload: unknown): Promise<unknown> {
     return undefined;
   } // fn: _ingestHostPayload
-
-  protected _extractHostResults(
-    payload: unknown,
-    fallbackSeq: number
-  ): {
-    rawResults: unknown[];
-    resultSeq: number;
-  } {
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      !("results" in payload) ||
-      !Array.isArray(payload.results)
-    ) {
-      throw new Error(
-        `Runner "${this.name}" did not return valid results array`
-      );
-    }
-
-    const resultSeq =
-      "seq" in payload && typeof payload.seq === "number"
-        ? payload.seq
-        : fallbackSeq;
-    return { rawResults: payload.results, resultSeq };
-  } // fn: _extractHostResults
 
   protected _transformRunResult(item: RunnerResultItem): RunnerResultItem {
     const validators = item.validators

@@ -21,7 +21,7 @@ To use NaNofuzz in your own projects:
     - Python v3.13+ projects:
       - **pip**: `pip install nanofuzz-runtime`
       - NaNofuzz runs your code with the interpreter that VS Code's Python extension uses for your workspace (shown in the status bar; change it with **Python: Select Interpreter**), or else with `python3` on your `PATH` (e.g., in the CLI, from an activated virtual environment), so make sure it has your project's dependencies.
-    - Rust projects:
+    - Rust projects (Rust 1.80+):
       - **cargo**: `cargo add nanofuzz-runtime`
     - Java projects (Java 17+ with Maven or Gradle):
       - **Maven**:
@@ -34,7 +34,7 @@ To use NaNofuzz in your own projects:
         </dependency>
         ```
       - **Gradle**: `testImplementation 'io.github.nanofuzz:nanofuzz-runtime:+'`
-    - OCaml / OxCaml projects:
+    - OCaml / OxCaml projects (OCaml 4.08.0+ with Dune 2.9+):
       - **opam**: `opam install nanofuzz_runtime` or
       - **dune**: add `nanofuzz_runtime` to your `dune` libraries
     - Go projects (Go 1.22+):

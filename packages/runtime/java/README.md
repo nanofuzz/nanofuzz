@@ -28,4 +28,3 @@ testImplementation 'io.github.nanofuzz:nanofuzz-runtime:+'
 - `Assert.that(...)`: Zero-dependency assertion utility (`that(condition)`, `that(condition, message)`) that always executes without requiring `-ea`.
 - `Assume.assume(...)`: Filter invalid or out-of-domain inputs in input transformers.
 - `ImplicitOracle`: Heuristic verification checking for unhandled exceptions, nulls, NaNs, and infinities.
-- `CoverageTracker`: In-process branch, statement, and function coverage tracking for coverage-guided fuzzing.

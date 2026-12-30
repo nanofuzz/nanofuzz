@@ -145,37 +145,22 @@ func main() {
 			var skipMsg string
 			var isTimeout bool
 
-			executeSingle := func() {
-				defer func() {
-					if r := recover(); r != nil {
-						if u, ok := r.(runtime.UnsatisfiedAssumptionError); ok {
-							isSkip = true
-							skipMsg = u.Message
-						} else if u, ok := r.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
-							isSkip = true
-							skipMsg = u.Message
-						} else {
-							panicked = r
-							panicStack = string(debug.Stack())
-						}
-					}
-				}()
+			putOutcome, putTimedOut := invokeWithTimeout(func() any {
 				/* __NANOFUZZ_FN_CALL__ */
-			}
-
-			if input.Timeout > 0 {
-				done := make(chan struct{})
-				go func() {
-					executeSingle()
-					close(done)
-				}()
-				select {
-				case <-done:
-				case <-time.After(time.Duration(input.Timeout) * time.Millisecond):
-					isTimeout = true
-				}
-			} else {
-				executeSingle()
+				return nil
+			}, input.Timeout)
+			singleOut = putOutcome.value
+			panicked = putOutcome.panicked
+			panicStack = putOutcome.panicStack
+			isTimeout = putTimedOut
+			if u, ok := panicked.(runtime.UnsatisfiedAssumptionError); ok {
+				isSkip = true
+				skipMsg = u.Message
+				panicked = nil
+			} else if u, ok := panicked.(*runtime.UnsatisfiedAssumptionError); ok && u != nil {
+				isSkip = true
+				skipMsg = u.Message
+				panicked = nil
 			}
 
 			itemCov := coverage.TakeMultiHits(MANIFEST)
@@ -239,3 +224,37 @@ func main() {
 		_ = writeMsg(resp)
 	}
 }
+
+type invocationOutcome struct {
+	value      any
+	panicked   any
+	panicStack string
+}
+
+func invokeWithTimeout(fn func() any, timeoutMs int64) (invocationOutcome, bool) {
+	done := make(chan invocationOutcome, 1)
+	go func() {
+		outcome := invocationOutcome{}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				outcome.panicked = recovered
+				outcome.panicStack = string(debug.Stack())
+			}
+			done <- outcome
+		}()
+		outcome.value = fn()
+	}()
+
+	if timeoutMs <= 0 {
+		return <-done, false
+	}
+
+	timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case outcome := <-done:
+		return outcome, false
+	case <-timer.C:
+		return invocationOutcome{}, true
+	}
+} // fn: invokeWithTimeout

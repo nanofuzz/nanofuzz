@@ -433,6 +433,48 @@ let hanging_validator (r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime
   );
 
   (process.platform === "win32" ? xit : it)(
+    "times out a hanging validator while preserving the successful PUT result",
+    async () => {
+      const mlPath = path.join(tempDir, "hanging_validator_test.ml");
+      fs.writeFileSync(
+        mlPath,
+        `let identity (x : int) : int = x
+
+let hanging_validator (_r : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_runtime.validator_result =
+  let rec loop () = loop () in
+  loop ()
+`
+      );
+
+      const program = ProgramFactory.fromFile(mlPath, "oxcaml");
+      const fnDef = program.functionsExported["identity"];
+      const validatorDef = program.functionsExported["hanging_validator"];
+      const env = createTestEnv(fnDef, [validatorDef.getRef()]);
+
+      const runner = new OxcamlRunner(mlPath, "identity", env);
+      await runner.onRunStart();
+
+      const res = await runner.run([42], 200, ["hanging_validator"]);
+      expect(res.results.length).toBe(1);
+      expect(res.results[0].tag).toBe("value");
+      if (res.results[0].tag === "value") {
+        expect(res.results[0].value).toBe(42);
+      }
+      expect(res.results[0].validators?.["hanging_validator"]).toEqual({
+        tag: "timeout",
+      });
+
+      const recovered = await runner.run([43], 5000);
+      expect(recovered.results[0].tag).toBe("value");
+      if (recovered.results[0].tag === "value") {
+        expect(recovered.results[0].value).toBe(43);
+      }
+
+      await runner.onRunEnd();
+    }
+  );
+
+  (process.platform === "win32" ? xit : it)(
     "handles timeouts and recovers cleanly on subsequent calls",
     async () => {
       const mlPath = path.join(tempDir, "timeout_test.ml");
@@ -1316,7 +1358,7 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     const runner = new TestableOxcamlRunner("dummy.ml", "double_fn");
 
     // host returns empty results []
-    const mockHost1 = new MockOxcamlHost({ seq: 0, results: [] });
+    const mockHost1 = new MockOxcamlHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -1328,20 +1370,21 @@ let isGreaterThanTen (result : Nanofuzz_runtime.fuzz_test_result) : Nanofuzz_run
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockOxcamlHost({ seq: 1 });
+    const mockHost2 = new MockOxcamlHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "double_fn" did not return valid results array'
+        'Runner "double_fn" returned an invalid host response'
       );
     }
 
     // host returns mismatched repetition count (requested 4, returned 2)
     const mockHost3 = new MockOxcamlHost({
       seq: 2,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },

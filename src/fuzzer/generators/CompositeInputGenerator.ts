@@ -590,7 +590,6 @@ export class CompositeInputGenerator extends AbstractInputGenerator {
             ],
             seq: transformerResult.seq,
             runTime: transformerResult.runTime,
-            env: transformerResult.env,
           },
         };
       }

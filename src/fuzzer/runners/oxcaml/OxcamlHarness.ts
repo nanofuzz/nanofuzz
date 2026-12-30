@@ -950,30 +950,23 @@ function generateHarnessSource(
             ~exception_details:exc_det
         in
         let vr =
-          match run_with_timeout (fun () ->
-            try
-              let res = Target_module.${v.name} ftr in
-              let res_str = ${convertRes} in
-              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.String res_str)])
-            with
-            | Put_timeout -> raise Put_timeout
-            | Unsatisfied_assumption msg -> Error (\`Skip msg)
-            | Assert_failure (file, line, col) ->
-              let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
-              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])])
-            | Assertion_failure msg ->
-              Ok (Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])])
-            | exn ->
-              let bt = Printexc.get_backtrace () in
-              Error (\`Exn (Printexc.to_string exn, bt))
+          match run_with_timeout timeout_ms (fun () ->
+            let res = Target_module.${v.name} ftr in
+            let res_str = ${convertRes} in
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.String res_str)]
           ) with
-          | Ok res -> res
-          | Error \`Timeout ->
+          | NanofuzzTimedOut ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "timeout")]
-          | Error (\`Skip msg) ->
+          | NanofuzzReturned vr -> vr
+          | NanofuzzRaised (Unsatisfied_assumption msg, _) ->
             Msgpck.Map [(Msgpck.String "tag", Msgpck.String "skip"); (Msgpck.String "message", Msgpck.String msg)]
-          | Error (\`Exn (msg, _)) ->
-            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String msg)]
+          | NanofuzzRaised (Assert_failure (file, line, col), _) ->
+            let msg = Printf.sprintf "assertion failed at %s:%d:%d" file line col in
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
+          | NanofuzzRaised (Assertion_failure msg, _) ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "value"); (Msgpck.String "value", Msgpck.List [Msgpck.String "fail"; Msgpck.String msg])]
+          | NanofuzzRaised (exn, _) ->
+            Msgpck.Map [(Msgpck.String "tag", Msgpck.String "error"); (Msgpck.String "message", Msgpck.String (Printexc.to_string exn))]
         in
         val_results := (Msgpck.String "${v.name}", vr) :: !val_results
       end;`

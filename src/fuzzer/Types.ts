@@ -267,6 +267,11 @@ export type FuzzerEngineVersion = "v1" | "v2" | "v3" | "auto";
 
 /**
  * Execution environment and invocation options for a fuzzing run.
+ *
+ * `precompile` starts a prospective background PUT precompile to speed up the
+ * fuzzer's subsequent compile step. Because the precompile might be stale by the
+ * time the fuzzer runs, the fuzzer checks compile staleness and may recompile
+ * anyway. Consequently, the fuzzer does not await the precompile promise.
  */
 export type FuzzExecutionOptions = {
   engine: FuzzerEngineVersion;

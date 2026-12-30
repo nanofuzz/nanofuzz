@@ -98,21 +98,18 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       results: [{ tag: "value", value: "pass" }],
       seq: 0,
       runTime: 1,
-      env: {},
     }));
 
     const mockRunnerFail = new MockPropRunner("failVal", async () => ({
       results: [{ tag: "value", value: "fail" }],
       seq: 0,
       runTime: 1,
-      env: {},
     }));
 
     const mockRunnerTimeout = new MockPropRunner("timeoutVal", async () => ({
       results: [{ tag: "timeout" }],
       seq: 0,
       runTime: 1,
-      env: {},
     }));
 
     const mockRunnerError = new MockPropRunner("errorVal", async () => ({
@@ -126,7 +123,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
       ],
       seq: 0,
       runTime: 1,
-      env: {},
     }));
 
     const mockRunnerTupleFail = new MockPropRunner(
@@ -135,7 +131,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
         results: [{ tag: "value", value: ["fail", "tuple fail explanation"] }],
         seq: 0,
         runTime: 0,
-        env: {},
       })
     );
 
@@ -210,7 +205,6 @@ describe("fuzzer.oracles.PropertyOracle", () => {
         ],
         seq: 0,
         runTime: 1,
-        env: {},
       })
     );
 

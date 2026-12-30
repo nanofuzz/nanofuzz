@@ -56,6 +56,32 @@ describe("fuzzer/runners/PythonRunner", () => {
     expect(PythonRunner.resolveInterpreter("python3")).toBe("python3");
   });
 
+  /**
+   * Verifies startup rejects an interpreter older than the supported minimum
+   * before attempting to create the Python runner host.
+   */
+  it("rejects Python interpreters older than 3.13 before starting the host", async () => {
+    const target = path.resolve("target.py");
+    const pythonEnv = PythonRunner.envFor(target);
+    spyOn(PythonRunner, "envFor").and.returnValue(pythonEnv);
+
+    const runner = new (class extends PythonRunner {
+      /**
+       * Supplies a deterministic older version so the test does not depend on
+       * which Python interpreters are installed on the machine.
+       *
+       * @returns The simulated interpreter version.
+       */
+      protected override _getPythonVersion(): string {
+        return "3.12";
+      }
+    })(target, "fn");
+
+    await expectAsync(runner.onRunStart()).toBeRejectedWithError(
+      /Python runner requires Python 3\.13 or later.*Python 3\.12/
+    );
+  });
+
   it("runs programs with the interpreter selected in VS Code", () => {
     // A made-up interpreter, which `canExecute` accepts
     const selected = path.resolve("venv", "bin", "python");
@@ -2927,7 +2953,7 @@ def crash_or_ok(should_crash: bool) -> str:
     const runner = new TestablePythonRunner("dummy.py", "target_fn");
 
     // host returns empty results []
-    const mockHost1 = new MockPythonHost({ seq: 0, results: [] });
+    const mockHost1 = new MockPythonHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -2939,20 +2965,21 @@ def crash_or_ok(should_crash: bool) -> str:
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockPythonHost({ seq: 1 });
+    const mockHost2 = new MockPythonHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "target_fn" did not return valid results array'
+        'Runner "target_fn" returned an invalid host response'
       );
     }
 
     // host returns mismatched repetition count (requested 4, returned 2)
     const mockHost3 = new MockPythonHost({
       seq: 2,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },

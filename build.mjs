@@ -636,6 +636,50 @@ function resolveDune() {
 } // fn: resolveDune
 
 /**
+ * Resolves the ocamlc executable location.
+ *
+ * @returns Path to the ocamlc executable or undefined if not found
+ */
+function resolveOcamlc() {
+  const ocamlcBinName = process.platform === "win32" ? "ocamlc.exe" : "ocamlc";
+  const candidates = [];
+  if (process.env.OPAM_SWITCH_PREFIX) {
+    candidates.push(
+      path.join(process.env.OPAM_SWITCH_PREFIX, "bin", ocamlcBinName)
+    );
+  }
+  const home = os.homedir();
+  if (home) {
+    const opamDir = path.join(home, ".opam");
+    if (fs.existsSync(opamDir)) {
+      try {
+        const switches = fs.readdirSync(opamDir);
+        for (const sw of switches) {
+          candidates.push(path.join(opamDir, sw, "bin", ocamlcBinName));
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  candidates.push(ocamlcBinName);
+  for (const candidate of candidates) {
+    try {
+      const res = ChildProcess.spawnSync(candidate, ["-version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (res.status === 0) {
+        return candidate;
+      }
+    } catch {
+      // not found or not executable
+    }
+  }
+  return undefined;
+} // fn: resolveOcamlc
+
+/**
  * Resolves the maven (mvn) executable location.
  *
  * @returns Path to the mvn executable or undefined if not found
@@ -843,6 +887,7 @@ function validateBuildToolchains(skipCheck = false) {
   const cargoBin = resolveCargo();
   const rustcBin = resolveRustc(cargoBin);
   const duneBin = resolveDune();
+  const ocamlcBin = resolveOcamlc();
   const mvnBin = resolveMaven();
   const goBin = resolveGo();
   const virgilBin = resolveVirgil();
@@ -857,6 +902,7 @@ function validateBuildToolchains(skipCheck = false) {
       cargoBin: cargoBin || "cargo",
       rustcBin: rustcBin || "rustc",
       duneBin: duneBin || "dune",
+      ocamlcBin: ocamlcBin || "ocamlc",
       mvnBin: mvnBin || "mvn",
       goBin: goBin || "go",
       virgilBin: virgilBin || "v3c",
@@ -1003,10 +1049,32 @@ function validateBuildToolchains(skipCheck = false) {
     }
   }
 
-  // Dune (>= 2.8.0)
+  // OCaml (>= 4.08.0)
+  if (!ocamlcBin) {
+    errors.push(
+      "  - OCaml compiler (ocamlc): not found on PATH or in OPAM switch (required: ocamlc >= 4.08.0; see CONTRIBUTING.md)"
+    );
+  } else {
+    try {
+      const res = ChildProcess.spawnSync(ocamlcBin, ["-version"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      const ver = res.status === 0 ? res.stdout.trim() : null;
+      if (!ver || !isVersionGte(ver, "4.08.0")) {
+        errors.push(
+          `  - OCaml compiler (ocamlc): found ${ver ? "v" + ver : "unknown"}, but >= 4.08.0 is required`
+        );
+      }
+    } catch {
+      errors.push("  - OCaml compiler (ocamlc): failed to execute -version");
+    }
+  }
+
+  // Dune (>= 2.9.0)
   if (!duneBin) {
     errors.push(
-      "  - Dune: not found on PATH or in OPAM switch (see CONTRIBUTING.md)"
+      "  - Dune: not found on PATH or in OPAM switch (required: dune >= 2.9.0; see CONTRIBUTING.md)"
     );
   } else {
     try {
@@ -1015,9 +1083,9 @@ function validateBuildToolchains(skipCheck = false) {
         stdio: "pipe",
       });
       const ver = res.status === 0 ? res.stdout.trim() : null;
-      if (!ver || !isVersionGte(ver, "2.8.0")) {
+      if (!ver || !isVersionGte(ver, "2.9.0")) {
         errors.push(
-          `  - Dune: found ${ver ? "v" + ver : "unknown"}, but >= 2.8.0 is required`
+          `  - Dune: found ${ver ? "v" + ver : "unknown"}, but >= 2.9.0 is required`
         );
       }
     } catch {
@@ -1050,6 +1118,7 @@ function validateBuildToolchains(skipCheck = false) {
     cargoBin,
     rustcBin,
     duneBin,
+    ocamlcBin,
     mvnBin,
     goBin,
     virgilBin,

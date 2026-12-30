@@ -223,18 +223,24 @@ export function isBufferOrUint8Array(val: unknown): val is Uint8Array {
 } // fn: isBufferOrUint8Array
 
 /**
- * Converts a hex string to a Uint8Array in both Node and Webview environments.
+ * Converts a hex string to a Uint8Array. Works in both Node and Webview
+ * environments. Trailing odd nibbles are ignored. Translation stopped
+ * upon encountering non-hex data.
  */
 export function hexToBytes(hex: string): Uint8Array {
   if (typeof Buffer !== "undefined") {
     return new Uint8Array(Buffer.from(hex, "hex"));
   }
-  const cleanHex = hex.replace(/[^0-9a-fA-F]/g, "");
-  const bytes = new Uint8Array(Math.floor(cleanHex.length / 2));
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(cleanHex.substring(i * 2, i * 2 + 2), 16);
+  // Mimic the behavior of Buffer.from(...,"hex"): ignore trailing odd
+  // nibbles and stop translation upon encountering non-hex data.
+  const bytes: number[] = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) {
+    const high = parseInt(hex[i], 16);
+    const low = parseInt(hex[i + 1], 16);
+    if (Number.isNaN(high) || Number.isNaN(low)) break;
+    bytes.push((high << 4) | low);
   }
-  return bytes;
+  return Uint8Array.from(bytes);
 } // fn: hexToBytes
 
 /**

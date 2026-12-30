@@ -705,7 +705,6 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
           results: [{ tag: "value", value: [1] }],
           seq: 0,
           runTime: 1,
-          env: {},
         };
       }
       public override killHost(): void {
@@ -1075,7 +1074,6 @@ describe("src/fuzzer/generators/CompositeInputGenerator:", () => {
           results: [{ tag: "value", value: [n * 10] }],
           seq: 0,
           runTime: 1,
-          env: {},
         };
       }
       public override killHost(): void {

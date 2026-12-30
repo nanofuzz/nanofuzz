@@ -649,7 +649,7 @@ module.exports = { target, buggyValidator, hangingValidator };
       // host returns results: [] (0 results when 1 was expected)
       const host1 = await runner.getHostForTesting();
       spyOn(host1, "getResponseBuffer").and.returnValue(
-        Promise.resolve(serialize({ seq: 0, results: [] }))
+        Promise.resolve(serialize({ seq: 0, runTime: 0, results: [] }))
       );
       const resEmpty = await runner.run([1], 2000);
       expect(resEmpty.results.length).toBe(1);
@@ -663,14 +663,14 @@ module.exports = { target, buggyValidator, hangingValidator };
       // host returns results === undefined
       const host2 = await runner.getHostForTesting();
       spyOn(host2, "getResponseBuffer").and.returnValue(
-        Promise.resolve(serialize({ seq: 1 }))
+        Promise.resolve(serialize({ seq: 1, runTime: 0 }))
       );
       const resUndefined = await runner.run([1], 2000);
       expect(resUndefined.results.length).toBe(1);
       expect(resUndefined.results[0].tag).toBe("error");
       if (resUndefined.results[0].tag === "error") {
         expect(resUndefined.results[0].message).toContain(
-          'Runner "f" returned 0 results, expected 1'
+          'Runner "f" returned an invalid host response'
         );
       }
 
@@ -680,6 +680,7 @@ module.exports = { target, buggyValidator, hangingValidator };
         Promise.resolve(
           serialize({
             seq: 2,
+            runTime: 0,
             results: [
               { tag: "value", value: 1 },
               { tag: "value", value: 2 },

@@ -702,6 +702,134 @@ func HangingFnValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
     runner.killHost();
   });
 
+  it("reports timed-out Go validators without losing PUT outcomes across repetitions", async () => {
+    const goPath = path.join(tempDir, "validator_supervision_test.go");
+    fs.writeFileSync(
+      goPath,
+      `package main
+
+import "github.com/nanofuzz/runtime"
+
+var targetCounter int
+
+func Target(mode int) int {
+    if mode == 1 {
+        panic("target panic")
+    }
+    if mode == 2 {
+        select {}
+    }
+    targetCounter++
+    return targetCounter
+}
+
+func PassValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Pass
+}
+
+func FailValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Fail
+}
+
+func UnknownValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    return runtime.Unknown
+}
+
+func AssertValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    runtime.Assert(false, "validator assertion")
+    return runtime.Pass
+}
+
+func PanicValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    panic("validator panic")
+}
+
+func HangingValidator(r runtime.FuzzTestResult) runtime.ValidatorResult {
+    select {}
+}
+`
+    );
+
+    const program = ProgramFactory.fromFile(goPath, "go");
+    const validatorNames = [
+      "PassValidator",
+      "FailValidator",
+      "UnknownValidator",
+      "AssertValidator",
+      "PanicValidator",
+      "HangingValidator",
+    ];
+    const env = makeTestEnv(
+      goPath,
+      "Target",
+      validatorNames.map((name) => program.functionsExported[name].getRef())
+    );
+    const runner = new GoRunner(goPath, "Target", env);
+    await runner.onRunStart();
+    const initialPid = runner.pid;
+
+    for (const testCase of [
+      { mode: 0, expectedTag: "value" },
+      { mode: 1, expectedTag: "error" },
+      { mode: 2, expectedTag: "timeout" },
+    ]) {
+      for (const repetitions of [1, 3]) {
+        const res = await runner.run(
+          [testCase.mode],
+          100,
+          validatorNames,
+          {},
+          repetitions
+        );
+        expect(res.results.length).toBe(repetitions);
+        for (const item of res.results) {
+          expect(item.tag).toBe(testCase.expectedTag);
+          expect(item.validators).toBeDefined();
+          expect(item.validators!["PassValidator"]).toEqual({
+            tag: "value",
+            value: ["pass"],
+          });
+          expect(item.validators!["FailValidator"]).toEqual({
+            tag: "value",
+            value: ["fail"],
+          });
+          expect(item.validators!["UnknownValidator"]).toEqual({
+            tag: "value",
+            value: ["unknown"],
+          });
+          expect(item.validators!["AssertValidator"]).toEqual({
+            tag: "value",
+            value: ["fail", "validator assertion"],
+          });
+          expect(item.validators!["HangingValidator"]).toEqual({
+            tag: "timeout",
+          });
+          expect(item.validators!["PanicValidator"].tag).toBe("error");
+          if (item.validators!["PanicValidator"].tag === "error") {
+            expect(item.validators!["PanicValidator"].message).toContain(
+              "validator panic"
+            );
+          }
+        }
+        if (testCase.mode === 0 && repetitions === 3) {
+          const outputs = res.results.map((item) => {
+            expect(item.tag).toBe("value");
+            return item.tag === "value" ? item.value : undefined;
+          });
+          expect(new Set(outputs).size).toBe(repetitions);
+        }
+      }
+    }
+
+    const afterTimeout = await runner.run([0], 100, ["HangingValidator"]);
+    expect(afterTimeout.results[0].tag).toBe("value");
+    expect(afterTimeout.results[0].validators?.["HangingValidator"]).toEqual({
+      tag: "timeout",
+    });
+    expect(runner.pid).toBe(initialPid);
+    runner.killHost();
+  });
+
   it("provenance environment: propagates extra env variables into go host environment", async () => {
     const goPath = path.join(tempDir, "prov.go");
     fs.writeFileSync(
@@ -798,7 +926,7 @@ func CrashOrOk(shouldCrash bool) string {
     const runner = new TestableGoRunner("dummy.go", "TargetFn");
 
     // host returns empty results []
-    const mockHost1 = new MockGoHost({ seq: 0, results: [] });
+    const mockHost1 = new MockGoHost({ seq: 0, runTime: 0, results: [] });
     runner.setMockHost(mockHost1);
     const resEmpty = await runner.run([1], 2000);
     expect(resEmpty.results.length).toBe(1);
@@ -810,20 +938,21 @@ func CrashOrOk(shouldCrash bool) string {
     }
 
     // host returns results === undefined
-    const mockHost2 = new MockGoHost({ seq: 1 });
+    const mockHost2 = new MockGoHost({ seq: 1, runTime: 0 });
     runner.setMockHost(mockHost2);
     const resUndefined = await runner.run([1], 2000);
     expect(resUndefined.results.length).toBe(1);
     expect(resUndefined.results[0].tag).toBe("error");
     if (resUndefined.results[0].tag === "error") {
       expect(resUndefined.results[0].message).toContain(
-        'Runner "TargetFn" did not return valid results array'
+        'Runner "TargetFn" returned an invalid host response'
       );
     }
 
     // host returns mismatched repetition count (requested 4, returned 2)
     const mockHost3 = new MockGoHost({
       seq: 2,
+      runTime: 0,
       results: [
         { tag: "value", value: 1 },
         { tag: "value", value: 2 },

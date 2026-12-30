@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AbstractRunner } from "../AbstractRunner";
 import {
+  CoverageHits,
   CoverageHitsMap,
   RunnerInput,
   RunnerOverrides,
@@ -181,7 +182,7 @@ export class JavaRunner extends AbstractRunner {
       runnerItem = itemWithoutCoverage;
       jacocoCoverage = rawCoverage;
     }
-    const itemCoverage =
+    const mappedCoverage =
       this._staticCoverage && isJacocoCoverageRecord(jacocoCoverage)
         ? mapDynamicCoverage(
             this._staticCoverage,
@@ -189,6 +190,21 @@ export class JavaRunner extends AbstractRunner {
             this._branchSpecsMap
           )
         : undefined;
+    const itemCoverage: CoverageHits | undefined = mappedCoverage
+      ? Object.fromEntries(
+          Object.entries(mappedCoverage).map(
+            ([filePath, fileCoverage]) =>
+              [
+                filePath,
+                {
+                  s: fileCoverage.s,
+                  f: fileCoverage.f,
+                  b: fileCoverage.b,
+                },
+              ] as const
+          )
+        )
+      : undefined;
     const validators = item.validators
       ? normalizeValidatorsMap(item.validators)
       : undefined;
@@ -211,7 +227,7 @@ export class JavaRunner extends AbstractRunner {
       error.name === "PutTimeout" || error.message.includes("did not respond");
     if (isTimeout) {
       this.recordRestart("timeout");
-      return { results: [{ tag: "timeout" }], seq, runTime: 0, env: {} };
+      return { results: [{ tag: "timeout" }], seq, runTime: 0 };
     }
     this.recordRestart("crash");
     return {
@@ -225,7 +241,6 @@ export class JavaRunner extends AbstractRunner {
       ],
       seq,
       runTime: 0,
-      env: {},
     };
   } // fn: _handleRunError
 
